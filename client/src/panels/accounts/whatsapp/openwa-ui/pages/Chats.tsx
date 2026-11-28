@@ -186,9 +186,10 @@ const CONFIRM_TEXT = {
 
 export function Chats({
   lockedSessionId,
+  initialSessionId,
   fro = false,
   initialPhone,
-}: { lockedSessionId?: string; fro?: boolean; initialPhone?: string | null } = {}) {
+}: { lockedSessionId?: string; initialSessionId?: string; fro?: boolean; initialPhone?: string | null } = {}) {
   const { t } = useTranslation();
   useDocumentTitle(t('nav.chats'));
   const { error: showErrorToast, warning: showWarningToast, success: showSuccessToast } = useToast();
@@ -624,6 +625,9 @@ export function Chats({
   // newer list. A selected session the list no longer holds was deleted, so it counts as none selected: the first
   // ready session is opened, or none, and the session effect clears what belonged to it.
   const sessionReadsRef = useRef({ sent: 0, applied: 0, list: [] as Session[] });
+  // The FRO opens the number chosen in the station page on first load. After
+  // that the header switcher owns the selection, so a list poll must not undo it.
+  const initialSessionApplied = useRef(false);
   const readSessions = useCallback(async (): Promise<Session[]> => {
     const reads = sessionReadsRef.current;
     const request = ++reads.sent;
@@ -641,14 +645,17 @@ export function Chats({
     setSessionsFailure(null);
     setListedSessions(list);
     const firstReady = list.find(s => s.status === 'ready')?.id ?? '';
+    const applyInitial = !initialSessionApplied.current;
+    if (applyInitial) initialSessionApplied.current = true;
     setSelectedSessionId(selected => {
       // The FRO page opens one specific station's session; keep it selected even if
       // their key can read more than one (a worker assigned to several stations).
       if (lockedSessionId && list.some(s => s.id === lockedSessionId)) return lockedSessionId;
+      if (applyInitial && initialSessionId && list.some(s => s.id === initialSessionId)) return initialSessionId;
       return list.some(s => s.id === selected) ? selected : firstReady;
     });
     return list;
-  }, [lockedSessionId]);
+  }, [initialSessionId, lockedSessionId]);
   const loadSessions = useCallback(async () => {
     try {
       setLoadingSessions(true);
@@ -2353,8 +2360,22 @@ export function Chats({
     if (shown?.key !== lightbox.key) setLightbox(shown);
   }, [lightbox, lightboxIndex, imageMessages]);
 
+  // The FRO surface is tinted by the NGO of the session currently open in the
+  // header switcher. The admin page is deliberately left neutral.
+  const froNgoTone = useMemo(() => {
+    if (!fro) return '';
+    const session =
+      sessions.find(s => s.id === selectedSessionId) ??
+      listedSessions.find(s => s.id === selectedSessionId);
+    const key = String(session?.name || '').toLowerCase();
+    if (key.includes('bsct')) return 'bsct';
+    if (key.includes('mann')) return 'mann';
+    if (key.includes('aflf')) return 'aflf';
+    return 'other';
+  }, [fro, listedSessions, selectedSessionId, sessions]);
+
   return (
-    <div className="chats-page">
+    <div className={`chats-page${fro ? ` ngo-${froNgoTone}` : ''}`}>
       {/* The page header gave way to the full-height layout; its title stays for screen readers. */}
       <h1 className="visually-hidden">{t('nav.chats')}</h1>
       {/* Real-time connection permanently dropped — let the user re-establish it instead of

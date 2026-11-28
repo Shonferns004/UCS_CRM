@@ -3,15 +3,14 @@ import {
   LayoutDashboard,
   Smartphone,
   MessageSquare,
-  UserCheck,
-  Webhook,
   Layers,
-  Megaphone,
   Sparkles,
   ScrollText,
   Blocks,
+  Inbox,
 } from 'lucide-react'
 import { useUcs } from '../../../store'
+import { api } from '../../../api/auth'
 import { gateway } from './gateway'
 import { Spinner } from './ui'
 const OpenWAEmbed = lazy(() => import('./openwa-ui/OpenWAEmbed'))
@@ -23,12 +22,10 @@ const NAV = [
   { id: 'overview', label: 'Dashboard', icon: LayoutDashboard },
   { id: 'sessions', label: 'Sessions', icon: Smartphone },
   { id: 'chats', label: 'Chats', icon: MessageSquare },
-  { id: 'number-checker', label: 'Number Checker', icon: UserCheck },
-  { id: 'webhooks', label: 'Webhooks', icon: Webhook },
   { id: 'templates', label: 'Templates', icon: Layers },
   { id: 'smart-replies', label: 'Smart replies', icon: Sparkles, adminOnly: true },
-  { id: 'message-tester', label: 'Broadcast Message', icon: Megaphone },
   { id: 'plugins', label: 'Plugins', icon: Blocks, adminOnly: true },
+  { id: 'leads', label: 'Leads', icon: Inbox, adminOnly: true },
   { id: 'logs', label: 'Logs', icon: ScrollText, adminOnly: true },
 ]
 
@@ -41,6 +38,20 @@ export default function OpenWADashboard() {
   const admin = isAdminRole(user?.role)
   const [section, setSection] = useState('overview')
   const [online, setOnline] = useState(null)
+  const [leadCount, setLeadCount] = useState(0);
+
+  useEffect(() => {
+    if (!admin) return undefined;
+    let active = true;
+    const read = () => {
+      api('/openwa-leads/count')
+        .then((data) => { if (active) setLeadCount(Number(data?.total) || 0); })
+        .catch(() => { /* the page itself will report a real failure */ });
+    };
+    read();
+    const timer = setInterval(read, 60_000);
+    return () => { active = false; clearInterval(timer); };
+  }, [admin, section]);
 
   const checkHealth = useCallback(async () => {
     try {
@@ -65,7 +76,7 @@ export default function OpenWADashboard() {
   const active = items.find((item) => item.id === section) || items[0]
   // Dashboard, Sessions, Chats and Broadcast are the vendored OpenWA pages; they bring their own
   // header and full-height layout, so the WhatsApp topbar and content padding step aside.
-  const fullBleed = ['overview', 'sessions', 'chats', 'number-checker', 'webhooks', 'templates', 'smart-replies', 'message-tester', 'plugins', 'logs'].includes(active?.id)
+  const fullBleed = ['overview', 'sessions', 'chats', 'templates', 'smart-replies', 'plugins', 'leads', 'logs'].includes(active?.id)
 
   return (
     <div className="owa">
@@ -86,6 +97,25 @@ export default function OpenWADashboard() {
           >
             <Icon size={17} />
             <span>{label}</span>
+            {id === 'leads' && leadCount > 0 && (
+              <span
+                style={{
+                  marginLeft: 'auto',
+                  minWidth: 18,
+                  height: 18,
+                  padding: '0 5px',
+                  borderRadius: 999,
+                  background: '#dc2626',
+                  color: '#fff',
+                  fontSize: 10,
+                  fontWeight: 800,
+                  lineHeight: '18px',
+                  textAlign: 'center',
+                }}
+              >
+                {leadCount > 99 ? '99+' : leadCount}
+              </span>
+            )}
           </button>
         ))}
         <div className="owa-nav-foot">UCS CRM · Accounts</div>
@@ -125,16 +155,6 @@ export default function OpenWADashboard() {
               <OpenWAEmbed page="chats" />
             </Suspense>
           )}
-          {active?.id === 'number-checker' && (
-            <Suspense fallback={<div className="owa-empty"><Spinner size={22} /><span>Loading number checker…</span></div>}>
-              <OpenWAEmbed page="number-checker" onNavigate={setSection} />
-            </Suspense>
-          )}
-          {active?.id === 'webhooks' && (
-            <Suspense fallback={<div className="owa-empty"><Spinner size={22} /><span>Loading webhooks…</span></div>}>
-              <OpenWAEmbed page="webhooks" />
-            </Suspense>
-          )}
           {active?.id === 'templates' && (
             <Suspense fallback={<div className="owa-empty"><Spinner size={22} /><span>Loading templates…</span></div>}>
               <OpenWAEmbed page="templates" />
@@ -145,14 +165,14 @@ export default function OpenWADashboard() {
               <OpenWAEmbed page="smart-replies" />
             </Suspense>
           )}
-          {active?.id === 'message-tester' && (
-            <Suspense fallback={<div className="owa-empty"><Spinner size={22} /><span>Loading broadcast…</span></div>}>
-              <OpenWAEmbed page="message-tester" defaultMessageType="bulk" />
-            </Suspense>
-          )}
           {active?.id === 'plugins' && (
             <Suspense fallback={<div className="owa-empty"><Spinner size={22} /><span>Loading plugins…</span></div>}>
               <OpenWAEmbed page="plugins" />
+            </Suspense>
+          )}
+          {active?.id === 'leads' && (
+            <Suspense fallback={<div className="owa-empty"><Spinner size={22} /><span>Loading leads…</span></div>}>
+              <OpenWAEmbed page="leads" />
             </Suspense>
           )}
           {active?.id === 'logs' && (

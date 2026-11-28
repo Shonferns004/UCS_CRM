@@ -99,6 +99,7 @@ import openwaBroadcastRoutes from './routes/openwaBroadcastRoutes.js';
 import openwaChatRoutes from './routes/openwaChatRoutes.js';
 import openwaTemplateRoutes from './routes/openwaTemplateRoutes.js';
 import openwaMessageLogRoutes from './routes/openwaMessageLogRoutes.js';
+import openwaLeadsRoutes from './routes/openwaLeadsRoutes.js';
 import whatsappReplyRoutes from './routes/whatsappReplyRoutes.js';
 import simCardRoutes from './routes/simCardRoutes.js';
 import simInventoryRoutes from './routes/simInventoryRoutes.js';
@@ -127,6 +128,7 @@ import { localDbAccess, ensureLocalDbAccess, registerLocalDbAccessCleanup } from
 import { ensureEventHeadSchema } from './bootstrap/ensureEventHeadSchema.js';
 import { ensureTicketSchema } from './bootstrap/ensureTicketSchema.js';
 import { ensureWhatsAppSessionAssignmentSchema } from './bootstrap/ensureWhatsAppSessionAssignmentSchema.js';
+import { ensureWhatsAppChatScopeSchema } from './bootstrap/ensureWhatsAppChatScopeSchema.js';
 import { ensureWhatsAppReplySchema } from './bootstrap/ensureWhatsAppReplySchema.js';
 import { ensureOpenwaTemplateSchema } from './bootstrap/ensureOpenwaTemplateSchema.js';
 import { ensureSessionNotesSchema } from './bootstrap/ensureSessionNotesSchema.js';
@@ -383,6 +385,7 @@ app.use('/api/openwa-broadcast', openwaBroadcastRoutes);
 app.use('/api/openwa-chat', openwaChatRoutes);
 app.use('/api/openwa-templates', openwaTemplateRoutes);
 app.use('/api/openwa-message-logs', openwaMessageLogRoutes);
+app.use('/api/openwa-leads', openwaLeadsRoutes);
 app.use('/api/whatsapp-replies', whatsappReplyRoutes);
 app.use('/api/openwa', openwaRoutes);
 app.use('/api/ocr', ocrRoutes);
@@ -1420,6 +1423,10 @@ if (!process.env.VERCEL) {
     await ensureEventHeadSchema().catch(e => console.error('ensureEventHeadSchema failed:', e?.message || e));
     await ensureTicketSchema().catch(e => console.error('ensureTicketSchema failed:', e?.message || e));
     await ensureWhatsAppSessionAssignmentSchema().catch(e => console.error('ensureWhatsAppSessionAssignmentSchema failed:', e?.message || e));
+    await ensureWhatsAppChatScopeSchema().catch(e => console.error('ensureWhatsAppChatScopeSchema failed:', e?.message || e));
+    import('./services/whatsappArchive.js')
+      .then((m) => m.startWhatsAppArchiveJob?.())
+      .catch(e => console.error('whatsapp archive job failed:', e?.message || e));
   await ensureWhatsAppReplySchema().catch(e => console.error('ensureWhatsAppReplySchema failed:', e?.message || e));
     await ensureOpenwaTemplateSchema().catch(e => console.error('ensureOpenwaTemplateSchema failed:', e?.message || e));
     await ensureSessionNotesSchema().catch(e => console.error('ensureSessionNotesSchema failed:', e?.message || e));

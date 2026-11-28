@@ -100,8 +100,24 @@ export default function StationWhatsApp() {
     <div className="fro-station-whatsapp fro-whatsapp-workspace">
       <style>{`
         .panel-fro .content-body:has(.fro-whatsapp-workspace) { padding: 0; overflow: hidden; }
-        .fro-whatsapp-workspace { height: 100%; min-height: 0; display: flex; }
-        .fwa-shell { flex: 1; min-width: 0; min-height: 0; display: flex; }
+        .fro-whatsapp-workspace {
+          height: 100%;
+          min-height: 0;
+          display: flex;
+          padding: 16px;
+          background: var(--bg, #f8fafc);
+          box-sizing: border-box;
+        }
+        .fwa-shell {
+          flex: 1;
+          min-width: 0;
+          min-height: 0;
+          display: flex;
+          overflow: hidden;
+          border-radius: 14px;
+          box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+        }
+        .fro-whatsapp-workspace .chats-page { height: 100%; }
         .fwa-rail {
           width: 208px; flex-shrink: 0; min-height: 0; display: flex; flex-direction: column;
           background: var(--bg, #f8fafc);
@@ -141,9 +157,9 @@ export default function StationWhatsApp() {
           font-size: 12px; font-weight: 800;
         }
         .fwa-avatar svg { color: #fff; }
-        .fwa-avatar-bsct { background: #128C7E; }
-        .fwa-avatar-mann { background: #B45309; }
-        .fwa-avatar-aflf { background: #1D4ED8; }
+        .fwa-avatar-bsct { background: #2f6fed; }
+        .fwa-avatar-mann { background: #d6336c; }
+        .fwa-avatar-aflf { background: #128c4a; }
         .fwa-avatar-other { background: #64748B; }
         .fwa-dot {
           position: absolute; right: -1px; bottom: -1px; width: 9px; height: 9px;
@@ -166,6 +182,7 @@ export default function StationWhatsApp() {
         }
         .fwa-chat { flex: 1; min-width: 0; min-height: 0; display: flex; }
         .fwa-chat > * { flex: 1; min-width: 0; min-height: 0; }
+
         .fwa-state {
           height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center;
           gap: 10px; padding: 32px; color: var(--ink-soft, #6b7280); text-align: center;
@@ -192,57 +209,6 @@ export default function StationWhatsApp() {
         </div>
       ) : (
         <div className="fwa-shell">
-          {/* One number means there is nothing to switch: open its chats directly, full width. */}
-          {assignments.length > 1 && (
-          <aside className="fwa-rail" aria-label="Assigned WhatsApp numbers">
-            <div className="fwa-rail-head">
-              <WhatsAppIcon size={16} />
-              <span>WhatsApp</span>
-              <span className="fwa-count">{assignments.length}</span>
-            </div>
-            <div className="fwa-list">
-              {assignments.map(assignment => {
-                const active = assignment.sessionId === selected.sessionId;
-                const stationLabel = assignment.stationLabel || assignment.station || '';
-                // Session name is the identity now (short BSCT-1-1 style); the station list is
-                // the supporting line, because the same number can serve several stations.
-                const primaryName = assignment.sessionName || stationLabel || 'WhatsApp';
-                const secondaryName =
-                  stationLabel && stationLabel !== primaryName
-                    ? stationLabel
-                    : assignment.pushName || '';
-                const phone = prettyPhone(assignment.phone);
-                // A solid, NGO-coloured avatar (no gradient): BSCT/MANN/AFLF are visually
-                // distinct, and an unassigned/unknown prefix falls back to slate.
-                const ngoKey = String(assignment.sessionName || '').trim().toLowerCase().split('-')[0];
-                const avatarTone = ['bsct', 'mann', 'aflf'].includes(ngoKey) ? ngoKey : 'other';
-                return (
-                  <button
-                    key={assignment.sessionId}
-                    type="button"
-                    className={`fwa-item${active ? ' active' : ''}`}
-                    onClick={() => pick(assignment)}
-                    aria-current={active ? 'true' : undefined}
-                    title={[primaryName, secondaryName, phone].filter(Boolean).join(' · ')}
-                  >
-                    <span className={`fwa-avatar fwa-avatar-${avatarTone}`}>
-                      {String(primaryName).trim()[0]?.toUpperCase() || <WhatsAppIcon size={16} />}
-                      <span
-                        className={`fwa-dot${assignment.status === 'ready' ? ' ready' : assignment.status === 'failed' ? ' failed' : ''}`}
-                      />
-                    </span>
-                    <span className="fwa-meta">
-                      <span className="fwa-name">{primaryName}</span>
-                      {secondaryName && <span className="fwa-sub">{secondaryName}</span>}
-                      {phone && <span className="fwa-phone">{phone}</span>}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </aside>
-          )}
-
           <section className="fwa-chat">
             <Suspense
               fallback={
@@ -255,7 +221,8 @@ export default function StationWhatsApp() {
               <OpenWAEmbed
                 page="chats"
                 fro
-                lockedSessionId={selected.sessionId}
+                lockedSessionId={assignments.length > 1 ? undefined : selected.sessionId}
+                initialSessionId={selected.sessionId}
                 initialPhone={selected.sessionId === wantedSession ? wantedChat : null}
               />
             </Suspense>

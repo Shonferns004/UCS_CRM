@@ -299,6 +299,8 @@ export function Sessions() {
   const [assignStations, setAssignStations] = useState<string[]>([]);
   const [assignSearch, setAssignSearch] = useState('');
   const [assignSaving, setAssignSaving] = useState(false);
+  const [cloneSource, setCloneSource] = useState('');
+  const [cloneSaving, setCloneSaving] = useState(false);
   const [assignMetaStatus, setAssignMetaStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
   // Free-text session notes (CRM side). Keyed by gateway session id; a session may carry a note
   // before it is assigned to any NGO/station, which is why they are not part of the assignment row.
@@ -575,9 +577,9 @@ export function Sessions() {
     const session = sessions.find(s => s.id === id);
     try {
       await sessionApi.delete(id);
-      // Drop the CRM-side NGO/station mapping with the gateway session, so a stale
-      // assignment cannot survive on a session id that no longer exists.
-      await openwaAssignmentsApi.unassign(id).catch(() => {});
+      // Keep the NGO/station rows. A blocked number is replaced and the new
+      // session copies them; deleting the rows here is what used to force a
+      // manual reassignment of every station.
       await reloadAssignments();
       // Functional removal (no stale `sessions` capture), then invalidate the prefix.
       rowWrites.current += 1;
@@ -956,6 +958,31 @@ export function Sessions() {
     }
   };
 
+  // A blocked number is replaced by a new session. Copying the old station setup
+  // means the admin never has to check every station again.
+  const copyStationsFrom = async (oldSessionId: string) => {
+    if (!assignTarget || !oldSessionId) return;
+    setCloneSaving(true);
+    try {
+      const result = await openwaAssignmentsApi.cloneFrom(assignTarget.id, oldSessionId, {
+        sessionName: assignTarget.name,
+      });
+      const ngoForStations = assignNgo || (result.assignments || [])[0]?.ngo_id || '';
+      if (!assignNgo && ngoForStations) setAssignNgo(ngoForStations);
+      const copied = (result.assignments || []).filter(
+        (row) => row.ngo_id === ngoForStations && row.station,
+      );
+      setAssignStations(copied.map((row) => row.station as string));
+      await reloadAssignments();
+      toast.success('Stations copied', `${copied.length} station${copied.length === 1 ? '' : 's'} on this number`);
+      setCloneSource('');
+    } catch (err) {
+      toast.error('Could not copy the stations', err instanceof Error ? err.message : undefined);
+    } finally {
+      setCloneSaving(false);
+    }
+  };
+
   const assignmentNgos = (sessionId: string): string[] => {
     const list = assignments[sessionId] || [];
     return [
@@ -1106,6 +1133,19 @@ export function Sessions() {
         String(station.worker_name || '').toLowerCase().includes(query)
       );
     });
+
+  // Other numbers that already have stations: the source of a "blocked number"
+  // copy, so a replacement session does not start from an empty assignment.
+  const cloneCandidates = useMemo(() => {
+    const target = assignTarget?.id;
+    return Object.entries(assignments)
+      .filter(([id, rows]) => id !== target && rows.some((row) => row.station))
+      .map(([id, rows]) => ({
+        id,
+        name: rows[0]?.session_name || id,
+        count: rows.filter((row) => row.station).length,
+      }));
+  }, [assignments, assignTarget?.id]);
 
   // A long station list otherwise opens at BFD-1, hiding the stations this session already
   // uses. Scroll the list to the first checked station when the dialog opens.
@@ -1953,6 +1993,48 @@ export function Sessions() {
                 'Not set'}
             </span>
           </div>
+
+          {cloneCandidates.length > 0 && (
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                flexWrap: 'wrap',
+                margin: '0 0 12px',
+                padding: '10px 12px',
+                border: '1px solid var(--border, #e2e8f0)',
+                borderRadius: 8,
+                background: 'var(--bg-light, #f8fafc)',
+                fontSize: 12,
+              }}
+            >
+              <span style={{ color: 'var(--text-secondary, #475569)' }}>
+                Blocked number? Copy its stations:
+              </span>
+              <select
+                value={cloneSource}
+                onChange={(event) => setCloneSource(event.target.value)}
+                disabled={cloneSaving}
+                style={{ minWidth: 180, height: 30, fontSize: 12 }}
+              >
+                <option value="">Choose a number…</option>
+                {cloneCandidates.map((candidate) => (
+                  <option key={candidate.id} value={candidate.id}>
+                    {candidate.name} · {candidate.count} station{candidate.count === 1 ? '' : 's'}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                className="btn-secondary"
+                disabled={!cloneSource || cloneSaving}
+                onClick={() => void copyStationsFrom(cloneSource)}
+              >
+                {cloneSaving ? <Loader2 size={14} className="animate-spin" /> : 'Copy stations'}
+              </button>
+            </div>
+          )}
 
           {!assignNgo && (
             <p className="input-error">

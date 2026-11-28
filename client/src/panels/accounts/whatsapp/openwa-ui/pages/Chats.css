@@ -1,7 +1,6 @@
 .chats-page {
   /* Chat palette. Light values follow WhatsApp Web; the dark set below swaps them as a whole, so the rules
-     further down never need a theme branch of their own. */
-  --chat-panel: var(--bg-white);
+     further down never need a theme branch of their own. */  --chat-panel: var(--bg-white);
   --chat-panel-header: #f0f2f5;
   --chat-hover: #f5f6f6;
   --chat-active: #f0f2f5;
@@ -45,6 +44,43 @@
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
+}
+
+/* FRO only: the whole chat surface follows the number's NGO. */
+.chats-page.ngo-bsct {
+  --chat-panel: #f0f4fd;
+  --chat-panel-header: #e6edfb;
+  --chat-hover: #e6edfb;
+  --chat-active: #dbe6fa;
+  --chat-wallpaper: #f0f4fd;
+  --chat-wallpaper-pattern: none;
+}
+
+.chats-page.ngo-mann {
+  --chat-panel: #fdf2f7;
+  --chat-panel-header: #fbe6ef;
+  --chat-hover: #fbe6ef;
+  --chat-active: #f8d9e6;
+  --chat-wallpaper: #fdf2f7;
+  --chat-wallpaper-pattern: none;
+}
+
+.chats-page.ngo-aflf {
+  --chat-panel: #f0faf4;
+  --chat-panel-header: #e2f6ea;
+  --chat-hover: #e2f6ea;
+  --chat-active: #d4f0df;
+  --chat-wallpaper: #f0faf4;
+  --chat-wallpaper-pattern: none;
+}
+
+.chats-page.ngo-other {
+  --chat-panel: #f7f8fa;
+  --chat-panel-header: #f0f2f5;
+  --chat-hover: #f0f2f5;
+  --chat-active: #e6eaef;
+  --chat-wallpaper: #f7f8fa;
+  --chat-wallpaper-pattern: none;
 }
 
 [data-theme='dark'] .chats-page {
@@ -257,6 +293,27 @@
   width: 44px;
   height: 44px;
   font-size: 0.9375rem;
+}
+
+/* The account's NGO, matching the CRM's NGO cards: BSCT blue, MANN pink, AFLF
+   green. The initials and border are tinted, not a solid block, so the status
+   dot stays readable. */
+.chats-page .session-avatar.ngo-bsct {
+  background: #e8effc;
+  border-color: #c9d9f8;
+  color: #2563eb;
+}
+
+.chats-page .session-avatar.ngo-mann {
+  background: #fde7f0;
+  border-color: #f5c2d8;
+  color: #d6336c;
+}
+
+.chats-page .session-avatar.ngo-aflf {
+  background: #e3f7ec;
+  border-color: #bce8d1;
+  color: #128c4a;
 }
 
 .chats-page .session-avatar img {
@@ -1730,7 +1787,6 @@
   text-align: center;
   color: var(--chat-meta);
   background: var(--chat-panel-header);
-  border-bottom: 6px solid var(--chat-accent);
 }
 
 .chats-page .placeholder-icon {

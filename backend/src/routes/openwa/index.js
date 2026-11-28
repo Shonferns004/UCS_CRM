@@ -3,6 +3,13 @@ import { Router } from 'express';
 import { authenticate, requireWhatsAppAdmin } from '../../middleware/authMiddleware.js';
 import db from '../../config/db.js';
 import { recordMessageDeletion, parseMessageDeleteRequest } from '../../services/whatsappDeletionLog.js';
+import {
+  archivedChatList,
+  archivedMessages,
+  getNumberForSession,
+  syncSessionChats,
+} from '../../services/whatsappChatScope.js';
+import { syncSessionArchive } from '../../services/whatsappArchive.js';
 
 const router = Router();
 
@@ -300,6 +307,78 @@ router.all('/gateway/*', async (req, res) => {
   if (req.headers['content-type']) headers['Content-Type'] = req.headers['content-type'];
   if (req.headers['if-none-match']) headers['If-None-Match'] = req.headers['if-none-match'];
   if (req.headers.range) headers.Range = req.headers.range;
+
+  // The chat list is the one response the CRM reads: buffer it so chat
+  // registration and donor-based station matching run on every admin page load.
+  // Everything else keeps streaming untouched.
+  const parts = subPath.split('/').filter(Boolean);
+
+  // Deleting a session wipes the gateway's message store. Copy whatever has not
+  // been archived yet before letting the delete through.
+  if (req.method === 'DELETE' && parts[0] === 'sessions' && parts.length === 2) {
+    await syncSessionArchive(decodeURIComponent(parts[1]), { force: true }).catch(() => undefined);
+  }
+
+  if (req.method === 'GET' && parts[0] === 'sessions' && parts[2] === 'chats' && parts.length === 3) {
+    try {
+      const response = await fetch(target, { headers });
+      const text = await response.text();
+      let payload = null;
+      if (text) {
+        try {
+          payload = JSON.parse(text);
+        } catch {
+          payload = null;
+        }
+      }
+      if (Array.isArray(payload)) {
+        await syncSessionChats(decodeURIComponent(parts[1]), payload).catch(() => undefined);
+        return res.status(response.status).set('Cache-Control', 'no-store').json(payload);
+      }
+      // Session deleted/blocked: show the archived chat list, not an error.
+      const number = await getNumberForSession(decodeURIComponent(parts[1])).catch(() => null);
+      if (number) {
+        const archived = await archivedChatList(number.id, { admin: true }).catch(() => null);
+        if (archived?.length) return res.status(200).set('Cache-Control', 'no-store').json(archived);
+      }
+      return res.status(response.status).send(text);
+    } catch {
+      // Fall through to the normal proxy path, which reports the same error.
+    }
+  }
+
+  // One archived thread for the admin chat page when the live session is gone.
+  if (req.method === 'GET' && parts[0] === 'sessions' && parts[2] === 'messages' && parts.length === 3) {
+    const chatId = new URLSearchParams(query).get('chatId');
+    if (chatId) {
+      try {
+        const response = await fetch(target, { headers });
+        const text = await response.text();
+        let payload = null;
+        if (text) {
+          try {
+            payload = JSON.parse(text);
+          } catch {
+            payload = null;
+          }
+        }
+        if (payload && Array.isArray(payload.messages)) {
+          return res.status(response.status).set('Cache-Control', 'no-store').json(payload);
+        }
+        const number = await getNumberForSession(decodeURIComponent(parts[1])).catch(() => null);
+        if (number) {
+          const params = new URLSearchParams(query);
+          const limit = Math.min(Math.max(parseInt(params.get('limit') || '50', 10) || 50, 1), 500);
+          const offset = Math.max(parseInt(params.get('offset') || '0', 10) || 0, 0);
+          const archived = await archivedMessages(number.id, chatId, { limit, offset });
+          return res.status(200).set('Cache-Control', 'no-store').json(archived);
+        }
+        return res.status(response.status).send(text);
+      } catch {
+        // Fall through.
+      }
+    }
+  }
 
   // express.json() has already consumed JSON bodies, so re-serialise those.
   // Anything it did not parse (multipart uploads, octet-stream) is still on the

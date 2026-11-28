@@ -79,6 +79,9 @@ export function Dashboard({
       .map(([id, name]) => ({ id, name }))
       .sort((a, b) => a.name.localeCompare(b.name));
   }, [assignments, ngoMeta]);
+  // Only sessions that still exist in the gateway count. An assignment row left
+  // behind by a deleted session used to keep the old number in these cards.
+  const liveSessionIds = useMemo(() => new Set(sessions.map((session) => session.id)), [sessions]);
   const ngoStats = useMemo(() => {
     const byNgo = new Map<
       string,
@@ -95,6 +98,7 @@ export function Dashboard({
     }
     for (const row of assignments) {
       if (!row.ngo_id) continue;
+      if (!row.session_id || !liveSessionIds.has(row.session_id)) continue;
       const entry = byNgo.get(row.ngo_id) || {
         id: row.ngo_id,
         name: row.ngo_name || row.ngo_id,
@@ -102,7 +106,7 @@ export function Dashboard({
         connected: 0,
         sessionIds: new Set<string>(),
       };
-      if (row.session_id) entry.sessionIds.add(row.session_id);
+      entry.sessionIds.add(row.session_id);
       byNgo.set(row.ngo_id, entry);
     }
     for (const entry of byNgo.values()) {
@@ -112,7 +116,7 @@ export function Dashboard({
       ).length;
     }
     return [...byNgo.values()].sort((a, b) => a.name.localeCompare(b.name));
-  }, [assignments, sessions, ngoMeta]);
+  }, [assignments, sessions, liveSessionIds, ngoMeta]);
   const visibleSessions =
     ngoFilter === 'all'
       ? sessions
@@ -138,7 +142,9 @@ export function Dashboard({
     }
   };
 
-  const displayNgos = ngoStats.filter(ngo => ngo.name.trim().toLowerCase() !== 'other');
+  const displayNgos = ngoStats.filter(
+    ngo => ngo.name.trim().toLowerCase() !== 'other' && ngo.total > 0,
+  );
   const statsCards = [
     // One card per NGO, in the same style as the old Connected/Webhooks cards.
     ...displayNgos.map(ngo => ({
@@ -149,9 +155,9 @@ export function Dashboard({
     })),
     {
       label: 'Total WhatsApp',
-      value: displayNgos.reduce((sum, ngo) => sum + ngo.total, 0),
+      value: sessions.length,
       icon: MessageSquare,
-      detail: 'sessions across NGOs',
+      detail: 'live WhatsApp sessions',
     },
   ];
 
