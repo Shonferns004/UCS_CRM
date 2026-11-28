@@ -446,7 +446,7 @@ const SERVICES = [
     links:[['Open app','http://192.168.1.32:5173'],['localhost','http://localhost:5173']] },
   { key:'webhook',  label:'Webhook Server', sub:'', port:9000, cmd:'node webhook-server.js', tag:'auto-pull',
     links:[['Endpoint','http://localhost:9000/health'],['Sync status','http://localhost:9000/poll-status']] },
-  { key:'openwa',   label:'OpenWA Backend', sub:'(WhatsApp API)', port:3001, cmd:'cd openwa; npm run start:dev', tag:'nest / whatsapp',
+  { key:'openwa',   label:'OpenWA Backend', sub:'(WhatsApp API)', port:3002, cmd:'cd openwa; npm run start:dev', tag:'nest / whatsapp',
     links:[['Health','http://localhost:3001/api/health'],['API docs','http://localhost:3001/api/docs']] },
   { key:'tunnel',   label:'Backend Tunnel', sub:'(tailscale)', port:'—', cmd:'tailscale serve status', tag:'tunnel',
     links:[['Tailscale admin','https://login.tailscale.com/admin/machines'],['Public URL','https://win-13itdvn82hk.tail703dea.ts.net']] },

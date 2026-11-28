@@ -21,6 +21,8 @@ interface SessionPickerProps {
    * one assigned session per NGO/station tab, so switching accounts there is not allowed.
    */
   lockSession?: boolean;
+  /** FRO workspace: the avatars carry the number's NGO colour. */
+  froMode?: boolean;
 }
 
 /** Two initials from a session's name: "Marie Haas" → "MH", "support" → "SU". */
@@ -40,6 +42,17 @@ const statusTone = (status: Session['status']): 'ready' | 'pending' | 'down' =>
     : status === 'initializing' || status === 'authenticating' || status === 'qr_ready'
       ? 'pending'
       : 'down';
+
+// The account's NGO, taken from the session name the CRM uses ("BSCT-9-1",
+// "MANN-40-2", "AFLF-20-1"). It colours the avatar so the number's NGO is
+// recognisable at a glance.
+const ngoTone = (name?: string | null): 'bsct' | 'mann' | 'aflf' | 'other' => {
+  const key = String(name || '').trim().toLowerCase();
+  if (key.startsWith('bsct')) return 'bsct';
+  if (key.startsWith('mann')) return 'mann';
+  if (key.startsWith('aflf')) return 'aflf';
+  return 'other';
+};
 
 /** The flag and the formatted number, e.g. "🇩🇪 +49 174 712 7865". */
 function PhoneLine({ phone }: { phone?: string | null }) {
@@ -65,13 +78,15 @@ function PhoneLine({ phone }: { phone?: string | null }) {
 
 // The account's own profile picture, read through the session itself, so only a ready session has one.
 // The initials stand in while it loads, when the account hides it, or when the session is down.
-function SessionAvatar({ session, size }: { session: Session; size: 'md' | 'sm' }) {
+function SessionAvatar({ session, size, colorByNgo = false }: { session: Session; size: 'md' | 'sm'; colorByNgo?: boolean }) {
   const { t } = useTranslation();
   const ownJid = session.phone ? `${session.phone.replace(/\D/g, '')}@c.us` : undefined;
   const picture = useProfilePicture(session.status === 'ready' ? session.id : undefined, ownJid);
   const tone = statusTone(session.status);
+  // NGO colours are an FRO affordance only; the admin switcher keeps the neutral avatar.
+  const ngo = colorByNgo ? ngoTone(session.name) : 'other';
   return (
-    <span className={`session-avatar ${size}`}>
+    <span className={`session-avatar ${size} ngo-${ngo}`}>
       {picture.data ? (
         <img src={picture.data} alt="" onError={() => picture.refetch()} />
       ) : (
@@ -109,7 +124,7 @@ function AddSessionLink({ onFollow }: { onFollow: () => void }) {
  * opening a searchable list of every session with its connection state. A list that also shows the
  * sessions that cannot be opened right now says why a number is missing from the chats.
  */
-function SessionPicker({ sessions, selectedSessionId, onSelectSession, canAddSession, lockSession }: SessionPickerProps) {
+function SessionPicker({ sessions, selectedSessionId, onSelectSession, canAddSession, lockSession, froMode = false }: SessionPickerProps) {
   const { t } = useTranslation();
   const inRouter = useInRouterContext();
   const [open, setOpen] = useState(false);
@@ -203,7 +218,7 @@ function SessionPicker({ sessions, selectedSessionId, onSelectSession, canAddSes
         // A locked session has no list to open: show the account as a plain header so an
         // FRO cannot switch away from the session assigned to this NGO/station tab.
         <div className="session-switcher-btn locked" aria-label={t('chats.sessionLabel')}>
-          {selected && <SessionAvatar session={selected} size="md" />}
+          {selected && <SessionAvatar session={selected} size="md" colorByNgo={froMode} />}
           <span className="session-text">
             <span className="session-name">{selected?.name}</span>
             <span className="session-phone">
@@ -230,7 +245,7 @@ function SessionPicker({ sessions, selectedSessionId, onSelectSession, canAddSes
             aria-controls={open ? listId : undefined}
             title={t('chats.switchSession')}
           >
-            {selected && <SessionAvatar session={selected} size="md" />}
+            {selected && <SessionAvatar session={selected} size="md" colorByNgo={froMode} />}
             <span className="session-text">
               <span className="session-name">{selected?.name}</span>
               <span className="session-phone">
@@ -277,7 +292,7 @@ function SessionPicker({ sessions, selectedSessionId, onSelectSession, canAddSes
                     onClick={() => pick(session)}
                     title={ready ? undefined : t(`sessionStatus.${session.status}`)}
                   >
-                    <SessionAvatar session={session} size="sm" />
+                    <SessionAvatar session={session} size="sm" colorByNgo={froMode} />
                     <span className="session-text">
                       <span className="session-name">{session.name}</span>
                       <span className={`session-phone${session.pushName ? ' with-push-name' : ''}`}>

@@ -15,6 +15,10 @@ export class AddBaileysAuthState1792000000000 implements MigrationInterface {
 
   public async up(queryRunner: QueryRunner): Promise<void> {
     if (await queryRunner.hasTable('baileys_auth_state')) return;
+    // The data connection is SQLite in the default build and PostgreSQL in a
+    // server deployment. `datetime` is SQLite-only; PostgreSQL rejects it
+    // (type "datetime" does not exist), so pick the dialect's timestamp type.
+    const updatedAtType = process.env.DATABASE_TYPE === 'postgres' ? 'timestamp' : 'datetime';
     await queryRunner.createTable(
       new Table({
         name: 'baileys_auth_state',
@@ -27,7 +31,7 @@ export class AddBaileysAuthState1792000000000 implements MigrationInterface {
           { name: 'quarantinedAt', type: 'bigint', isNullable: true },
           {
             name: 'updatedAt',
-            type: 'datetime',
+            type: updatedAtType,
             isNullable: false,
             default: 'CURRENT_TIMESTAMP',
           },

@@ -258,8 +258,9 @@ function ChatSidebar({
           onSelectSession={onSelectSession}
           // A session-scoped key cannot create a session (the Sessions page hides its form), so it gets no
           // link to pair another number.
-          canAddSession={canWrite && !scoped}
+          canAddSession={canWrite && !scoped && !froMode}
           lockSession={lockSession}
+          froMode={froMode}
         />
 
         <div className="sidebar-header-actions">

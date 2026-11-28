@@ -91,6 +91,27 @@ export const openwaAssignmentsApi = {
       method: 'DELETE',
     }) as Promise<{ success: boolean }>,
 
+  // Copy another number's station setup onto this session. Used when a blocked
+  // number is replaced: nobody has to be reassigned by hand.
+  cloneFrom: (sessionId: string, oldSessionId: string, payload: { sessionName?: string; retireOld?: boolean } = {}) =>
+    api(
+      `/openwa-assignments/${encodeURIComponent(sessionId)}/clone-from/${encodeURIComponent(oldSessionId)}`,
+      { method: 'POST', body: JSON.stringify(payload) },
+    ) as Promise<{ assignments: OpenwaAssignment[]; oldNumberId?: string | null; newNumberId?: string | null }>,
+
+  numbers: () =>
+    api('/openwa-assignments/numbers', { cache: 'no-store' }) as Promise<{
+      numbers: Array<{
+        id: string;
+        phone?: string | null;
+        label?: string | null;
+        session_id?: string | null;
+        status?: string | null;
+        retired_at?: string | null;
+        station_count: number;
+      }>;
+    }>,
+
   mine: () =>
     api('/openwa-assignments/mine', { cache: 'no-store' }) as Promise<{ assignments: MyAssignment[] }>,
 

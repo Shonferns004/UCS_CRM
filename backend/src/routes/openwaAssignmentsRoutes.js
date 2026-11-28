@@ -19,6 +19,18 @@ function gatewayConfig() {
   };
 }
 
+// The old per-session table stays the admin's editing surface; the number copy is
+// what chat visibility reads. Dynamic import avoids a module cycle with the chat
+// scope service (which reads this module's identity helpers).
+async function mirrorNumberStations(sessionId) {
+  try {
+    const { mirroredStationsForSession } = await import('../services/whatsappChatScope.js');
+    await mirroredStationsForSession(sessionId);
+  } catch (error) {
+    console.error('whatsapp number station mirror failed:', error?.message || error);
+  }
+}
+
 // The gateway's session list, keyed by id. Used only for the phone number/status shown in the
 // number picker; a failure just leaves those blank and never changes which numbers are offered.
 async function fetchGatewaySessions({ baseUrl, apiKey }) {
@@ -345,6 +357,7 @@ router.post('/', requireAdmin, async (req, res) => {
     } else {
       await db.from('whatsapp_session_assignments').insert(payload);
     }
+    await mirrorNumberStations(sessionId);
 
     const { data: saved } = await db
       .from('whatsapp_session_assignments')
@@ -356,6 +369,103 @@ router.post('/', requireAdmin, async (req, res) => {
     });
   } catch (error) {
     return res.status(500).json({ message: error.message || 'Could not save the assignment' });
+  }
+});
+
+// POST /:sessionId/clone-from/:oldSessionId — copy another number's station setup
+// onto this session. This is the "blocked, scan a new number" path: the new
+// session inherits every NGO/station the old one served, so nobody is reassigned.
+router.post('/:sessionId/clone-from/:oldSessionId', requireAdmin, async (req, res) => {
+  const sessionId = String(req.params.sessionId || '').trim();
+  const oldSessionId = String(req.params.oldSessionId || '').trim();
+  const sessionName = String(req.body?.sessionName || '').trim() || null;
+
+  if (!sessionId || !oldSessionId || sessionId === oldSessionId) {
+    return res.status(400).json({ message: 'A different old and new session are required' });
+  }
+
+  try {
+    const { data: oldRows } = await db
+      .from('whatsapp_session_assignments')
+      .select('session_id, session_name, ngo_id, station')
+      .eq('session_id', oldSessionId);
+
+    const rows = (oldRows || []).filter((row) => row.station);
+    if (rows.length === 0) {
+      return res.status(400).json({ message: 'That number has no stations to copy' });
+    }
+
+    await db.from('whatsapp_session_assignments').upsert(
+      rows.map((row) => ({
+        session_id: sessionId,
+        session_name: sessionName || row.session_name,
+        ngo_id: row.ngo_id,
+        station: row.station,
+        assigned_by: req.user?.id || null,
+        updated_at: new Date().toISOString(),
+      })),
+      { onConflict: 'session_id,ngo_id,station' },
+    );
+
+    await mirrorNumberStations(sessionId);
+
+    let oldNumberId = null;
+    let newNumberId = null;
+    try {
+      const { getNumberForSession } = await import('../services/whatsappChatScope.js');
+      const [oldNumber, newNumber] = await Promise.all([
+        getNumberForSession(oldSessionId),
+        getNumberForSession(sessionId),
+      ]);
+      oldNumberId = oldNumber?.id || null;
+      newNumberId = newNumber?.id || null;
+      if (oldNumber?.id && newNumber?.id && oldNumber.id !== newNumber.id) {
+        await db._pool.query(
+          `UPDATE whatsapp_numbers
+              SET replaces_number_id = $1, updated_at = now()
+            WHERE id = $2`,
+          [oldNumber.id, newNumber.id],
+        );
+        if (req.body?.retireOld !== false) {
+          await db._pool.query(
+            `UPDATE whatsapp_numbers SET retired_at = COALESCE(retired_at, now()), updated_at = now() WHERE id = $1`,
+            [oldNumber.id],
+          );
+        }
+      }
+    } catch {
+      // Number ids are advisory; the legacy rows above already grant access.
+    }
+
+    const { data: saved } = await db
+      .from('whatsapp_session_assignments')
+      .select('*')
+      .eq('session_id', sessionId);
+    const ngos = await ngoNameMap((saved || []).map((row) => row.ngo_id));
+    return res.json({
+      assignments: (saved || []).map((row) => ({ ...row, ngo_name: ngos.get(row.ngo_id)?.name || null })),
+      oldNumberId,
+      newNumberId,
+    });
+  } catch (error) {
+    return res.status(500).json({ message: error.message || 'Could not copy the assignments' });
+  }
+});
+
+// GET /numbers — the WhatsApp numbers on record, for the "copy from" picker.
+router.get('/numbers', requireAdmin, async (_req, res) => {
+  try {
+    const { rows } = await db._pool.query(`
+      SELECT n.id, n.phone, n.label, n.session_id, n.status, n.retired_at,
+             COUNT(s.id)::int AS station_count
+        FROM whatsapp_numbers n
+        LEFT JOIN whatsapp_number_stations s ON s.number_id = n.id
+       GROUP BY n.id
+       ORDER BY n.retired_at NULLS FIRST, n.updated_at DESC
+    `);
+    return res.json({ numbers: rows });
+  } catch (error) {
+    return res.status(500).json({ message: error.message || 'Could not load numbers' });
   }
 });
 
@@ -403,6 +513,7 @@ router.put('/:sessionId', requireAdmin, async (req, res) => {
         })),
       );
     }
+    await mirrorNumberStations(sessionId);
 
     const { data: saved } = await db
       .from('whatsapp_session_assignments')
@@ -424,6 +535,7 @@ router.delete('/:sessionId', requireAdmin, async (req, res) => {
       .from('whatsapp_session_assignments')
       .delete()
       .eq('session_id', req.params.sessionId);
+    await mirrorNumberStations(req.params.sessionId);
     return res.json({ success: true });
   } catch (error) {
     return res.status(500).json({ message: error.message || 'Could not remove the assignment' });
@@ -464,9 +576,32 @@ router.get('/lead-route', authenticate, async (req, res) => {
       .eq('station', station)
       .order('created_at', { ascending: true });
 
-    const rows = (data || []).filter((row) =>
-      allowed.has(stationKey(row.ngo_id, row.station)),
-    );
+    // Numbers carry their stations across a session replacement, so include the
+    // number-side rows too. Legacy rows are kept for deployments mid-migration.
+    let numberRows = [];
+    try {
+      const { rows } = await db._pool.query(
+        `SELECT n.session_id, n.label AS session_name, s.ngo_id, s.station
+           FROM whatsapp_numbers n
+           JOIN whatsapp_number_stations s ON s.number_id = n.id
+          WHERE s.station = $1 AND n.session_id IS NOT NULL`,
+        [station],
+      );
+      numberRows = rows;
+    } catch {
+      numberRows = [];
+    }
+
+    const seenCandidates = new Set();
+    const rows = [];
+    for (const row of [...(data || []), ...numberRows]) {
+      if (!row.session_id || !row.station) continue;
+      if (!allowed.has(stationKey(row.ngo_id, row.station))) continue;
+      const key = `${row.session_id}\u0000${row.ngo_id}\u0000${row.station}`;
+      if (seenCandidates.has(key)) continue;
+      seenCandidates.add(key);
+      rows.push(row);
+    }
     // Prefer the exact (NGO, station) pair, as the client always has. Only when the lead's NGO
     // has no session on that station do we fall back to any NGO's session there.
     const exact = ngoId ? rows.filter((row) => row.ngo_id === ngoId) : [];
@@ -547,9 +682,36 @@ router.get('/mine', authenticate, async (req, res) => {
       .from('whatsapp_session_assignments')
       .select('session_id, session_name, ngo_id, station')
       .order('created_at', { ascending: true });
-    const rows = (data || []).filter(
-      (row) => row.station && allowed.has(stationKey(row.ngo_id, row.station)),
-    );
+    const legacyRows = data || [];
+
+    // Numbers carry their stations independently of the gateway session, so a
+    // replacement session (same phone) still reaches its users without the admin
+    // reassigning them. Union both sources; the legacy table wins on a tie.
+    let numberRows = [];
+    try {
+      const { rows } = await db._pool.query(`
+        SELECT n.session_id,
+               n.label AS session_name,
+               s.ngo_id,
+               s.station
+          FROM whatsapp_numbers n
+          JOIN whatsapp_number_stations s ON s.number_id = n.id
+         WHERE n.session_id IS NOT NULL
+      `);
+      numberRows = rows;
+    } catch {
+      numberRows = [];
+    }
+
+    const seenPairs = new Set();
+    const rows = [];
+    for (const row of [...legacyRows, ...numberRows]) {
+      if (!row.station || !allowed.has(stationKey(row.ngo_id, row.station))) continue;
+      const key = `${row.session_id}\u0000${row.ngo_id}\u0000${row.station}`;
+      if (seenPairs.has(key)) continue;
+      seenPairs.add(key);
+      rows.push(row);
+    }
 
     // Permanent grants first, temporary grants after them (BSCT, MANN, then BOD-1 (temp)).
     const isTemporary = (row) =>
@@ -591,7 +753,11 @@ router.get('/mine', authenticate, async (req, res) => {
     // only leaves these null; it never changes which numbers the FRO may open.
     const gatewaySessions = await fetchGatewaySessions(gatewayConfig());
 
-    const assignments = [...grouped.values()].map((entry) => {
+    const assignments = [...grouped.values()]
+      // Only sessions that still exist in the gateway. Assignments left behind by a
+      // deleted session must not show up as tabs in the FRO's number switcher.
+      .filter((entry) => gatewaySessions.has(entry.sessionId))
+      .map((entry) => {
       const [primary] = entry.stations;
       const session = gatewaySessions.get(entry.sessionId);
       return {
