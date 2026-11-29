@@ -624,6 +624,63 @@
   font-weight: 700;
 }
 
+/* NGO picker for a multi-NGO number: selecting another NGO loads its teams. */
+.openwa-chat-embed .assign-ngo-select {
+  min-width: 190px;
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-white);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+/* One row per NGO already on this number, with its teams/stations. */
+.openwa-chat-embed .assign-existing {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.openwa-chat-embed .assign-existing-row {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  max-width: 100%;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-light);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+
+.openwa-chat-embed .assign-existing-row:hover {
+  border-color: var(--primary-text);
+}
+
+.openwa-chat-embed .assign-existing-row.active {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+}
+
+.openwa-chat-embed .assign-existing-ngo {
+  font-weight: 700;
+}
+
+.openwa-chat-embed .assign-existing-teams {
+  overflow: hidden;
+  color: var(--text-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .openwa-chat-embed .assign-toolbar {
   display: flex;
   align-items: center;

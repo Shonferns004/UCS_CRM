@@ -2361,18 +2361,21 @@ export function Chats({
   }, [lightbox, lightboxIndex, imageMessages]);
 
   // The FRO surface is tinted by the NGO of the session currently open in the
-  // header switcher. The admin page is deliberately left neutral.
+  // header switcher. The assignment is the source of truth (a number may be named
+  // "test" and still belong to MANN); the session name is only a fallback for
+  // numbers the assignment list does not know. The admin page is deliberately
+  // left neutral.
   const froNgoTone = useMemo(() => {
     if (!fro) return '';
     const session =
       sessions.find(s => s.id === selectedSessionId) ??
       listedSessions.find(s => s.id === selectedSessionId);
-    const key = String(session?.name || '').toLowerCase();
+    const key = String(sessionNgo[selectedSessionId]?.name || session?.name || '').toLowerCase();
     if (key.includes('bsct')) return 'bsct';
     if (key.includes('mann')) return 'mann';
     if (key.includes('aflf')) return 'aflf';
     return 'other';
-  }, [fro, listedSessions, selectedSessionId, sessions]);
+  }, [fro, listedSessions, selectedSessionId, sessionNgo, sessions]);
 
   return (
     <div className={`chats-page${fro ? ` ngo-${froNgoTone}` : ''}`}>

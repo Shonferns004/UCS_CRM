@@ -14,9 +14,6 @@ export interface SessionCreateForm {
   setShowCreateModal: (open: boolean) => void;
   newSessionName: string;
   setNewSessionName: (name: string) => void;
-  /** A name for the Android phone/account the session will link, so accounts on one phone differ. */
-  androidName: string;
-  setAndroidName: (value: string) => void;
   useProxy: boolean;
   setUseProxy: (enabled: boolean) => void;
   proxyUrl: string;
@@ -37,7 +34,6 @@ export function useSessionCreateForm({ onCreated, onFailed }: UseSessionCreateFo
   const toast = useToast();
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [newSessionName, setNewSessionName] = useState('');
-  const [androidName, setAndroidName] = useState('');
   const [useProxy, setUseProxy] = useState(false);
   const [proxyUrl, setProxyUrl] = useState('');
   const [creating, setCreating] = useState(false);
@@ -62,7 +58,6 @@ export function useSessionCreateForm({ onCreated, onFailed }: UseSessionCreateFo
   useEffect(() => {
     if (!showCreateModal) {
       resetProxyFields();
-      setAndroidName('');
     }
   }, [showCreateModal]);
 
@@ -76,11 +71,9 @@ export function useSessionCreateForm({ onCreated, onFailed }: UseSessionCreateFo
       setCreating(true);
       const newSession = await sessionApi.create(newSessionName, {
         ...(useProxy && proxyUrl.trim() ? { proxyUrl: proxyUrl.trim() } : {}),
-        ...(androidName.trim() ? { androidName: androidName.trim() } : {}),
       });
       if (draftEdits.current === submittedAt) {
         setNewSessionName('');
-        setAndroidName('');
         resetProxyFields();
         setShowCreateModal(false);
       }
@@ -103,8 +96,6 @@ export function useSessionCreateForm({ onCreated, onFailed }: UseSessionCreateFo
     },
     newSessionName,
     setNewSessionName: edited(setNewSessionName),
-    androidName,
-    setAndroidName: edited(setAndroidName),
     useProxy,
     setUseProxy: edited(setUseProxy),
     proxyUrl,

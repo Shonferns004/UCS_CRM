@@ -55,6 +55,26 @@ export async function ensureWhatsAppChatScopeSchema() {
       ON whatsapp_number_stations (ngo_id, station)
   `);
 
+  // Which NGO + TEAM may use a number. This is the assignment surface the Accounts
+  // dialog writes: a number can serve several NGOs, each with its own teams. Access
+  // is resolved at read time from the team's current members, so moving a worker
+  // between teams takes effect without touching this table.
+  await db._pool.query(`
+    CREATE TABLE IF NOT EXISTS whatsapp_number_teams (
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      number_id uuid NOT NULL REFERENCES whatsapp_numbers(id) ON DELETE CASCADE,
+      ngo_id uuid NOT NULL REFERENCES ngos(id) ON DELETE CASCADE,
+      team text NOT NULL,
+      assigned_by uuid,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      UNIQUE (number_id, ngo_id, team)
+    )
+  `);
+  await db._pool.query(`
+    CREATE INDEX IF NOT EXISTS idx_whatsapp_number_teams_pair
+      ON whatsapp_number_teams (ngo_id, team)
+  `);
+
   // The chat registry. `station` NULL means "lead": it is shown only on the
   // admin-only Leads page, never in a user's inbox, until an admin assigns it.
   // `assignment_source` keeps a manual assignment from being overwritten by the
