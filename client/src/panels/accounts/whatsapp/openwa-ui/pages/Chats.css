@@ -46,32 +46,48 @@
   box-sizing: border-box;
 }
 
-/* FRO only: the whole chat surface follows the number's NGO. */
+/* FRO only: the whole chat surface follows the number's NGO, built as a shade
+   scale rather than one flat wash: the panel is the lightest plane, the
+   conversation wallpaper one step deeper, headers and hover in between, and the
+   selected row the deepest. Dividers are tinted too, so the panes read apart.
+   `--chat-meta` darkens with them so muted text keeps WCAG AA on every plane. */
 .chats-page.ngo-bsct {
-  --chat-panel: #f0f4fd;
-  --chat-panel-header: #e6edfb;
-  --chat-hover: #e6edfb;
-  --chat-active: #dbe6fa;
-  --chat-wallpaper: #f0f4fd;
+  --chat-panel: #e2ebfa;
+  --chat-panel-header: #cfe0f7;
+  --chat-hover: #d7e4f9;
+  --chat-active: #c2d6f3;
+  --chat-wallpaper: #cddff6;
   --chat-wallpaper-pattern: none;
+  --chat-divider: #b8cdf0;
+  --chat-meta: #4a5a64;
+  --chat-pill-active-bg: #c2d6f3;
+  --chat-pill-active-text: #1d4ed8;
 }
 
 .chats-page.ngo-mann {
-  --chat-panel: #fdf2f7;
-  --chat-panel-header: #fbe6ef;
-  --chat-hover: #fbe6ef;
-  --chat-active: #f8d9e6;
-  --chat-wallpaper: #fdf2f7;
+  --chat-panel: #fce3ee;
+  --chat-panel-header: #f8d0e0;
+  --chat-hover: #fadce8;
+  --chat-active: #f5c3d8;
+  --chat-wallpaper: #f8d3e2;
   --chat-wallpaper-pattern: none;
+  --chat-divider: #f0b9cf;
+  --chat-meta: #4a5a64;
+  --chat-pill-active-bg: #f5c3d8;
+  --chat-pill-active-text: #9d1b47;
 }
 
 .chats-page.ngo-aflf {
-  --chat-panel: #f0faf4;
-  --chat-panel-header: #e2f6ea;
-  --chat-hover: #e2f6ea;
-  --chat-active: #d4f0df;
-  --chat-wallpaper: #f0faf4;
+  --chat-panel: #daf3e4;
+  --chat-panel-header: #c8ecda;
+  --chat-hover: #cfefdd;
+  --chat-active: #b9e3cb;
+  --chat-wallpaper: #c3ead4;
   --chat-wallpaper-pattern: none;
+  --chat-divider: #b2ddc4;
+  --chat-meta: #4a5a64;
+  --chat-pill-active-bg: #b9e3cb;
+  --chat-pill-active-text: #04632f;
 }
 
 .chats-page.ngo-other {
@@ -297,23 +313,45 @@
 
 /* The account's NGO, matching the CRM's NGO cards: BSCT blue, MANN pink, AFLF
    green. The initials and border are tinted, not a solid block, so the status
-   dot stays readable. */
+   dot stays readable. The fill is a step darker than the card tints so it still
+   reads as the NGO on the deeper chat surface. */
 .chats-page .session-avatar.ngo-bsct {
-  background: #e8effc;
-  border-color: #c9d9f8;
-  color: #2563eb;
+  background: #c2d6f3;
+  border-color: #b8cdf0;
+  color: #1d4ed8;
 }
 
 .chats-page .session-avatar.ngo-mann {
-  background: #fde7f0;
-  border-color: #f5c2d8;
-  color: #d6336c;
+  background: #f5c3d8;
+  border-color: #f0b9cf;
+  color: #8f1240;
 }
 
 .chats-page .session-avatar.ngo-aflf {
-  background: #e3f7ec;
-  border-color: #bce8d1;
-  color: #128c4a;
+  background: #b9e3cb;
+  border-color: #b2ddc4;
+  color: #04632f;
+}
+
+/* A number can be named anything ("test") while its assignment says MANN. On an
+   NGO-tinted FRO page the neutral avatar follows the page, so the header chip and
+   the surface agree. */
+.chats-page.ngo-bsct .session-avatar.ngo-other {
+  background: #c2d6f3;
+  border-color: #b8cdf0;
+  color: #1d4ed8;
+}
+
+.chats-page.ngo-mann .session-avatar.ngo-other {
+  background: #f5c3d8;
+  border-color: #f0b9cf;
+  color: #8f1240;
+}
+
+.chats-page.ngo-aflf .session-avatar.ngo-other {
+  background: #b9e3cb;
+  border-color: #b2ddc4;
+  color: #04632f;
 }
 
 .chats-page .session-avatar img {

@@ -40,8 +40,9 @@ describe('runBootstrapOrExit', () => {
 
     expect(exitCalls).toEqual([1]);
     expect(logs).toHaveLength(1);
-    expect(logs[0][0]).toMatch(/Fatal error during bootstrap/);
-    expect(logs[0][1]).toContain('EADDRINUSE'); // err.stack
+    expect(logs[0][0]).toMatch(/Port 2785 is already in use/);
+    // No stack: the port line is the whole message, so the console stays readable.
+    expect(logs[0][1]).toBeUndefined();
     // Teardown ran BEFORE the exit so sessions/connections don't outlive the process.
     expect(order).toEqual(['close', 'exit']);
   });

@@ -46,10 +46,19 @@ export async function runBootstrapOrExit(bootstrap: () => Promise<unknown>, deps
     return;
   } catch (err) {
     try {
-      deps.logger.error(
-        'Fatal error during bootstrap — process will exit',
-        err instanceof Error ? err.stack : String(err),
-      );
+      // A taken port is a startup mistake, not a crash to debug: one line naming the port, no stack,
+      // so it is obvious which instance has to be stopped before this one can run.
+      if ((err as NodeJS.ErrnoException)?.code === 'EADDRINUSE') {
+        const port = /:(\d+)\b/.exec(err instanceof Error ? err.message : '')?.[1];
+        deps.logger.error(
+          `Port ${port ?? '(configured)'} is already in use - another OpenWA instance is running. Stop it, then restart.`,
+        );
+      } else {
+        deps.logger.error(
+          'Fatal error during bootstrap — process will exit',
+          err instanceof Error ? err.stack : String(err),
+        );
+      }
     } catch {
       /* never mask the original fatal error */
     }

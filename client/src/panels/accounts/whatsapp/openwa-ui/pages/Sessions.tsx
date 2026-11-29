@@ -64,6 +64,7 @@ import {
   type OpenwaAssignment,
   type OpenwaNgo,
   type OpenwaStation,
+  type OpenwaTeam,
 } from '../services/crmAssignments';
 import { normalizePhoneText } from '../utils/phone';
 import { isComposingKey } from '../utils/composition';
@@ -131,15 +132,12 @@ export function Sessions() {
   // names, so the current name is never reported as a duplicate of itself.
   const [renameSession, setRenameSession] = useState<Session | null>(null);
   const [renameName, setRenameName] = useState('');
-  const [renameAndroidName, setRenameAndroidName] = useState('');
   const [renameBusy, setRenameBusy] = useState(false);
   const renameIssues = sessionNameIssues(
     renameName,
     sessions.filter(session => session.id !== renameSession?.id).map(session => session.name),
   );
-  const renameDirty =
-    renameName !== renameSession?.name ||
-    renameAndroidName.trim() !== (renameSession?.androidName ?? '');
+  const renameDirty = renameName !== renameSession?.name;
   const renameDisabled = renameBusy || renameIssues.length > 0 || !renameDirty;
   const [killConfirmId, setKillConfirmId] = useState<string | null>(null);
   const [unlinkConfirmId, setUnlinkConfirmId] = useState<string | null>(null);
@@ -287,29 +285,31 @@ export function Sessions() {
     clearQrCodeForSession,
   } = useSessionPairing({ sessions, sessionsRef, reloadSessions: fetchSessions });
 
-  // CRM-side assignment: which NGO owns this session, and which FRO station may open it.
-  const [assignMeta, setAssignMeta] = useState<{ ngos: OpenwaNgo[]; stations: OpenwaStation[] }>({
+  // CRM-side assignment: which NGO owns this session, and which teams may open it.
+  const [assignMeta, setAssignMeta] = useState<{
+    ngos: OpenwaNgo[];
+    stations: OpenwaStation[];
+    teams: OpenwaTeam[];
+  }>({
     ngos: [],
     stations: [],
+    teams: [],
   });
   const [assignments, setAssignments] = useState<Record<string, OpenwaAssignment[]>>({});
   const [createNgo, setCreateNgo] = useState('');
+  const [createTeams, setCreateTeams] = useState<string[]>([]);
   const [assignTarget, setAssignTarget] = useState<Session | null>(null);
   const [assignNgo, setAssignNgo] = useState('');
-  const [assignStations, setAssignStations] = useState<string[]>([]);
-  const [assignSearch, setAssignSearch] = useState('');
+  const [assignTeams, setAssignTeams] = useState<string[]>([]);
   const [assignSaving, setAssignSaving] = useState(false);
   const [cloneSource, setCloneSource] = useState('');
   const [cloneSaving, setCloneSaving] = useState(false);
   const [assignMetaStatus, setAssignMetaStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
-  // Free-text session notes (CRM side). Keyed by gateway session id; a session may carry a note
-  // before it is assigned to any NGO/station, which is why they are not part of the assignment row.
   const [sessionNotes, setSessionNotes] = useState<Record<string, string>>({});
   const [noteTarget, setNoteTarget] = useState<Session | null>(null);
   const [noteDraft, setNoteDraft] = useState('');
   const [noteBusy, setNoteBusy] = useState(false);
   const notesRead = useRef(0);
-  const assignGridRef = useRef<HTMLDivElement | null>(null);
   // Older list reads must never overwrite a newer one (mount + StrictMode + post-save reload).
   const assignmentsRead = useRef(0);
 
@@ -332,7 +332,11 @@ export function Sessions() {
     setAssignMetaStatus('loading');
     try {
       const data = await openwaAssignmentsApi.meta();
-      setAssignMeta({ ngos: data.ngos || [], stations: data.stations || [] });
+      setAssignMeta({
+        ngos: data.ngos || [],
+        stations: data.stations || [],
+        teams: data.teams || [],
+      });
       setAssignMetaStatus('ready');
     } catch {
       // Keep the dialog honest: an empty NGO list must not silently look like
@@ -383,8 +387,6 @@ export function Sessions() {
     setShowCreateModal,
     newSessionName,
     setNewSessionName,
-    androidName,
-    setAndroidName,
     useProxy,
     setUseProxy,
     proxyUrl: createProxyUrl,
@@ -402,13 +404,15 @@ export function Sessions() {
       if (!listReadFailed.current) setError(null);
       void invalidateSessionQueries(queryClient, queryKeys.sessions);
 
-      // The NGO chosen in the create dialog is stored CRM-side against the new session. A station is
-      // assigned afterwards from the session card, once the operator knows where it belongs.
+      // The NGO + teams chosen in the create dialog are stored CRM-side against the
+      // new session, so the number is reachable the moment the QR is scanned.
       if (createNgo) {
         const ngoId = createNgo;
+        const teams = createTeams;
         setCreateNgo('');
+        setCreateTeams([]);
         void openwaAssignmentsApi
-          .assign({ sessionId: newSession.id, sessionName: newSession.name, ngoId })
+          .assign({ sessionId: newSession.id, sessionName: newSession.name, ngoId, teams })
           .then(reloadAssignments)
           .catch((err) =>
             toast.error('Assignment failed', err instanceof Error ? err.message : undefined),
@@ -604,7 +608,6 @@ export function Sessions() {
   const openRename = (session: Session) => {
     setRenameSession(session);
     setRenameName(session.name);
-    setRenameAndroidName(session.androidName || '');
   };
 
   const handleRename = async () => {
@@ -613,7 +616,6 @@ export function Sessions() {
     try {
       const updated = await sessionApi.updateDetails(renameSession.id, {
         name: renameName,
-        androidName: renameAndroidName.trim() || null,
       });
       rowWrites.current += 1;
       updateSessions(current => replaceSession(current, updated));
@@ -915,10 +917,20 @@ export function Sessions() {
     const ngoId = list[0]?.ngo_id || '';
     setAssignTarget(session);
     setAssignNgo(ngoId);
-    setAssignSearch('');
-    setAssignStations(
-      list.filter((row) => row.ngo_id === ngoId && row.station).map((row) => row.station),
-    );
+    setAssignTeams([
+      ...new Set(list.filter((row) => row.ngo_id === ngoId).flatMap((row) => row.teams || [])),
+    ]);
+    if (assignMetaStatus !== 'ready') void loadAssignMeta();
+  };
+
+  // Switching the NGO in the dialog loads that NGO's saved teams, so one number can
+  // be assigned to several NGOs without losing the others (each save touches one NGO).
+  const selectAssignNgo = (ngoId: string) => {
+    setAssignNgo(ngoId);
+    const list = assignTarget ? assignments[assignTarget.id] || [] : [];
+    setAssignTeams([
+      ...new Set(list.filter((row) => row.ngo_id === ngoId).flatMap((row) => row.teams || [])),
+    ]);
   };
 
   const saveAssignment = async () => {
@@ -928,12 +940,14 @@ export function Sessions() {
       await openwaAssignmentsApi.replace(assignTarget.id, {
         sessionName: assignTarget.name,
         ngoId: assignNgo,
-        stations: assignStations,
+        teams: assignTeams,
       });
       await reloadAssignments();
       toast.success(
         'Assignments saved',
-        `${assignTarget.name}: ${assignStations.length} station${assignStations.length === 1 ? '' : 's'}`,
+        assignTeams.length
+          ? `${assignTarget.name}: ${assignTeams.length} team${assignTeams.length === 1 ? '' : 's'}`
+          : `${assignTarget.name}: access removed for this NGO`,
       );
       setAssignTarget(null);
     } catch (err) {
@@ -958,8 +972,8 @@ export function Sessions() {
     }
   };
 
-  // A blocked number is replaced by a new session. Copying the old station setup
-  // means the admin never has to check every station again.
+  // A blocked number is replaced by a new session. Copying the old team setup means
+  // the admin never has to tick the teams again.
   const copyStationsFrom = async (oldSessionId: string) => {
     if (!assignTarget || !oldSessionId) return;
     setCloneSaving(true);
@@ -967,17 +981,15 @@ export function Sessions() {
       const result = await openwaAssignmentsApi.cloneFrom(assignTarget.id, oldSessionId, {
         sessionName: assignTarget.name,
       });
-      const ngoForStations = assignNgo || (result.assignments || [])[0]?.ngo_id || '';
-      if (!assignNgo && ngoForStations) setAssignNgo(ngoForStations);
-      const copied = (result.assignments || []).filter(
-        (row) => row.ngo_id === ngoForStations && row.station,
-      );
-      setAssignStations(copied.map((row) => row.station as string));
+      const ngoForTeams = assignNgo || (result.assignments || [])[0]?.ngo_id || '';
+      if (!assignNgo && ngoForTeams) setAssignNgo(ngoForTeams);
+      const copied = (result.assignments || []).filter((row) => row.ngo_id === ngoForTeams);
+      setAssignTeams([...new Set(copied.flatMap((row) => row.teams || []))]);
       await reloadAssignments();
-      toast.success('Stations copied', `${copied.length} station${copied.length === 1 ? '' : 's'} on this number`);
+      toast.success('Assignments copied', 'The new number now serves the same teams');
       setCloneSource('');
     } catch (err) {
-      toast.error('Could not copy the stations', err instanceof Error ? err.message : undefined);
+      toast.error('Could not copy the assignments', err instanceof Error ? err.message : undefined);
     } finally {
       setCloneSaving(false);
     }
@@ -992,10 +1004,15 @@ export function Sessions() {
     ];
   };
 
-  const assignmentStations = (sessionId: string): string[] => {
+  const assignmentTeams = (sessionId: string): string[] => {
     const list = assignments[sessionId] || [];
+    const teams = list.flatMap(row => row.teams || []);
+    if (teams.length) return [...new Set(teams)];
+    // A number that still uses the old station model: its stations are the access.
     return [
-      ...new Set(list.map(row => row.station).filter((station): station is string => !!station)),
+      ...new Set(
+        list.flatMap(row => row.stations || (row.station ? [row.station] : [])),
+      ),
     ];
   };
 
@@ -1123,39 +1140,36 @@ export function Sessions() {
     ? Math.max(8, Math.min(window.innerWidth - 218, sessionMenu.rect.right - 210))
     : 0;
 
-  const assignStationOptions = assignMeta.stations
-    .filter((station) => station.ngo_id === assignNgo)
-    .filter((station) => {
-      const query = assignSearch.trim().toLowerCase();
-      if (!query) return true;
-      return (
-        station.station.toLowerCase().includes(query) ||
-        String(station.worker_name || '').toLowerCase().includes(query)
-      );
-    });
+  // Legacy station grants still attached to the selected NGO, shown as a note: saving
+  // teams replaces them, so the dialog says so before the save.
+  const legacyStationsForNgo = assignTarget
+    ? [
+        ...new Set(
+          (assignments[assignTarget.id] || [])
+            .filter((row) => row.ngo_id === assignNgo)
+            .flatMap((row) => row.stations || (row.station ? [row.station] : [])),
+        ),
+      ]
+    : [];
 
-  // Other numbers that already have stations: the source of a "blocked number"
-  // copy, so a replacement session does not start from an empty assignment.
+  // Other numbers that already have teams or stations: the source of a "blocked
+  // number" copy, so a replacement session does not start from an empty assignment.
   const cloneCandidates = useMemo(() => {
     const target = assignTarget?.id;
     return Object.entries(assignments)
-      .filter(([id, rows]) => id !== target && rows.some((row) => row.station))
+      .filter(([id, rows]) =>
+        id !== target &&
+        rows.some((row) => (row.teams?.length || 0) + (row.stations?.length || 0) > 0),
+      )
       .map(([id, rows]) => ({
         id,
         name: rows[0]?.session_name || id,
-        count: rows.filter((row) => row.station).length,
+        count: rows.reduce(
+          (total, row) => total + (row.teams?.length || 0) + (row.stations?.length || 0),
+          0,
+        ),
       }));
   }, [assignments, assignTarget?.id]);
-
-  // A long station list otherwise opens at BFD-1, hiding the stations this session already
-  // uses. Scroll the list to the first checked station when the dialog opens.
-  useEffect(() => {
-    if (!assignTarget) return;
-    const grid = assignGridRef.current;
-    const checked = grid?.querySelector<HTMLElement>('.assign-station-card.checked');
-    if (!grid || !checked) return;
-    grid.scrollTop = checked.getBoundingClientRect().top - grid.getBoundingClientRect().top - 4;
-  }, [assignTarget, assignNgo, assignMeta.stations.length]);
 
   const pairingPhoneInvalid = pairingPhoneRefused(phoneNumber);
 
@@ -1186,7 +1200,13 @@ export function Sessions() {
       session.androidName,
       session.phone,
       String(session.phone || '').replace(/\D/g, ''),
-      ...rows.flatMap(row => [row.ngo_name, row.station, row.fro_name, row.fro_login_id]),
+      ...rows.flatMap(row => [
+        row.ngo_name,
+        ...(row.teams || []),
+        ...(row.stations || (row.station ? [row.station] : [])),
+        row.fro_name,
+        row.fro_login_id,
+      ]),
     ]
       .filter(Boolean)
       .join(' ');
@@ -1198,9 +1218,22 @@ export function Sessions() {
   });
   // A failed read says nothing about how many sessions there are: with none held, the banner is the only message.
   const listUnknown = listFailed && sessions.length === 0;
-  const existingSessionNames = sessions.map(s => s.name);
-  // Empty is a disabled button, not a message: the form stays quiet until the user types something.
-  const nameIssues = newSessionName ? sessionNameIssues(newSessionName, existingSessionNames) : [];
+  const existingSessionNames = useMemo(() => sessions.map(s => s.name), [sessions]);
+  // Auto session name: the ticked team (or the NGO when no team is picked) plus a random
+  // 3-digit suffix, e.g. UCS1-482. Retries on a collision so Create is never blocked by a
+  // name another session already holds.
+  useEffect(() => {
+    if (!showCreateModal) return;
+    const ngo = assignMeta.ngos.find(item => item.id === createNgo);
+    const source = createTeams[0] || ngo?.code || ngo?.name || 'WA';
+    const prefix = String(source).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 30) || 'WA';
+    let candidate = '';
+    for (let attempt = 0; attempt < 25; attempt += 1) {
+      candidate = `${prefix}-${Math.floor(100 + Math.random() * 900)}`;
+      if (!existingSessionNames.includes(candidate)) break;
+    }
+    setNewSessionName(candidate);
+  }, [showCreateModal, createNgo, createTeams, assignMeta.ngos, existingSessionNames]);
   // One term: isValidProxyUrl rejects '' too, so the emptiness check was redundant, and its
   // `string && boolean` shape widened this to `boolean | ""`, which the disabled prop rejects.
   const createProxyInvalid = useProxy && !isValidProxyUrl(createProxyUrl.trim());
@@ -1309,13 +1342,22 @@ export function Sessions() {
       {showCreateModal && (
         <Modal
           open
-          onClose={() => setShowCreateModal(false)}
+          onClose={() => {
+            setShowCreateModal(false);
+            setCreateTeams([]);
+          }}
           title={t('sessions.create.title')}
           closeLabel={t('common.close')}
           className="session-create-modal"
           footer={
             <>
-              <button className="btn-secondary" onClick={() => setShowCreateModal(false)}>
+              <button
+                className="btn-secondary"
+                onClick={() => {
+                  setShowCreateModal(false);
+                  setCreateTeams([]);
+                }}
+              >
                 {t('common.cancel')}
               </button>
               <button className="btn-primary" onClick={handleCreate} disabled={createDisabled}>
@@ -1329,7 +1371,11 @@ export function Sessions() {
             <select
               id="sess-ngo"
               value={createNgo}
-              onChange={e => setCreateNgo(e.target.value)}
+              onChange={e => {
+                setCreateNgo(e.target.value);
+                // Teams belong to the previous NGO's counts; a fresh pick starts clean.
+                setCreateTeams([]);
+              }}
               disabled={creating}
             >
               <option value="">Select an NGO</option>
@@ -1360,35 +1406,62 @@ export function Sessions() {
             )}
           </div>
 
-          <div className="form-field">
-            <label htmlFor="sess-android">{t('sessions.create.androidName')}</label>
-            <input
-              id="sess-android"
-              type="text"
-              maxLength={100}
-              placeholder={t('sessions.create.androidNamePlaceholder')}
-              value={androidName}
-              onChange={e => setAndroidName(e.target.value)}
-            />
-          </div>
+          {/* Assignment while creating: pick the NGO above, tick the teams here. The
+              number is reachable as soon as the QR scan links it. */}
+          {createNgo && (
+            <div className="form-field">
+              <label>Teams</label>
+              <div className="assign-station-grid">
+                {assignMeta.teams.length === 0 ? (
+                  <p className="input-hint" style={{ gridColumn: '1 / -1' }}>
+                    No teams configured. Add UCS1–UCS4 to the team roster first.
+                  </p>
+                ) : (
+                  assignMeta.teams.map(team => {
+                    const checked = createTeams.includes(team.name);
+                    const withNgo = team.byNgo[createNgo] || 0;
+                    const ngoLabel =
+                      assignMeta.ngos.find(ngo => ngo.id === createNgo)?.name || 'this NGO';
+                    return (
+                      <label
+                        key={team.name}
+                        className={`assign-station-card ${checked ? 'checked' : ''}`}
+                      >
+                        <span className="assign-station-info">
+                          <span className="assign-station-name">{team.name}</span>
+                          <span className="assign-station-fro">
+                            {withNgo} with {ngoLabel} · {team.total} member{team.total === 1 ? '' : 's'}
+                          </span>
+                        </span>
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          disabled={creating}
+                          onChange={event =>
+                            setCreateTeams(current =>
+                              event.target.checked
+                                ? [...new Set([...current, team.name])]
+                                : current.filter(value => value !== team.name),
+                            )
+                          }
+                        />
+                      </label>
+                    );
+                  })
+                )}
+              </div>
+              <p className="input-hint">
+                Only members of the ticked teams who have {assignMeta.ngos.find(ngo => ngo.id === createNgo)?.name || 'this NGO'} and a
+                station will see this number.
+              </p>
+            </div>
+          )}
 
           <div className="form-field">
             <label htmlFor="sess-1">{t('sessions.create.label')}</label>
-            <input
-              id="sess-1"
-              type="text"
-              placeholder={t('sessions.create.placeholder')}
-              value={newSessionName}
-              maxLength={50}
-              onChange={e => setNewSessionName(e.target.value)}
-              onKeyDown={e => e.key === 'Enter' && !isComposingKey(e.nativeEvent) && !createDisabled && handleCreate()}
-            />
-            {nameIssues.includes('format') && <p className="input-error">{t('sessions.create.invalidChars')}</p>}
-            {nameIssues.includes('too-short') && <p className="input-error">{t('sessions.create.tooShort')}</p>}
-            {nameIssues.includes('too-long') && (
-              <p className="input-error">{t('sessions.create.tooLong', { length: newSessionName.length })}</p>
-            )}
-            {nameIssues.includes('duplicate') && <p className="input-error">{t('sessions.create.duplicate')}</p>}
+            <p className="input-hint" style={{ margin: 0 }}>
+              Generated from the team: <strong>{newSessionName || '—'}</strong>
+            </p>
           </div>
 
           {/* The API refuses proxyUrl from a key below ADMIN, so the section is not offered. */}
@@ -1443,18 +1516,6 @@ export function Sessions() {
             </>
           }
         >
-          <div className="form-field">
-            <label htmlFor="sess-rename-android">{t('sessions.rename.androidName')}</label>
-            <input
-              id="sess-rename-android"
-              type="text"
-              maxLength={100}
-              placeholder={t('sessions.create.androidNamePlaceholder')}
-              value={renameAndroidName}
-              onChange={e => setRenameAndroidName(e.target.value)}
-            />
-          </div>
-
           <div className="form-field">
             <label htmlFor="sess-rename">{t('sessions.rename.label')}</label>
             <input
@@ -1967,7 +2028,7 @@ export function Sessions() {
         <Modal
           open
           onClose={() => setAssignTarget(null)}
-          title={`Assign stations · ${assignTarget.name}`}
+          title={`Assign teams · ${assignTarget.name}`}
           className="assign-modal"
           closeLabel={t('common.close')}
           footer={
@@ -1987,11 +2048,26 @@ export function Sessions() {
         >
           <div className="assign-ngo-row">
             <span className="assign-ngo-label">NGO</span>
-            <span className="assign-ngo-pill">
-              {assignMeta.ngos.find((ngo) => ngo.id === assignNgo)?.name ||
-                (assignments[assignTarget.id] || [])[0]?.ngo_name ||
-                'Not set'}
-            </span>
+            <select
+              className="assign-ngo-select"
+              value={assignNgo}
+              onChange={(event) => selectAssignNgo(event.target.value)}
+              disabled={assignSaving}
+            >
+              <option value="" disabled>
+                Select NGO…
+              </option>
+              {assignNgo && !assignMeta.ngos.some((ngo) => ngo.id === assignNgo) && (
+                <option value={assignNgo}>
+                  {(assignments[assignTarget.id] || [])[0]?.ngo_name || 'Current NGO'}
+                </option>
+              )}
+              {assignMeta.ngos.map((ngo) => (
+                <option key={ngo.id} value={ngo.id}>
+                  {ngo.name || ngo.code || ngo.id}
+                </option>
+              ))}
+            </select>
           </div>
 
           {cloneCandidates.length > 0 && (
@@ -2010,7 +2086,7 @@ export function Sessions() {
               }}
             >
               <span style={{ color: 'var(--text-secondary, #475569)' }}>
-                Blocked number? Copy its stations:
+                Blocked number? Copy its teams:
               </span>
               <select
                 value={cloneSource}
@@ -2021,7 +2097,7 @@ export function Sessions() {
                 <option value="">Choose a number…</option>
                 {cloneCandidates.map((candidate) => (
                   <option key={candidate.id} value={candidate.id}>
-                    {candidate.name} · {candidate.count} station{candidate.count === 1 ? '' : 's'}
+                    {candidate.name} · {candidate.count} assignment{candidate.count === 1 ? '' : 's'}
                   </option>
                 ))}
               </select>
@@ -2031,100 +2107,97 @@ export function Sessions() {
                 disabled={!cloneSource || cloneSaving}
                 onClick={() => void copyStationsFrom(cloneSource)}
               >
-                {cloneSaving ? <Loader2 size={14} className="animate-spin" /> : 'Copy stations'}
+                {cloneSaving ? <Loader2 size={14} className="animate-spin" /> : 'Copy assignments'}
               </button>
             </div>
           )}
 
           {!assignNgo && (
             <p className="input-error">
-              This session has no NGO. Delete it and create a new session with an NGO to assign stations.
+              This session has no NGO. Delete it and create a new session with an NGO to assign teams.
             </p>
           )}
 
-          <div className="assign-toolbar">
-            <div className="assign-search">
-              <Search size={14} />
-              <input
-                type="search"
-                value={assignSearch}
-                onChange={(event) => setAssignSearch(event.target.value)}
-                placeholder="Search station or FRO…"
-                disabled={!assignNgo}
-              />
+          {/* Every NGO this number already serves, so a multi-NGO number is visible
+              without switching the dropdown. Clicking a row loads its teams. */}
+          {(assignments[assignTarget.id] || []).length > 0 && (
+            <div className="assign-existing" aria-live="polite">
+              {(assignments[assignTarget.id] || []).map((row) => {
+                const access = [
+                  ...(row.teams || []),
+                  ...(row.stations || (row.station ? [row.station] : [])),
+                ];
+                return (
+                  <button
+                    key={row.ngo_id}
+                    type="button"
+                    className={`assign-existing-row ${row.ngo_id === assignNgo ? 'active' : ''}`}
+                    onClick={() => selectAssignNgo(row.ngo_id)}
+                    disabled={assignSaving}
+                  >
+                    <span className="assign-existing-ngo">{row.ngo_name || row.ngo_id}</span>
+                    <span className="assign-existing-teams">
+                      {access.length ? access.join(' · ') : 'No access'}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
-            <div className="assign-toolbar-actions">
-              <button
-                type="button"
-                className="btn-secondary"
-                disabled={!assignNgo || assignSaving || assignStationOptions.length === 0}
-                onClick={() =>
-                  setAssignStations((current) => [
-                    ...new Set([...current, ...assignStationOptions.map((station) => station.station)]),
-                  ])
-                }
-              >
-                Select all
-              </button>
-              <button
-                type="button"
-                className="btn-secondary"
-                disabled={assignSaving || assignStations.length === 0}
-                onClick={() => setAssignStations([])}
-              >
-                Clear
-              </button>
-            </div>
-          </div>
+          )}
 
-          {/* The checked stations can sit far down a long list, so the current assignment is
-              repeated here as removable chips: the operator sees BOD-4 before scrolling. */}
           <div className="assign-selected" aria-live="polite">
-            {assignStations.length === 0 ? (
-              <span className="assign-selected-empty">No station selected yet.</span>
+            {assignTeams.length === 0 ? (
+              <span className="assign-selected-empty">
+                No team selected yet — saving removes access for this NGO.
+              </span>
             ) : (
-              assignStations.map((station) => (
+              assignTeams.map((team) => (
                 <button
                   type="button"
-                  key={station}
+                  key={team}
                   className="assign-chip"
                   disabled={assignSaving}
-                  onClick={() => setAssignStations((current) => current.filter((value) => value !== station))}
-                  title={`Remove ${station}`}
+                  onClick={() => setAssignTeams((current) => current.filter((value) => value !== team))}
+                  title={`Remove ${team}`}
                 >
-                  {station}
+                  {team}
                   <X size={12} />
                 </button>
               ))
             )}
           </div>
 
-          <div className="assign-station-grid" ref={assignGridRef}>
-            {assignStationOptions.length === 0 ? (
+          <div className="assign-station-grid">
+            {assignMeta.teams.length === 0 ? (
               <p className="input-hint" style={{ gridColumn: '1 / -1', margin: '0.5rem' }}>
-                {assignNgo ? 'No stations match this search.' : 'Select an NGO to list its stations.'}
+                No teams configured. Add UCS1–UCS4 to the team roster first.
               </p>
             ) : (
-              assignStationOptions.map((station) => {
-                const checked = assignStations.includes(station.station);
+              assignMeta.teams.map((team) => {
+                const checked = assignTeams.includes(team.name);
+                const withNgo = team.byNgo[assignNgo] || 0;
+                const ngoLabel =
+                  assignMeta.ngos.find((ngo) => ngo.id === assignNgo)?.name || 'this NGO';
                 return (
                   <label
-                    key={station.station}
+                    key={team.name}
                     className={`assign-station-card ${checked ? 'checked' : ''}`}
                   >
                     <span className="assign-station-info">
-                      <span className="assign-station-name">{station.station}</span>
-                      <span className="assign-station-fro">{station.worker_name || 'Unassigned'}</span>
+                      <span className="assign-station-name">{team.name}</span>
+                      <span className="assign-station-fro">
+                        {withNgo} with {ngoLabel} · {team.total} member{team.total === 1 ? '' : 's'}
+                      </span>
                     </span>
                     <input
                       type="checkbox"
                       checked={checked}
                       disabled={assignSaving}
                       onChange={(event) =>
-                        setAssignStations((current) =>
+                        setAssignTeams((current) =>
                           event.target.checked
-                            ? [...current, station.station]
-                            : current.filter((value) => value !== station.station),
+                            ? [...new Set([...current, team.name])]
+                            : current.filter((value) => value !== team.name),
                         )
                       }
                     />
@@ -2133,6 +2206,14 @@ export function Sessions() {
               })
             )}
           </div>
+
+          {assignNgo && legacyStationsForNgo.length > 0 && (
+            <p className="input-hint">
+              This NGO still has {legacyStationsForNgo.length} direct station grant
+              {legacyStationsForNgo.length === 1 ? '' : 's'} ({legacyStationsForNgo.slice(0, 4).join(', ')}
+              {legacyStationsForNgo.length > 4 ? '…' : ''}). Saving replaces them with the ticked teams.
+            </p>
+          )}
 
           {assignments[assignTarget.id]?.length > 0 && (
             <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '0.75rem' }}>
@@ -2162,7 +2243,7 @@ export function Sessions() {
               <span role="columnheader">Session</span>
               <span role="columnheader">Status</span>
               <span role="columnheader">NGO</span>
-              <span role="columnheader">Station</span>
+              <span role="columnheader">Team</span>
               <span role="columnheader">Agent / FRO</span>
               <span role="columnheader">{t('sessions.card.phone')}</span>
               <span role="columnheader" className="col-actions">Actions</span>
@@ -2170,7 +2251,7 @@ export function Sessions() {
 
             {filteredSessions.map(session => {
               const assignedNgos = assignmentNgos(session.id);
-              const assignedStations = assignmentStations(session.id);
+              const assignedTeams = assignmentTeams(session.id);
               const assignedAgents = assignmentAgents(session.id);
               return (
                 <div
@@ -2230,13 +2311,13 @@ export function Sessions() {
                   </div>
 
                   <div className="row-pill-stack" role="cell">
-                    {assignedStations.length ? (
-                      assignedStations.map(station => (
-                        <span key={station} className="row-station-chip">{station}</span>
+                    {assignedTeams.length ? (
+                      assignedTeams.map(team => (
+                        <span key={team} className="row-station-chip">{team}</span>
                       ))
                     ) : (
                       <span className="row-muted">
-                        {assignments[session.id]?.length ? 'No station' : '—'}
+                        {assignments[session.id]?.length ? 'No team' : '—'}
                       </span>
                     )}
                   </div>

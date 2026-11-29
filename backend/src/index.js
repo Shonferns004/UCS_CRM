@@ -1547,6 +1547,23 @@ await ensureSsLeadAiSchema().catch(e => console.error('ensureSsLeadAiSchema fail
     // stopped server never leaves the database reachable from this machine.
     registerLocalDbAccessCleanup();
   });
+
+  // A second copy of this backend (a nodemon watcher plus a manual
+  // `node src/index.js`, or a stale process left on the port) fails to bind with
+  // EADDRINUSE. Node would dump the full stack through `uncaughtException`, so
+  // the console shows the real cause buried in noise. Print one actionable line
+  // instead; nodemon then waits for the next file change as usual.
+  server.on('error', (error) => {
+    if (error?.code === 'EADDRINUSE') {
+      // writeSync, not console.error: stderr is a pipe under nodemon, and
+      // process.exit() would drop a queued async write, leaving a blank crash.
+      fs.writeSync(2, `Port ${PORT} is already in use. Another backend is running - stop it and save a file to restart.\n`);
+      process.exit(1);
+    }
+    fs.writeSync(2, `Server error: ${error?.message || error}\n`);
+    process.exit(1);
+  });
+
   const { initRealtime } = await import('./socket.js');
   await initRealtime(server);
 }

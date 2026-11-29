@@ -280,6 +280,27 @@ const LEVEL_LABEL: Record<LogLevel, string> = {
 // Keys that are rendered in the line prefix rather than the trailing metadata.
 const STRUCTURAL_KEYS = new Set(['timestamp', 'level', 'context', 'message', 'trace']);
 
+/**
+ * Minimal console mode (LOG_MINIMAL=true): the boot line, the API-key banner and errors only.
+ *
+ * The gateway is normally started by nodemon / nest --watch in a terminal that is also used for
+ * other work, where Nest's InstanceLoader + RouterExplorer dump (one line per module and route) and
+ * the per-session lifecycle chatter bury the few lines that matter. Everything still reaches the
+ * UI; this only trims the terminal.
+ */
+export function minimalConsoleEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  const value = String(env.LOG_MINIMAL ?? '').trim().toLowerCase();
+  return value === '1' || value === 'true' || value === 'yes' || value === 'on';
+}
+
+/** Whether a line survives minimal mode: every error, the boot line, and the AuthService banner. */
+export function minimalConsoleKeeps(level: LogLevel, context: string, message: string): boolean {
+  if (level === LogLevel.ERROR) return true;
+  if (level !== LogLevel.INFO) return false;
+  if (context === 'AuthService') return true;
+  return message.includes('OpenWA is running on');
+}
+
 @Injectable({ scope: Scope.TRANSIENT })
 export class LoggerService implements NestLoggerService {
   private context: string = 'Application';
@@ -359,6 +380,13 @@ export class LoggerService implements NestLoggerService {
 
     const timestamp = new Date().toISOString();
     const contextName = typeof context === 'string' ? context : this.context;
+
+    // LOG_MINIMAL trims the terminal to the boot line, the API-key banner and errors (without stacks).
+    const minimal = minimalConsoleEnabled();
+    if (minimal) {
+      if (!minimalConsoleKeeps(level, contextName, message)) return;
+      trace = undefined;
+    }
 
     // Stamp every log line with the active request id (set by requestContextMiddleware) so a request
     // can be traced across logs. Absent outside a request scope (boot, workers, cron).

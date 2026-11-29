@@ -2,6 +2,7 @@ import db from '../config/db.js';
 import { normalizeRole } from '../middleware/authMiddleware.js';
 import { resolveFroIdentity, stationAccessForWorker } from '../routes/openwaAssignmentsRoutes.js';
 import { normalizePhoneDigits } from '../bootstrap/ensureWhatsAppChatScopeSchema.js';
+import { effectiveStationRows } from './whatsappTeams.js';
 
 // Station-owned WhatsApp chats.
 //
@@ -174,6 +175,39 @@ async function releaseSessionClash(sessionId, keepId) {
   }
 }
 
+/**
+ * Move team/station access stored on a session's provisional number onto the real
+ * phone-matched number before the provisional row is released. Teams hang off the
+ * number, so without this an assignment made before the QR scan would be lost the
+ * moment WhatsApp reports the phone.
+ */
+async function carryNumberAccess(sessionId, keepId) {
+  try {
+    const { rows } = await db._pool.query(
+      'SELECT id FROM whatsapp_numbers WHERE session_id = $1 AND id <> $2',
+      [sessionId, keepId],
+    );
+    for (const row of rows) {
+      await db._pool.query(
+        `INSERT INTO whatsapp_number_teams (number_id, ngo_id, team, assigned_by)
+         SELECT $1, ngo_id, team, assigned_by FROM whatsapp_number_teams WHERE number_id = $2
+         ON CONFLICT (number_id, ngo_id, team) DO NOTHING`,
+        [keepId, row.id],
+      );
+      await db._pool.query(
+        `INSERT INTO whatsapp_number_stations (number_id, ngo_id, station, assigned_by)
+         SELECT $1, ngo_id, station, assigned_by FROM whatsapp_number_stations WHERE number_id = $2
+         ON CONFLICT (number_id, ngo_id, station) DO NOTHING`,
+        [keepId, row.id],
+      );
+    }
+  } catch (error) {
+    if (error?.code !== '42P01' && !/does not exist/i.test(error?.message || '')) {
+      console.error('[whatsappChatScope] number access carry failed:', error.message);
+    }
+  }
+}
+
 async function ensureNumber({ sessionId, phone, label, status }) {
   const normalized = normalizePhoneDigits(phone) || null;
 
@@ -181,8 +215,9 @@ async function ensureNumber({ sessionId, phone, label, status }) {
     const { rows } = await db._pool.query('SELECT * FROM whatsapp_numbers WHERE phone = $1 LIMIT 1', [normalized]);
     if (rows[0]) {
       // A provisional row created before the QR scan may still hold this session
-      // id. Release it first: `session_id` is unique, and if it holds no chats it
-      // is safe to drop.
+      // id. Carry its team/station access first, then release it: `session_id` is
+      // unique, and if it holds no chats it is safe to drop.
+      await carryNumberAccess(sessionId, rows[0].id);
       await releaseSessionClash(sessionId, rows[0].id);
       const previousSession = rows[0].session_id;
       const { rows: saved } = await db._pool.query(
@@ -255,10 +290,9 @@ async function carryStationAssignments(fromSessionId, toSessionId, sessionName) 
 export async function numberStations(numberId) {
   if (!numberId) return [];
   try {
-    const { rows } = await db._pool.query(
-      `SELECT ngo_id, station FROM whatsapp_number_stations WHERE number_id = $1`,
-      [numberId],
-    );
+    // Direct station rows plus the stations of the number's current team members.
+    // Teams are resolved on every read, so membership changes need no re-save.
+    const rows = await effectiveStationRows({ numberId });
     if (rows.length) return rows.map((row) => ({ ngoId: row.ngo_id, station: row.station }));
 
     // A boot that has not mirrored yet, or a number created a moment ago: the
@@ -321,12 +355,8 @@ export async function sessionIdsForScope(scope) {
 
   const ids = new Set();
   try {
-    const { rows } = await db._pool.query(`
-      SELECT DISTINCT n.id AS number_id, n.session_id, s.ngo_id, s.station
-        FROM whatsapp_numbers n
-        JOIN whatsapp_number_stations s ON s.number_id = n.id
-       WHERE n.session_id IS NOT NULL
-    `);
+    // Direct station grants plus the current members of the number's teams.
+    const rows = await effectiveStationRows();
     for (const row of rows) {
       if (scope.pairs.has(pairKey(row.ngo_id, row.station)) && row.session_id) ids.add(row.session_id);
     }
@@ -1025,26 +1055,25 @@ export async function listLeads({ limit = 100, offset = 0, includeIgnored = fals
 
 /** Stations available for a lead's number, for the assign dialog. */
 export async function stationsForNumber(numberId) {
-  const read = () => db._pool.query(
-    `SELECT s.ngo_id, s.station, n.name AS ngo_name
-       FROM whatsapp_number_stations s
-       JOIN ngos n ON n.id = s.ngo_id
-      WHERE s.number_id = $1
-      ORDER BY n.name ASC, s.station ASC`,
-    [numberId],
-  );
-  let { rows } = await read();
-  if (!rows.length) {
-    const { rows: numberRows } = await db._pool.query(
-      `SELECT session_id FROM whatsapp_numbers WHERE id = $1 LIMIT 1`,
-      [numberId],
-    );
-    if (numberRows[0]?.session_id) {
-      await mirrorNumberStationsById(numberId, numberRows[0].session_id);
-      ({ rows } = await read());
-    }
+  const pairs = await numberStations(numberId);
+  if (!pairs.length) return [];
+  const ngoIds = [...new Set(pairs.map((row) => row.ngoId).filter(Boolean))];
+  let names = new Map();
+  if (ngoIds.length) {
+    const { data } = await db.from('ngos').select('id, name').in('id', ngoIds);
+    names = new Map((data || []).map((ngo) => [ngo.id, ngo.name]));
   }
-  return rows;
+  return pairs
+    .map((row) => ({
+      ngo_id: row.ngoId,
+      station: row.station,
+      ngo_name: names.get(row.ngoId) || null,
+    }))
+    .sort(
+      (a, b) =>
+        String(a.ngo_name || '').localeCompare(String(b.ngo_name || '')) ||
+        a.station.localeCompare(b.station, undefined, { numeric: true, sensitivity: 'base' }),
+    );
 }
 
 export async function assignLead({ chatId, ngoId, station, userId }) {

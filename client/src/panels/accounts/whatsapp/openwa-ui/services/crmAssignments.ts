@@ -1,20 +1,34 @@
 import { api } from '../../../../../api/auth';
 
-// CRM-side assignment endpoints (not the OpenWA gateway): which NGO + FRO station
-// owns each gateway session.
+// CRM-side assignment endpoints (not the OpenWA gateway): which NGO + teams
+// own each gateway session. `stations` remains for numbers that predate teams.
 export interface OpenwaAssignment {
   id?: string;
   session_id: string;
   session_name?: string | null;
   ngo_id: string;
   ngo_name?: string | null;
+  /** One row per (session, NGO); these are every team on that row. */
+  teams?: string[];
+  /** Legacy station rows still attached to the same NGO. */
+  stations?: string[];
+  /** First legacy station, kept for older callers. */
   station?: string | null;
-  /** The FRO/agent the station belongs to, so the session list can say who holds it. */
+  /** The FRO/agent a legacy station belongs to, so the list can say who holds it. */
   fro_worker_id?: string | null;
   fro_name?: string | null;
   fro_login_id?: string | null;
   created_at?: string;
   updated_at?: string;
+}
+
+export interface OpenwaTeam {
+  /** UCS1..UCS4, from the Accounts team roster. */
+  name: string;
+  /** Active workers currently in the team. */
+  total: number;
+  /** Active members per NGO id, for the "10 with BSCT" hint on the card. */
+  byNgo: Record<string, number>;
 }
 
 export interface OpenwaNgo {
@@ -45,6 +59,8 @@ export interface MyAssignment {
   sessionName?: string | null;
   /** Every station this number serves. One session = one WhatsApp, so it appears once. */
   stations?: MyAssignmentStation[];
+  /** Teams behind the access, e.g. ["UCS1"]. */
+  teams?: string[];
   /** First station, kept for callers that predate the grouped response. */
   station: string;
   ngoId: string;
@@ -63,7 +79,11 @@ export interface MyAssignment {
 
 export const openwaAssignmentsApi = {
   meta: () =>
-    api('/openwa-assignments/meta', { cache: 'no-store' }) as Promise<{ ngos: OpenwaNgo[]; stations: OpenwaStation[] }>,
+    api('/openwa-assignments/meta', { cache: 'no-store' }) as Promise<{
+      ngos: OpenwaNgo[];
+      stations: OpenwaStation[];
+      teams: OpenwaTeam[];
+    }>,
 
   list: () =>
     api('/openwa-assignments', { cache: 'no-store' }) as Promise<{ assignments: OpenwaAssignment[] }>,
@@ -72,6 +92,8 @@ export const openwaAssignmentsApi = {
     sessionId: string;
     sessionName?: string;
     ngoId: string;
+    /** Team list for the new session; omitted for a legacy station-only call. */
+    teams?: string[];
     station?: string;
   }) =>
     api('/openwa-assignments', {
@@ -79,8 +101,8 @@ export const openwaAssignmentsApi = {
       body: JSON.stringify(payload),
     }) as Promise<{ assignments: OpenwaAssignment[] }>,
 
-  // Replace the session's station set for one NGO (add / remove / move in one save).
-  replace: (sessionId: string, payload: { sessionName?: string; ngoId: string; stations: string[] }) =>
+  // Replace the session's team list for one NGO (empty array clears it).
+  replace: (sessionId: string, payload: { sessionName?: string; ngoId: string; teams: string[] }) =>
     api(`/openwa-assignments/${encodeURIComponent(sessionId)}`, {
       method: 'PUT',
       body: JSON.stringify(payload),
