@@ -75,6 +75,43 @@ export async function ensureWhatsAppChatScopeSchema() {
       ON whatsapp_number_teams (ngo_id, team)
   `);
 
+  // Per-session, per-person plugin scope: the AI responder may be enabled on a number
+  // but answer only the chats of the named stations (the people chosen in the UI).
+  // No rows for a session means "every person on the number", so existing setups keep
+  // working until a scope is saved.
+  await db._pool.query(`
+    CREATE TABLE IF NOT EXISTS whatsapp_plugin_scopes (
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      plugin_id text NOT NULL,
+      session_id text NOT NULL,
+      ngo_id uuid REFERENCES ngos(id) ON DELETE CASCADE,
+      station text NOT NULL,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      UNIQUE (plugin_id, session_id, ngo_id, station)
+    )
+  `);
+  await db._pool.query(`
+    CREATE INDEX IF NOT EXISTS idx_whatsapp_plugin_scopes_session
+      ON whatsapp_plugin_scopes (plugin_id, session_id)
+  `);
+
+  // Media the AI responder may send (QR codes, leaflets…). The bytes live here; the
+  // gateway receives a public token URL and fetches it when a reply asks for the file.
+  await db._pool.query(`
+    CREATE TABLE IF NOT EXISTS whatsapp_media_library (
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      token text NOT NULL UNIQUE,
+      title text NOT NULL,
+      keywords text,
+      caption text,
+      mime_type text NOT NULL,
+      file_name text,
+      data bytea NOT NULL,
+      created_by uuid,
+      created_at timestamptz NOT NULL DEFAULT now()
+    )
+  `);
+
   // The chat registry. `station` NULL means "lead": it is shown only on the
   // admin-only Leads page, never in a user's inbox, until an admin assigns it.
   // `assignment_source` keeps a manual assignment from being overwritten by the

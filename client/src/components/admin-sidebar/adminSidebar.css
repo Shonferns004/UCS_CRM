@@ -1164,7 +1164,13 @@
   }
 }
 
-/* ── Hover-expand rail ───────────────────────────────────────────────────── */
+/* Sidebars stay open across the CRM: the collapse control is never offered. The
+   rail panels get .rail-pinned in their JSX; Accounts keeps its full width. */
+.sb-collapse,
+.sidebar-collapse-btn {
+  display: none !important;
+}
+
 /* Rest: a 64px icon rail. Hover: it opens over the page, the content never
    shifts. The same behaviour is repeated for Accounts, Dev/Social and SIM
    because those three paint their own sidebar shells. */

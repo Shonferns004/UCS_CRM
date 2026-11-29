@@ -1016,21 +1016,6 @@ export function Sessions() {
     ];
   };
 
-  // Who holds each number. `fro_name` is the worker the station is assigned to (the
-  // authoritative owner); the login is showed in the cell's title for the exact account.
-  const assignmentAgents = (sessionId: string): { name: string; login: string | null }[] => {
-    const list = assignments[sessionId] || [];
-    const seen = new Set<string>();
-    const out: { name: string; login: string | null }[] = [];
-    for (const row of list) {
-      const name = row.fro_name || row.fro_login_id;
-      if (!name || seen.has(name)) continue;
-      seen.add(name);
-      out.push({ name, login: row.fro_login_id || null });
-    }
-    return out;
-  };
-
   // Everything the old icon row offered, as menu entries. The order is the order an operator
   // reaches for them: pair/rename/assign first, lifecycle next, destructive last.
   const sessionMenuActions = (session: Session) => {
@@ -2244,7 +2229,6 @@ export function Sessions() {
               <span role="columnheader">Status</span>
               <span role="columnheader">NGO</span>
               <span role="columnheader">Team</span>
-              <span role="columnheader">Agent / FRO</span>
               <span role="columnheader">{t('sessions.card.phone')}</span>
               <span role="columnheader" className="col-actions">Actions</span>
             </div>
@@ -2252,7 +2236,6 @@ export function Sessions() {
             {filteredSessions.map(session => {
               const assignedNgos = assignmentNgos(session.id);
               const assignedTeams = assignmentTeams(session.id);
-              const assignedAgents = assignmentAgents(session.id);
               return (
                 <div
                   key={session.id}
@@ -2270,10 +2253,10 @@ export function Sessions() {
                   }}
                 >
                   <div className="row-session" role="cell">
-                    {/* The list's first column is the Android phone/account name; the gateway's
-                        internal session name stays available as the hover title. */}
+                    {/* The session name is generated from the team (UCS1-482), so it is the
+                        first column; it used to show the Android account name instead. */}
                     <strong className="row-session-name" title={session.name}>
-                      {session.androidName || '—'}
+                      {session.name || '—'}
                     </strong>
                     {awaitsPairing(session) && (
                       <span className="row-note">
@@ -2319,22 +2302,6 @@ export function Sessions() {
                       <span className="row-muted">
                         {assignments[session.id]?.length ? 'No team' : '—'}
                       </span>
-                    )}
-                  </div>
-
-                  <div className="row-agent" role="cell">
-                    {assignedAgents.length ? (
-                      assignedAgents.map(agent => (
-                        <span
-                          key={agent.name}
-                          className="row-agent-name"
-                          title={agent.login ? `${agent.name} (${agent.login})` : agent.name}
-                        >
-                          {agent.name}
-                        </span>
-                      ))
-                    ) : (
-                      <span className="row-muted">—</span>
                     )}
                   </div>
 

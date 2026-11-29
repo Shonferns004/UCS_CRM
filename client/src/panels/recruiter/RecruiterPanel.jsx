@@ -37,7 +37,7 @@ function Sidebar({ open, onClose, onOpenSettings }) {
   return (
     <>
       {open && <div className="sidebar-overlay" onClick={onClose} />}
-      <aside className={`sidebar${open ? ' open' : ''}`}>
+      <aside className={`sidebar rail-pinned${open ? ' open' : ''}`}>
         <div className="sb-header">
           <div className="sb-mark">RC</div>
           <div className="sb-brand"><h1>UFS</h1><span>Recruiter Panel</span></div>

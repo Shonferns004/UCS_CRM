@@ -1586,11 +1586,10 @@
 .sessions-page .session-row {
   display: grid;
   grid-template-columns:
-    minmax(190px, 1.5fr)
+    minmax(200px, 1.6fr)
     112px
+    minmax(130px, 1fr)
     minmax(120px, 0.9fr)
-    minmax(110px, 0.8fr)
-    minmax(160px, 1.1fr)
     132px
     56px;
   gap: 12px;
