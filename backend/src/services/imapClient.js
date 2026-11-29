@@ -36,7 +36,10 @@ export function isImapTransportError(error) {
  * makes sure the error event is consumed.
  */
 export function createImapClient(config, label = 'imap') {
-  const client = new ImapFlow(config);
+  // logger:false is ImapFlow's documented way to disable its pino protocol
+  // dump (every IMAP command response, at debug level). Failures still reach
+  // the 'error' listener below, so nothing important is lost.
+  const client = new ImapFlow({ ...config, logger: false });
 
   client.on('error', (error) => {
     console.error(

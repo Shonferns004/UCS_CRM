@@ -1012,6 +1012,7 @@ export async function sendMailboxMessage({
 
 let schedulerTimer = null;
 let schedulerRunning = false;
+let lastFailureSignature = '';
 
 // How often every sender mailbox is polled. Two minutes keeps the Mailbox tab
 // feeling live without holding IMAP connections open (IDLE) on a shared host.
@@ -1030,7 +1031,16 @@ export function startMailboxScheduler(intervalMs = schedulerIntervalMs()) {
     try {
       const results = await syncAllMailboxes();
       const failed = results.filter((r) => r.error);
-      if (failed.length) console.error('[mailbox] sync errors:', failed.map((r) => `${r.account}: ${r.error}`).join(' | '));
+      // Each mailbox stores its own error in mailbox_state, which is what the
+      // Mailbox tab reads. Only a *changed* failure set is worth a line; the
+      // same 7 accounts failing every 2 minutes is noise.
+      const signature = failed.map((r) => `${r.account}: ${r.error}`).join(' | ');
+      if (signature && signature !== lastFailureSignature) {
+        lastFailureSignature = signature;
+        console.warn('[mailbox] sync errors:', signature);
+      } else if (!signature) {
+        lastFailureSignature = '';
+      }
     } catch (error) {
       console.error('[mailbox] scheduler error:', error?.message || error);
     } finally {

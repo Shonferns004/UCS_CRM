@@ -188,10 +188,15 @@ import { ensureStationLeadTransferSchema } from './bootstrap/ensureStationLeadTr
 import { ensureUniqueDonorAdditionSchema } from './bootstrap/ensureUniqueDonorAdditionSchema.js';
 import { ensureLeadAlertSchema } from './bootstrap/ensureLeadAlertSchema.js';
 import { aiSuggestionsStartupReport } from './utils/aiSuggestions.js';
+import { installQuietLogs, rawLog } from './config/quietLogs.js';
 
 dotenv.config({ override: true });
 
-const _log = console.log;
+// Terminal output switch — silent by default, LOG_LEVEL=quiet for errors only,
+// LOG_LEVEL=verbose to get the old firehose back. See config/quietLogs.js.
+installQuietLogs();
+
+const _log = rawLog;
 
 /* Reports which AI provider will answer Event Head suggestions, and in what
    order. Provider name and model only — never a key, a key length, a prefix or

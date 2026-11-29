@@ -24,6 +24,10 @@ export async function purgeOldNotifications({
     }
     return deleted;
   } catch (error) {
+    // 42P01 = undefined_table. The log table is created by the notification
+    // schema in deployed environments only; a fresh/local database simply has
+    // nothing to purge, which is not a failure worth printing on every boot.
+    if (error?.code === '42P01') return 0;
     console.error(
       '[notificationRetention] purge failed:',
       error?.message || String(error),
