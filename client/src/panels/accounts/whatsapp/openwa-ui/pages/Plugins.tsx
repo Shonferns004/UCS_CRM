@@ -32,6 +32,7 @@ import * as XLSX from 'xlsx';
 import { pluginsApi } from '../services/api';
 import type { Plugin, CatalogPlugin, PluginConfigField } from '../services/api';
 import { openwaAssignmentsApi } from '../services/crmAssignments';
+import { api } from '../../../../../api/auth';
 import { injectConfigUiCsp } from '../utils/pluginFrameSecurity';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { useTheme } from '../hooks/useTheme';
@@ -1081,6 +1082,195 @@ function AiNgoTab({ plugin }: { plugin: Plugin }) {
   );
 }
 
+function MediaLibraryTab() {
+  const toast = useToast();
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [items, setItems] = useState<
+    Array<{
+      id: string;
+      key?: string | null;
+      title: string;
+      keywords?: string | null;
+      caption?: string | null;
+      mimeType?: string | null;
+      fileName?: string | null;
+      url: string;
+    }>
+  >([]);
+  const [loading, setLoading] = useState(true);
+  const [title, setTitle] = useState('');
+  const [keywords, setKeywords] = useState('');
+  const [caption, setCaption] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const data: any = await api('/openwa-media-library');
+      setItems(Array.isArray(data?.items) ? data.items : []);
+    } catch {
+      toast.error('Could not load the media library.');
+    } finally {
+      setLoading(false);
+    }
+  }, [toast]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const upload = async () => {
+    const file = fileRef.current?.files?.[0];
+    if (!file) {
+      toast.error('Choose a file first.');
+      return;
+    }
+    if (!title.trim()) {
+      toast.error('Give the file a title — the AI uses it to choose.');
+      return;
+    }
+    if (file.size > 4 * 1024 * 1024) {
+      toast.error('That file is over 4 MB.');
+      return;
+    }
+    setBusy(true);
+    try {
+      const base64 = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || '').replace(/^data:[^;]+;base64,/, ''));
+        reader.onerror = () => reject(reader.error || new Error('Could not read the file'));
+        reader.readAsDataURL(file);
+      });
+      const result: any = await api('/openwa-media-library', {
+        method: 'POST',
+        body: JSON.stringify({
+          title: title.trim(),
+          keywords: keywords.trim(),
+          caption: caption.trim(),
+          mimeType: file.type,
+          fileName: file.name,
+          base64,
+        }),
+      });
+      if (result?.injected && result.injected.ok === false) {
+        toast.error('File saved, but the gateway did not accept the library index', result.injected.message);
+      } else {
+        toast.success('File added — the AI can send it now.');
+      }
+      setTitle('');
+      setKeywords('');
+      setCaption('');
+      if (fileRef.current) fileRef.current.value = '';
+      await load();
+    } catch (err: any) {
+      toast.error(err?.message || 'Could not upload the file.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async (item: { id: string; title: string }) => {
+    if (!window.confirm(`Remove "${item.title}" from the AI library?`)) return;
+    try {
+      await api(`/openwa-media-library/${encodeURIComponent(item.id)}`, { method: 'DELETE' });
+      toast.success('Removed from the library.');
+      await load();
+    } catch (err: any) {
+      toast.error(err?.message || 'Could not remove the file.');
+    }
+  };
+
+  return (
+    <div className="ai-library">
+      <section className="sessions-section">
+        <h3>Add a file for the AI to send</h3>
+        <small>
+          A QR code, a leaflet, a receipt sample. The title and the “asks about” words are what the
+          AI sees when it picks a file to send.
+        </small>
+        <div className="ai-library-form">
+          <label>
+            <span>Title *</span>
+            <input
+              value={title}
+              onChange={(event) => setTitle(event.target.value)}
+              placeholder="Donation QR code"
+              maxLength={80}
+            />
+          </label>
+          <label>
+            <span>Asks about (keywords)</span>
+            <input
+              value={keywords}
+              onChange={(event) => setKeywords(event.target.value)}
+              placeholder="qr, qr code, upi, donate, payment"
+              maxLength={300}
+            />
+          </label>
+          <label>
+            <span>Caption sent with the file</span>
+            <input
+              value={caption}
+              onChange={(event) => setCaption(event.target.value)}
+              placeholder="Scan this QR to donate"
+              maxLength={300}
+            />
+          </label>
+          <label>
+            <span>File * (PNG, JPEG, WEBP, GIF, PDF · max 4 MB)</span>
+            <input
+              ref={fileRef}
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/gif,application/pdf"
+            />
+          </label>
+          <button
+            type="button"
+            className="btn-primary"
+            onClick={() => void upload()}
+            disabled={busy || !title.trim()}
+          >
+            {busy ? <Loader2 size={15} className="animate-spin" /> : <Upload size={15} />}
+            Add to library
+          </button>
+        </div>
+      </section>
+
+      <section className="sessions-section">
+        <h3>Library</h3>
+        {loading ? (
+          <div className="config-ui-status">
+            <Loader2 size={18} className="animate-spin" />
+          </div>
+        ) : items.length === 0 ? (
+          <p className="sessions-empty">No files yet. Add a QR code above.</p>
+        ) : (
+          <div className="ai-library-grid">
+            {items.map((item) => (
+              <div key={item.id} className="ai-library-card">
+                {String(item.mimeType || '').startsWith('image/') ? (
+                  <img src={item.url} alt={item.title} loading="lazy" />
+                ) : (
+                  <div className="ai-library-file">PDF</div>
+                )}
+                <div className="ai-library-meta">
+                  <strong>{item.title}</strong>
+                  <span>key: {item.key || '—'}</span>
+                  {item.keywords ? <span>asks: {item.keywords}</span> : null}
+                  {item.caption ? <span>caption: {item.caption}</span> : null}
+                </div>
+                <button type="button" className="btn-secondary" onClick={() => void remove(item)}>
+                  Remove
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
+
 function SessionsTab({ plugin }: { plugin: Plugin }) {
   const { t, i18n } = useTranslation();
   const toast = useToast();
@@ -1190,6 +1380,115 @@ function SessionsTab({ plugin }: { plugin: Plugin }) {
 
   const hasOverride = (sid: string): boolean => Object.keys(plugin.sessionConfig?.[sid] ?? {}).length > 0;
 
+  // Sessions are named "<TEAM>-<number>" (UCS1-482) since the auto-name change, so the
+  // activation list can be grouped by team: one click enables the plugin for every
+  // number of that team instead of ticking them one by one.
+  const teamGroups = useMemo(() => {
+    const teamOf = (name?: string | null) => {
+      const match = String(name || '').trim().match(/^([A-Za-z]+\d+)\b/);
+      return match ? match[1].toUpperCase() : 'Other';
+    };
+    const map = new Map<string, typeof sessions>();
+    for (const session of sessions) {
+      const key = teamOf(session.name);
+      const list = map.get(key) ?? [];
+      list.push(session);
+      map.set(key, list);
+    }
+    return [...map.entries()].sort(([a], [b]) =>
+      a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }),
+    );
+  }, [sessions]);
+
+  const toggleTeam = (ids: string[], checked: boolean) => {
+    const next = new Set(picked);
+    for (const id of ids) {
+      if (checked) next.add(id);
+      else next.delete(id);
+    }
+    setPicked(next);
+  };
+
+  // Per-person scope, AI responder only: the plugin may answer just the chats of the
+  // chosen stations on this number. Stored in the CRM, enforced by a guard call from the
+  // gateway plugin, so no provider call is spent on an excluded person's chat.
+  const [scopeStations, setScopeStations] = useState<
+    Array<{ ngoId: string; ngoName?: string | null; station: string; workerName?: string | null }>
+  >([]);
+  const [scopeSelected, setScopeSelected] = useState<Set<string>>(new Set());
+  const [scopeConfigured, setScopeConfigured] = useState(false);
+  const [scopeLoading, setScopeLoading] = useState(false);
+  const [scopeSaving, setScopeSaving] = useState(false);
+  const scopeKey = (row: { ngoId?: string | null; station: string }) =>
+    `${row.ngoId || ''}\u0000${row.station}`;
+
+  useEffect(() => {
+    if (plugin.id !== 'ai-responder' || !selSession) {
+      setScopeStations([]);
+      setScopeSelected(new Set());
+      setScopeConfigured(false);
+      return;
+    }
+    let alive = true;
+    setScopeLoading(true);
+    void api(`/openwa-plugin-scope/ai-responder/${encodeURIComponent(selSession)}`)
+      .then((data: any) => {
+        if (!alive) return;
+        const rows = Array.isArray(data?.stations) ? data.stations : [];
+        setScopeStations(rows);
+        setScopeSelected(
+          new Set(
+            (Array.isArray(data?.selected) ? data.selected : []).map((row: any) => scopeKey(row)),
+          ),
+        );
+        setScopeConfigured(Boolean(data?.configured));
+      })
+      .catch(() => {
+        if (alive) {
+          setScopeStations([]);
+          setScopeSelected(new Set());
+          setScopeConfigured(false);
+        }
+      })
+      .finally(() => {
+        if (alive) setScopeLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [plugin.id, selSession]);
+
+  const saveScope = async () => {
+    if (!selSession) return;
+    setScopeSaving(true);
+    try {
+      const stations = scopeStations
+        .filter((row) => scopeSelected.has(scopeKey(row)))
+        .map((row) => ({ ngoId: row.ngoId, station: row.station }));
+      const result: any = await api(
+        `/openwa-plugin-scope/ai-responder/${encodeURIComponent(selSession)}`,
+        { method: 'PUT', body: JSON.stringify({ stations }) },
+      );
+      setScopeConfigured(stations.length > 0);
+      if (result?.guard && result.guard.ok === false) {
+        toast.error(
+          'Scope saved, but the gateway did not accept the guard config',
+          result.guard.message || 'Restart the gateway and save again.',
+        );
+      } else {
+        toast.success(
+          stations.length
+            ? `AI answers only ${stations.length} selected person${stations.length === 1 ? '' : 's'} on this number.`
+            : 'Scope cleared: AI answers everyone on this number.',
+        );
+      }
+    } catch (err: any) {
+      toast.error(err?.message || 'Could not save the scope.');
+    } finally {
+      setScopeSaving(false);
+    }
+  };
+
   return (
     <div className="sessions-tab">
       <section className="sessions-section">
@@ -1207,22 +1506,48 @@ function SessionsTab({ plugin }: { plugin: Plugin }) {
           (sessions.length === 0 ? (
             <p className="sessions-empty">{t('plugins.sessions.noSessions')}</p>
           ) : (
-            <div className="sessions-checklist">
-              {sessions.map(s => (
-                <label key={s.id} className="sessions-check">
-                  <input
-                    type="checkbox"
-                    checked={picked.has(s.id)}
-                    onChange={e => {
-                      const next = new Set(picked);
-                      if (e.target.checked) next.add(s.id);
-                      else next.delete(s.id);
-                      setPicked(next);
-                    }}
-                  />
-                  <span>{s.name || s.id}</span>
-                </label>
-              ))}
+            <div className="sessions-teams">
+              <p className="sessions-team-hint">
+                Pick a whole team to enable the plugin on every number it owns, or open a team
+                and tick single numbers.
+              </p>
+              {teamGroups.map(([team, list]) => {
+                const ids = list.map(session => session.id);
+                const selected = ids.filter(id => picked.has(id)).length;
+                const all = ids.length > 0 && selected === ids.length;
+                return (
+                  <div className="sessions-team" key={team}>
+                    <label className="sessions-team-head">
+                      <input
+                        type="checkbox"
+                        checked={all}
+                        onChange={event => toggleTeam(ids, event.target.checked)}
+                      />
+                      <strong>{team}</strong>
+                      <span className="sessions-team-count">
+                        {selected}/{ids.length}
+                      </span>
+                    </label>
+                    <div className="sessions-checklist">
+                      {list.map(s => (
+                        <label key={s.id} className="sessions-check">
+                          <input
+                            type="checkbox"
+                            checked={picked.has(s.id)}
+                            onChange={e => {
+                              const next = new Set(picked);
+                              if (e.target.checked) next.add(s.id);
+                              else next.delete(s.id);
+                              setPicked(next);
+                            }}
+                          />
+                          <span>{s.name || s.id}</span>
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           ))}
         <button className="btn-primary" onClick={() => void saveActivation()} disabled={savingAct}>
@@ -1250,6 +1575,66 @@ function SessionsTab({ plugin }: { plugin: Plugin }) {
               </option>
             ))}
           </select>
+
+          {plugin.id === 'ai-responder' && selSession && (
+            <section className="ai-scope-section">
+              <h4>Only these people (optional)</h4>
+              <small>
+                Pick the people whose chats the AI may answer on this number. Nothing selected
+                means every person on the number is answered.
+              </small>
+              {scopeLoading ? (
+                <div className="config-ui-status">
+                  <Loader2 size={16} className="animate-spin" />
+                </div>
+              ) : scopeStations.length === 0 ? (
+                <p className="input-hint">
+                  This number has no stations yet. Assign the number to a team with members first.
+                </p>
+              ) : (
+                <>
+                  <div className="sessions-checklist ai-scope-list">
+                    {scopeStations.map((row) => {
+                      const key = scopeKey(row);
+                      return (
+                        <label key={key} className="sessions-check">
+                          <input
+                            type="checkbox"
+                            checked={scopeSelected.has(key)}
+                            onChange={(event) => {
+                              const next = new Set(scopeSelected);
+                              if (event.target.checked) next.add(key);
+                              else next.delete(key);
+                              setScopeSelected(next);
+                            }}
+                          />
+                          <span>
+                            {row.workerName ? `${row.workerName} — ${row.station}` : row.station}
+                            {row.ngoName ? ` (${row.ngoName})` : ''}
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                  <div className="faq-ngo-actions">
+                    <span className="faq-ngo-hint">
+                      {scopeConfigured
+                        ? `${scopeSelected.size} selected — only their chats get AI replies.`
+                        : 'No scope saved: every person on this number is answered.'}
+                    </span>
+                    <button
+                      type="button"
+                      className="btn-primary"
+                      onClick={() => void saveScope()}
+                      disabled={scopeSaving}
+                    >
+                      {scopeSaving ? <Loader2 size={16} className="animate-spin" /> : 'Save scope'}
+                    </button>
+                  </div>
+                </>
+              )}
+            </section>
+          )}
           {selSession && hasUi ? (
             <PluginConfigUi key={selSession} plugin={plugin} sessionId={selSession} />
           ) : selSession && hasSchema ? (
@@ -1346,7 +1731,7 @@ export default function Plugins() {
   // Derive the open plugin from the LIVE query so the modal (esp. the Sessions tab) reflects the
   // latest activeSessions/sessionConfig after a save + invalidate — not a stale open-time snapshot.
   const configPlugin = configPluginId ? (plugins.find(p => p.id === configPluginId) ?? null) : null;
-  const [configTab, setConfigTab] = useState<'config' | 'sessions' | 'instances' | 'ngos'>('config');
+  const [configTab, setConfigTab] = useState<'config' | 'sessions' | 'instances' | 'ngos' | 'library'>('config');
   const [savingConfig, setSavingConfig] = useState(false);
   // Values for a schema-driven (non-engine) plugin's config form, keyed by configSchema property.
   const [schemaConfig, setSchemaConfig] = useState<Record<string, unknown>>({});
@@ -1666,7 +2051,26 @@ export default function Plugins() {
               const lz = localizePlugin(plugin, i18n.language);
 
               return (
-                <div key={plugin.id} className="plugin-card">
+                <div
+                  key={plugin.id}
+                  className="plugin-card is-clickable"
+                  role="button"
+                  tabIndex={0}
+                  aria-label={`${lz.name} — ${t('plugins.configure')}`}
+                  onClick={(event) => {
+                    // The toggle/health/configure/uninstall buttons keep their own click;
+                    // anywhere else on the card opens the plugin's setup page.
+                    if ((event.target as HTMLElement).closest('button, a, input, select, textarea')) return;
+                    handleOpenConfig(plugin);
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.target !== event.currentTarget) return;
+                    if (event.key === 'Enter' || event.key === ' ') {
+                      event.preventDefault();
+                      handleOpenConfig(plugin);
+                    }
+                  }}
+                >
                   <div className={`plugin-card-header type-${plugin.type}`}>
                     <div className="plugin-info">
                       <div className="plugin-icon-wrapper">
@@ -2037,9 +2441,27 @@ export default function Plugins() {
                               className={`modal-tab ${configTab === 'sessions' ? 'active' : ''}`}
                               onClick={() => setConfigTab('sessions')}
                             >
-                              {configPlugin.id === 'ai-responder'
-                                ? t('plugins.config.tabNgos')
-                                : t('plugins.config.tabSessions')}
+                              {t('plugins.config.tabSessions')}
+                            </button>
+                          )}
+                          {configPlugin.id === 'ai-responder' && (
+                            <button
+                              role="tab"
+                              aria-selected={configTab === 'ngos'}
+                              className={`modal-tab ${configTab === 'ngos' ? 'active' : ''}`}
+                              onClick={() => setConfigTab('ngos')}
+                            >
+                              {t('plugins.config.tabNgos')}
+                            </button>
+                          )}
+                          {configPlugin.id === 'ai-responder' && (
+                            <button
+                              role="tab"
+                              aria-selected={configTab === 'library'}
+                              className={`modal-tab ${configTab === 'library' ? 'active' : ''}`}
+                              onClick={() => setConfigTab('library')}
+                            >
+                              Library
                             </button>
                           )}
                           {configPlugin.ingressCapable && (
@@ -2066,7 +2488,7 @@ export default function Plugins() {
                   {/* The Sessions and Instances tabs have their own actions; the footer Save is config-tab
                       only. A plugin with its own editor saves through that editor, so the footer Save is
                       omitted rather than left to save a form the operator cannot see. */}
-                  {(showTabs && (configTab === 'sessions' || configTab === 'instances')) ||
+                  {(showTabs && (configTab === 'sessions' || configTab === 'instances' || configTab === 'ngos' || configTab === 'library')) ||
                   configPlugin.id === 'faq-bot' ||
                   configPlugin.configUi ? null : Object.keys(lz.configSchema?.properties ?? {}).length > 0 ? (
                     <button className="btn-primary" onClick={handleSaveSchemaConfig} disabled={savingConfig}>
@@ -2080,29 +2502,74 @@ export default function Plugins() {
                 <FaqNgoTab plugin={configPlugin} />
               ) : showTabs && configTab === 'instances' && configPlugin.ingressCapable ? (
                 <PluginInstances pluginId={configPlugin.id} />
+              ) : showTabs && configTab === 'library' && configPlugin.id === 'ai-responder' ? (
+                <MediaLibraryTab />
+              ) : showTabs && configTab === 'ngos' && configPlugin.id === 'ai-responder' ? (
+                <AiNgoTab plugin={configPlugin} />
               ) : showTabs && configTab === 'sessions' && configPlugin.sessionScoped !== false ? (
-                configPlugin.id === 'ai-responder'
-                  ? <AiNgoTab plugin={configPlugin} />
-                  : <SessionsTab plugin={configPlugin} />
+                <SessionsTab plugin={configPlugin} />
               ) : /* A plugin that ships its own editor owns the whole config: rendering the generic
                      form underneath it too produced a second copy of every field and a second Save
                      button with different semantics, which is what the Chat Flow modal looked like. */
               configPlugin.configUi ? (
                 <PluginConfigUi plugin={configPlugin} />
               ) : lz.configSchema && Object.keys(lz.configSchema.properties ?? {}).length > 0 ? (
-                <form ref={schemaFormRef} className="config-form" onSubmit={e => e.preventDefault()}>
-                  {Object.entries(lz.configSchema.properties).map(([key, field]) => (
-                    <ConfigField
-                      key={key}
-                      field={field}
-                      fieldKey={key}
-                      pluginId={configPlugin.id}
-                      label={field.title || key}
-                      value={schemaConfig[key]}
-                      onChange={v => setSchemaConfig({ ...schemaConfig, [key]: v })}
-                    />
-                  ))}
-                </form>
+                <>
+                  {configPlugin.id === 'ai-responder' && (
+                    <div className="ai-provider-presets">
+                      <span>Quick setup</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSchemaConfig({
+                            ...schemaConfig,
+                            apiBaseUrl: 'https://api.openai.com/v1',
+                            model: 'gpt-4o-mini',
+                          })
+                        }
+                      >
+                        OpenAI
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSchemaConfig({
+                            ...schemaConfig,
+                            apiBaseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+                            model: 'gemini-3.5-flash-lite',
+                          })
+                        }
+                      >
+                        Gemini
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSchemaConfig({
+                            ...schemaConfig,
+                            apiBaseUrl: 'https://api.groq.com/openai/v1',
+                            model: 'llama-3.3-70b-versatile',
+                          })
+                        }
+                      >
+                        Groq
+                      </button>
+                    </div>
+                  )}
+                  <form ref={schemaFormRef} className="config-form" onSubmit={e => e.preventDefault()}>
+                    {Object.entries(lz.configSchema.properties).map(([key, field]) => (
+                      <ConfigField
+                        key={key}
+                        field={field}
+                        fieldKey={key}
+                        pluginId={configPlugin.id}
+                        label={field.title || key}
+                        value={schemaConfig[key]}
+                        onChange={v => setSchemaConfig({ ...schemaConfig, [key]: v })}
+                      />
+                    ))}
+                  </form>
+                </>
               ) : (
                 <div className="no-config">
                   <Settings size={48} style={{ opacity: 0.3 }} />

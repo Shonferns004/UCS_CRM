@@ -267,7 +267,7 @@ export default function AccountsSidebar({ sections, isActive, open, onClose, onO
   const sidebarRef = useRef(null)
   const popoverId = useId()
 
-  const [collapsed, setCollapsed] = useState(() => readFlag(COLLAPSED_KEY))
+  const [collapsed, setCollapsed] = useState(false)
   const [popoverGroup, setPopoverGroup] = useState(null)
   const [popoverAnchor, setPopoverAnchor] = useState(null)
 
@@ -327,7 +327,7 @@ export default function AccountsSidebar({ sections, isActive, open, onClose, onO
       {open && <div className="sidebar-overlay open" onClick={onClose} />}
       <aside
         ref={sidebarRef}
-        className={`sidebar${open ? ' open' : ''}${rail ? ' nav-collapsed' : ''}`}
+        className={`sidebar rail-pinned${open ? ' open' : ''}${rail ? ' nav-collapsed' : ''}`}
       >
         <div className="sb-header">
           <div className="sb-mark" aria-hidden="true">UCS</div>

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertCircle, Inbox, Loader2, RefreshCw, ShieldOff, UserPlus } from 'lucide-react';
+import { AlertCircle, Inbox, Loader2, MessageSquare, RefreshCw, Send, ShieldOff, UserPlus } from 'lucide-react';
 import { api } from '../../../../../api/auth';
+import { messageApi, type ChatMessage } from '../services/api';
 import { PageHeader } from '../components/PageHeader';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { useToast } from '../hooks/useToast';
@@ -69,6 +70,11 @@ export function Leads() {
   const [stationsLoading, setStationsLoading] = useState(false);
   const [pickedStation, setPickedStation] = useState('');
   const [saving, setSaving] = useState(false);
+  const [replying, setReplying] = useState<Lead | null>(null);
+  const [replyMessages, setReplyMessages] = useState<ChatMessage[]>([]);
+  const [replyLoading, setReplyLoading] = useState(false);
+  const [replyText, setReplyText] = useState('');
+  const [replySending, setReplySending] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -179,6 +185,54 @@ export function Leads() {
     }
   };
 
+  const replyChatId = (lead: Lead) => lead.chat_id || lead.chat_key;
+
+  // Read the conversation from the gateway's stored messages. `getChatHistory` is the
+  // whatsapp-web.js path and is unsupported by the Baileys engine, so this uses the
+  // DB-backed list instead.
+  const loadThread = async (lead: Lead) => {
+    if (!lead.session_id) return;
+    const { messages } = await messageApi.getChatMessages(lead.session_id, replyChatId(lead), 60, 0);
+    const timeOf = (message: ChatMessage) =>
+      Number(message.timestamp) || new Date(message.createdAt).getTime() / 1000 || 0;
+    setReplyMessages([...(messages || [])].sort((a, b) => timeOf(a) - timeOf(b)));
+  };
+
+  const openReply = async (lead: Lead) => {
+    if (!lead.session_id) {
+      toast.error('This number is not connected, so it cannot reply right now.');
+      return;
+    }
+    setReplying(lead);
+    setReplyText('');
+    setReplyMessages([]);
+    setReplyLoading(true);
+    try {
+      await loadThread(lead);
+    } catch (err: any) {
+      toast.error(err?.message || 'Could not load this conversation.');
+    } finally {
+      setReplyLoading(false);
+    }
+  };
+
+  const sendReply = async () => {
+    const text = replyText.trim();
+    if (!replying || !replying.session_id || !text || replySending) return;
+    setReplySending(true);
+    try {
+      await messageApi.sendText(replying.session_id, replyChatId(replying), text);
+      setReplyText('');
+      await loadThread(replying);
+      await load();
+      toast.success('Reply sent.');
+    } catch (err: any) {
+      toast.error(err?.message || 'Could not send the reply.');
+    } finally {
+      setReplySending(false);
+    }
+  };
+
   const stationsByNgo = useMemo(() => {
     const map = new Map<string, { id: string; name: string; stations: Station[] }>();
     for (const station of stations) {
@@ -264,6 +318,14 @@ export function Leads() {
                   <td className="leads-time">{displayTime(lead.last_message_at) || '—'}</td>
                   <td>
                     <div className="leads-actions">
+                      <button
+                        className="leads-btn"
+                        title="Reply without assigning"
+                        onClick={() => void openReply(lead)}
+                      >
+                        <MessageSquare size={14} />
+                        Reply
+                      </button>
                       <button className="leads-btn primary" onClick={() => void openAssign(lead)}>
                         <UserPlus size={14} />
                         Assign
@@ -325,6 +387,72 @@ export function Leads() {
               <button className="leads-btn primary" onClick={() => void assign()} disabled={!pickedStation || saving || stations.length === 0}>
                 {saving ? <Loader2 size={14} className="spin" /> : <UserPlus size={14} />}
                 {saving ? 'Assigning…' : 'Assign to station'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {replying && (
+        <div className="leads-modal-overlay" onClick={() => !replySending && setReplying(null)}>
+          <div className="leads-modal leads-reply-modal" onClick={(event) => event.stopPropagation()}>
+            <h2>Reply · {replying.chat_name || displayPhone(replying.chat_phone) || 'Lead'}</h2>
+            <p className="leads-modal-sub">
+              From {replying.number_label || displayPhone(replying.number_phone) || 'this number'} — the chat
+              stays in Leads until it is assigned.
+            </p>
+
+            {replyLoading ? (
+              <div className="leads-state compact">
+                <Loader2 size={18} className="spin" /> Loading conversation…
+              </div>
+            ) : (
+              <div className="leads-reply-thread">
+                {replyMessages.length === 0 ? (
+                  <span className="leads-reply-empty">No messages to show.</span>
+                ) : (
+                  replyMessages.map((message) => (
+                    <div
+                      key={message.id}
+                      className={`leads-reply-bubble ${message.direction === 'outgoing' ? 'out' : 'in'}`}
+                    >
+                      <span>{message.body || `[${message.type}]`}</span>
+                      <time>
+                        {(message.timestamp
+                          ? new Date(Number(message.timestamp) * 1000)
+                          : new Date(message.createdAt)
+                        ).toLocaleTimeString([], {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}
+                      </time>
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
+
+            <div className="leads-reply-composer">
+              <textarea
+                value={replyText}
+                onChange={(event) => setReplyText(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' && !event.shiftKey) {
+                    event.preventDefault();
+                    void sendReply();
+                  }
+                }}
+                placeholder="Type a reply…"
+                rows={2}
+                disabled={replySending}
+              />
+              <button
+                className="leads-btn primary"
+                onClick={() => void sendReply()}
+                disabled={!replyText.trim() || replySending}
+              >
+                {replySending ? <Loader2 size={14} className="spin" /> : <Send size={14} />}
+                {replySending ? 'Sending…' : 'Send'}
               </button>
             </div>
           </div>

@@ -85,7 +85,7 @@ function Sidebar({ open, onClose, collapsed, onToggleCollapse, onOpenSettings })
   return (
     <>
       {open && <div className="sidebar-overlay" onClick={onClose} />}
-      <aside className={`sidebar${open ? ' open' : ''}`}>
+      <aside className={`sidebar rail-pinned${open ? ' open' : ''}`}>
         <div className="sb-header">
           <div className="sb-mark" aria-hidden="true">NA</div>
           <div className="sb-brand">
@@ -329,7 +329,7 @@ export default function NgoAdminPanel() {
   };
 
 return (
-    <div className={`app${navCollapsed ? ' nav-collapsed' : ''}`}>
+    <div className="app">
       {!isSuperAdmin && (
         <Sidebar
           open={sidebarOpen}

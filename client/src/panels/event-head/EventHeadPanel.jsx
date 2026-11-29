@@ -71,7 +71,7 @@ function Sidebar({ open, onClose, collapsed, onToggleCollapse, onOpenSettings })
   return (
     <>
       {open && <div className="sidebar-overlay" onClick={onClose} />}
-      <aside className={`sidebar${open ? ' open' : ''}`}>
+      <aside className={`sidebar rail-pinned${open ? ' open' : ''}`}>
         <div className="sb-header">
           <div className="sb-mark">EV</div>
           <div className="sb-brand"><h1>UFS</h1><span>Event Manager</span></div>
@@ -226,7 +226,7 @@ export default function EventHeadPanel() {
   const urgentCount = deadlines.filter(d => d.urgent).length
 
   return (
-    <div className={`app${sidebarCollapsed && isCalendarRoute ? ' sidebar-collapsed' : ''}`}>
+    <div className="app">
       <NoticePopup />
       <Sidebar
         open={sidebarOpen}

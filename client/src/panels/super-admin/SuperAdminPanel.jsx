@@ -94,7 +94,7 @@ function Sidebar({ mobileOpen, collapsed, onToggleCollapse, onOpenSettings }) {
   }
 
   return (
-    <aside className={`sa-sidebar${mobileOpen ? ' open' : ''}`}>
+    <aside className={`sa-sidebar rail-pinned${mobileOpen ? ' open' : ''}`}>
       <div className="sb-header">
         <div className="sb-mark" aria-hidden="true">SA</div>
         <div className="sb-brand">
@@ -231,7 +231,7 @@ function PageShell({ children }) {
   ];
 
   return (
-    <div className={`app${navCollapsed ? ' nav-collapsed' : ''}`}>
+    <div className="app">
       <ToastContainer />
       <SpecialIncentive />
       <LeadChampionCelebration />
