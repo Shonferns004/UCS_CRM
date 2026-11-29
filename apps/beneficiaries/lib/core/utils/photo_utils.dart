@@ -27,7 +27,11 @@ String photoDataUrl(Uint8List bytes) {
 
 /// Downscales a camera frame and returns the raw JPEG base64 (no data-URL
 /// prefix), ready for the document upload endpoint.
-String photoBase64Jpeg(Uint8List bytes, {int maxDim = 900}) {
+///
+/// Higher [quality]/[maxDim] matters for OCR: the vision model needs the small
+/// Aadhaar print to survive re-encoding, so card reads pass 1600px / q88.
+String photoBase64Jpeg(Uint8List bytes,
+    {int maxDim = 900, int quality = 80}) {
   final decoded = img.decodeImage(bytes);
   if (decoded == null) return '';
   final longest =
@@ -38,7 +42,7 @@ String photoBase64Jpeg(Uint8List bytes, {int maxDim = 900}) {
     width: (decoded.width * scale).round(),
     height: (decoded.height * scale).round(),
   );
-  return base64Encode(img.encodeJpg(resized, quality: 80));
+  return base64Encode(img.encodeJpg(resized, quality: quality));
 }
 
 Uint8List dataUrlBytes(String dataUrl) {

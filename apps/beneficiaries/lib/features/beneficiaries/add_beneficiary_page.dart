@@ -14,6 +14,7 @@ import '../../core/widgets/searchable_dropdown.dart';
 import '../../core/widgets/app_snackbar.dart';
 import '../../core/widgets/section_header.dart';
 import '../../core/utils/photo_utils.dart';
+import '../../services/aadhaar_ai_ocr.dart';
 import '../../services/api_service.dart';
 import 'camera_capture_page.dart';
 import 'document_capture_page.dart';
@@ -201,27 +202,87 @@ class _AddBeneficiaryPageState extends State<AddBeneficiaryPage> {
     });
   }
 
+  static String _normPlace(String value) => value
+      .toLowerCase()
+      .replaceAll('&', 'and')
+      .replaceAll(RegExp(r'[^a-z0-9]'), '');
+
+  static const Map<String, String> _stateAliases = {
+    'orissa': 'Odisha',
+    'pondicherry': 'Puducherry',
+    'uttaranchal': 'Uttarakhand',
+    'nctofdelhi': 'Delhi',
+    'newdelhi': 'Delhi',
+    'jammukashmir': 'Jammu and Kashmir',
+    'dadranagarhavelianddamananddiu':
+        'Dadra and Nagar Haveli and Daman and Diu',
+    'dadranagarhaveli': 'Dadra and Nagar Haveli and Daman and Diu',
+    'damananddiu': 'Dadra and Nagar Haveli and Daman and Diu',
+    'andamannicobarislands': 'Andaman and Nicobar Islands',
+  };
+
   String? _matchState(String? value) {
     if (value == null || value.trim().isEmpty) return null;
-    final v = value.trim().toLowerCase();
+    final v = _normPlace(value);
+    if (v.isEmpty) return null;
+
+    final alias = _stateAliases[v];
+    if (alias != null) return alias;
+
     for (final s in indianStates) {
-      if (s.toLowerCase() == v) return s;
+      if (_normPlace(s) == v) return s;
     }
-    // No exact match: leave blank so the user must pick from the list.
-    return null;
+
+    // "Maharashtra State" / "Pune, Maharashtra" — accept a unique containment
+    // instead of leaving the dropdown blank.
+    final hits = indianStates.where((s) {
+      final k = _normPlace(s);
+      return k.length >= 4 &&
+          v.length >= 4 &&
+          (k.contains(v) || v.contains(k));
+    }).toList();
+    return hits.length == 1 ? hits.first : null;
+  }
+
+  /// Normalizes a city/town name for matching, dropping the suffixes the
+  /// Aadhaar VTC row and the offline district list spell differently.
+  static String _cityKey(String value) {
+    var v = _normPlace(value);
+    for (final suffix in const [
+      'municipalcorporation',
+      'municipalcouncil',
+      'city',
+      'nagar',
+      'urban',
+      'rural',
+    ]) {
+      if (v.length > suffix.length && v.endsWith(suffix)) {
+        v = v.substring(0, v.length - suffix.length);
+      }
+    }
+    return v;
   }
 
   String? _matchCity(String? state, String? value) {
     if (value == null || value.trim().isEmpty) return null;
-    final v = value.trim().toLowerCase();
     final list = state == null || state.trim().isEmpty
         ? indianCities
         : citiesForState(state);
+    final q = _cityKey(value);
+    if (q.isEmpty) return null;
+
     for (final c in list) {
-      if (c.toLowerCase() == v) return c;
+      if (_cityKey(c) == q) return c;
     }
-    // No exact match: leave blank so the user must pick from the list.
-    return null;
+
+    // "Pune City" ↔ "Pune", "Kothrud" ↔ "Kothrud" — only when unambiguous.
+    final hits = list.where((c) {
+      final k = _cityKey(c);
+      return k.length >= 4 &&
+          q.length >= 4 &&
+          (k.contains(q) || q.contains(k));
+    }).toList();
+    return hits.length == 1 ? hits.first : null;
   }
 
   /// Captures the beneficiary's photo with the plain camera (no document scan
@@ -425,6 +486,26 @@ class _AddBeneficiaryPageState extends State<AddBeneficiaryPage> {
     return date;
   }
 
+  /// The vision model returns DOB as YYYY-MM-DD; accept that next to the
+  /// DD/MM/YYYY the on-device parser produces.
+  DateTime? _parseAiDob(String value) {
+    final match = RegExp(
+      r'^(\d{4})-(\d{1,2})-(\d{1,2})',
+    ).firstMatch(value.trim());
+    if (match == null) return null;
+
+    final year = int.tryParse(match.group(1)!);
+    final month = int.tryParse(match.group(2)!);
+    final day = int.tryParse(match.group(3)!);
+    if (year == null || month == null || day == null) return null;
+
+    final date = DateTime(year, month, day);
+    if (date.year != year || date.month != month || date.day != day) {
+      return null;
+    }
+    return date;
+  }
+
   Future<void> _pickDob() async {
     final now = DateTime.now();
     final picked = await showDatePicker(
@@ -526,7 +607,7 @@ class _AddBeneficiaryPageState extends State<AddBeneficiaryPage> {
         }
       });
 
-      await _readAadhaarSide(file.path, front: front);
+      await _readAadhaarSide(file.path, bytes: bytes, front: front);
     } catch (e) {
       if (!mounted) return;
 
@@ -543,104 +624,101 @@ class _AddBeneficiaryPageState extends State<AddBeneficiaryPage> {
     }
   }
 
-  Future<void> _readAadhaarSide(String path, {required bool front}) async {
+  Future<void> _readAadhaarSide(
+    String path, {
+    required Uint8List bytes,
+    required bool front,
+  }) async {
+    // 1. On-device pass: fast and works offline.
+    var text = '';
+    var localFailed = false;
     final recognizer = TextRecognizer(script: TextRecognitionScript.latin);
     try {
       final result = await recognizer.processImage(
         InputImage.fromFilePath(path),
       );
-      final text = result.text;
-      if (!mounted) return;
-
-      if (front) {
-        final aadhaar = _extractAadhaar(text);
-        final dobText = _extractDob(text);
-        final gender = _extractGender(text);
-        final name = _extractName(text);
-        final letter = _extractLetterAddress(text);
-        setState(() {
-          _ocrBusyFront = false;
-          _isLetter = letter != null;
-
-          if (letter != null) {
-            final back = _doc(_DocType.aadhaarBack);
-            back.base64 = null;
-            back.name = null;
-          }
-          if (name != null && name.isNotEmpty) {
-            _fullNameController.text = name;
-          }
-          if (dobText != null) {
-            final parsed = _parseOcrDob(dobText);
-            if (parsed != null) {
-              _dob = parsed;
-              _dobController.text = _formatDob(parsed);
-            }
-          }
-          if (gender != null) {
-            final g = _normalizeGender(gender);
-            if (g != null) _gender = g;
-          }
-          if (aadhaar != null) {
-            _aadhaarController.text = aadhaar;
-          }
-          if (letter != null) {
-            if (letter.address.isNotEmpty)
-              _locationController.text = letter.address;
-            final cs = _extractCityState(text);
-            final city = letter.city ?? cs.city;
-            final st = letter.state ?? cs.state;
-            if (city != null) {
-              _selectedCity = _matchCity(st, city);
-              _cityController.text = _selectedCity ?? '';
-            }
-            if (st != null) {
-              _selectedState = _matchState(st);
-              _stateController.text = _selectedState ?? '';
-            }
-            if (letter.pin != null) _pincodeController.text = letter.pin!;
-            if (letter.mobile != null &&
-                _mobileController.text.trim().isEmpty) {
-              _mobileController.text = letter.mobile!;
-            }
-          }
-        });
-        showAppSnackbar(
-          context,
-          letter != null
-              ? 'Aadhaar and address read. Back side not needed. Please verify.'
-              : 'Front side read. Now scan the back side for the address.',
-          success: true,
-        );
-      } else {
-        final address = _extractAddress(text);
-        final pin = RegExp(r'\b\d{6}\b').firstMatch(text)?.group(0);
-        final cs = _extractCityState(text);
-        setState(() {
-          _ocrBusyBack = false;
-          if (address != null && address.isNotEmpty) {
-            _locationController.text = address;
-          }
-          if (pin != null && _pincodeController.text.trim().isEmpty) {
-            _pincodeController.text = pin;
-          }
-          if (cs.city != null) {
-            _selectedCity = _matchCity(cs.state, cs.city!);
-            _cityController.text = _selectedCity ?? '';
-          }
-          if (cs.state != null) {
-            _selectedState = _matchState(cs.state!);
-            _stateController.text = _selectedState ?? '';
-          }
-        });
-        showAppSnackbar(
-          context,
-          'Back side read. Please verify the address.',
-          success: true,
-        );
-      }
+      text = result.text;
     } catch (_) {
-      if (!mounted) return;
+      localFailed = true;
+    } finally {
+      await recognizer.close();
+    }
+
+    // 2. Parse whatever ML Kit saw.
+    final aadhaar = front ? _extractAadhaar(text) : null;
+    final dobText = front ? _extractDob(text) : null;
+    final gender = front ? _extractGender(text) : null;
+    final name = front ? _extractName(text) : null;
+    final letter = front ? _extractLetterAddress(text) : null;
+    final localAddress = front ? null : _extractAddress(text);
+    final localCityState = front ? null : _extractCityState(text);
+
+    // 3. Address accuracy comes from the printed VTC/District/State/PIN rows,
+    //    which the local line parser keeps mangling, so ALWAYS ask the vision
+    //    model for the back side. The front is only escalated when it is blurry,
+    //    incomplete, or is an Aadhaar letter (which carries the address too).
+    final sharpness = await compute(AadhaarAiOcr.sharpnessOf, bytes);
+    final found = front
+        ? [name, dobText, gender, aadhaar]
+            .where((v) => v != null && v.isNotEmpty)
+            .length
+        : [localAddress].where((v) => v != null && v.isNotEmpty).length;
+
+    final aiRequested = front
+        ? (letter != null ||
+            AadhaarAiOcr.shouldUseAi(
+              localFailed: localFailed,
+              foundFields: found,
+              expectedFields: 4,
+              textLength: text.trim().length,
+              sharpness: sharpness,
+            ))
+        : true;
+
+    Map<String, dynamic>? ai;
+    if (aiRequested) {
+      try {
+        // 'all' also recovers the address when the photo is an Aadhaar
+        // *letter* (blur can hide the "To" marker the local letter parser
+        // relies on). A plain front has no address, so nothing is invented.
+        ai = await AadhaarAiOcr.read(
+          bytes,
+          side: front ? 'all' : 'back',
+        );
+      } catch (_) {
+        ai = null; // offline / model unavailable — keep the local read
+      }
+    }
+
+    if (!mounted) return;
+
+    // 4. Apply. When both engines found a field the AI value wins: that is the
+    //    whole point of the fallback.
+    if (front) {
+      _applyFrontFields(
+        name: name,
+        dobText: dobText,
+        gender: gender,
+        aadhaar: aadhaar,
+        letter: letter,
+        ai: ai,
+      );
+    } else {
+      _applyBackFields(
+        address: localAddress,
+        cityState: localCityState,
+        ai: ai,
+      );
+    }
+
+    final gotSomething = front
+        ? (ai?.isNotEmpty ?? false) ||
+            [name, dobText, gender, aadhaar]
+                .any((v) => v != null && v.isNotEmpty)
+        : (ai?.isNotEmpty ?? false) ||
+            (localAddress != null && localAddress.isNotEmpty);
+
+    if (!gotSomething) {
       setState(() {
         _ocrBusyFront = false;
         _ocrBusyBack = false;
@@ -651,9 +729,249 @@ class _AddBeneficiaryPageState extends State<AddBeneficiaryPage> {
         'Image attached, but details could not be read. Fill them manually.',
         warning: true,
       );
-    } finally {
-      await recognizer.close();
+      return;
     }
+
+    final aiUsed = ai != null && ai.isNotEmpty;
+    if (!front && aiRequested && !aiUsed) {
+      // Offline / model down: the address shown is the local heuristic, which
+      // is the least reliable part of the read. Say so instead of implying it
+      // was verified.
+      showAppSnackbar(
+        context,
+        'Address read on-device; AI could not verify it. Please check it carefully.',
+        warning: true,
+      );
+      return;
+    }
+
+    showAppSnackbar(
+      context,
+      aiUsed
+          ? (front
+              ? 'AI read this side. Please verify every field.'
+              : 'AI read the address. Please verify it.')
+          : (front
+              ? (letter != null
+                  ? 'Aadhaar and address read. Back side not needed. Please verify.'
+                  : 'Front side read. Now scan the back side for the address.')
+              : 'Back side read. Please verify the address.'),
+      success: true,
+    );
+  }
+
+  /// Fills the personal fields from the local read, overriding with AI values
+  /// when the vision model was asked and returned something.
+  void _applyFrontFields({
+    required String? name,
+    required String? dobText,
+    required String? gender,
+    required String? aadhaar,
+    required ({
+      String address,
+      String? city,
+      String? state,
+      String? pin,
+      String? mobile
+    })? letter,
+    required Map<String, dynamic>? ai,
+  }) {
+    String? aiStr(String key) {
+      final v = ai?[key]?.toString().trim();
+      return (v == null || v.isEmpty) ? null : v;
+    }
+
+    final finalName = aiStr('name') ?? name;
+    final finalGender = aiStr('gender') ?? gender;
+    final finalAadhaar =
+        (aiStr('aadhaar_number') ?? aadhaar)?.replaceAll(RegExp(r'\D'), '');
+
+    final aiDob = aiStr('dob');
+    final dobDate = aiDob != null
+        ? (_parseAiDob(aiDob) ?? _parseOcrDob(aiDob))
+        : (dobText != null ? _parseOcrDob(dobText) : null);
+
+    final aiAddress = aiStr('address_line_1');
+    final address = aiAddress ?? letter?.address;
+    final cityState =
+        address == null ? null : _extractCityState(address);
+    final pin = aiStr('pincode') ??
+        letter?.pin ??
+        (address == null
+            ? null
+            : RegExp(r'\b\d{6}\b').firstMatch(address)?.group(0));
+    // The printed VTC / District rows are far more reliable than guessing the
+    // city from the address text.
+    final city =
+        aiStr('vtc') ?? aiStr('district') ?? letter?.city ?? cityState?.city;
+    final state = aiStr('state') ?? letter?.state ?? cityState?.state;
+
+    setState(() {
+      _ocrBusyFront = false;
+      _isLetter = letter != null || aiAddress != null;
+
+      // A letter carries the address, so the back side is not needed.
+      if (_isLetter == true) {
+        final back = _doc(_DocType.aadhaarBack);
+        back.base64 = null;
+        back.name = null;
+      }
+
+      if (finalName != null && finalName.isNotEmpty) {
+        _fullNameController.text = finalName;
+      }
+      if (dobDate != null) {
+        _dob = dobDate;
+        _dobController.text = _formatDob(dobDate);
+      }
+      if (finalGender != null) {
+        final g = _normalizeGender(finalGender);
+        if (g != null) _gender = g;
+      }
+      if (finalAadhaar != null &&
+          finalAadhaar.length == 12 &&
+          _isValidAadhaarNumber(finalAadhaar)) {
+        _aadhaarController.text = finalAadhaar;
+      }
+      if (address != null && address.isNotEmpty) {
+        _locationController.text = address;
+      }
+      if (city != null) {
+        final match = _matchCity(state, city) ??
+            _matchCity(state, aiStr('district')) ??
+            _matchCity(state, cityState?.city);
+        if (match != null) {
+          _selectedCity = match;
+          _cityController.text = match;
+        }
+      }
+      final stateMatch = _matchState(state);
+      if (stateMatch != null) {
+        _selectedState = stateMatch;
+        _stateController.text = stateMatch;
+      }
+      if (pin != null && pin.isNotEmpty) {
+        _pincodeController.text = pin;
+      }
+      if (letter?.mobile != null &&
+          _mobileController.text.trim().isEmpty) {
+        _mobileController.text = letter!.mobile!;
+      }
+    });
+  }
+
+  /// Fills the address block from the local read, overriding with AI values
+  /// when the vision model was asked and returned something.
+  void _applyBackFields({
+    required String? address,
+    required ({String? city, String? state})? cityState,
+    required Map<String, dynamic>? ai,
+  }) {
+    String? aiStr(String key) {
+      final v = ai?[key]?.toString().trim();
+      return (v == null || v.isEmpty) ? null : v;
+    }
+
+    final aiAddress = aiStr('address_line_1');
+    final finalAddress = aiAddress ?? address;
+    final cs = finalAddress == null
+        ? cityState
+        : _extractCityState(finalAddress);
+    final pin = aiStr('pincode') ??
+        (finalAddress == null
+            ? null
+            : RegExp(r'\b\d{6}\b').firstMatch(finalAddress)?.group(0));
+    // Use the printed VTC / District / State rows instead of re-splitting the
+    // address string (the old guess is what made the city wrong).
+    final city = aiStr('vtc') ?? aiStr('district') ?? cs?.city;
+    final state = aiStr('state') ?? cs?.state;
+
+    setState(() {
+      _ocrBusyBack = false;
+      if (finalAddress != null && finalAddress.isNotEmpty) {
+        _locationController.text = finalAddress;
+      }
+      if (pin != null &&
+          pin.isNotEmpty &&
+          _pincodeController.text.trim().isEmpty) {
+        _pincodeController.text = pin;
+      }
+      if (city != null) {
+        final match = _matchCity(state, city) ??
+            _matchCity(state, aiStr('district')) ??
+            _matchCity(state, cs?.city);
+        if (match != null) {
+          _selectedCity = match;
+          _cityController.text = match;
+        }
+      }
+      final stateMatch = _matchState(state);
+      if (stateMatch != null) {
+        _selectedState = stateMatch;
+        _stateController.text = stateMatch;
+      }
+    });
+  }
+
+  /// Re-reads an already attached side with the vision model. The automatic
+  /// pass only calls AI when the local read looks weak, so this is the manual
+  /// escape hatch for a photo that parsed confidently but wrongly.
+  Future<void> _reReadWithAi({required bool front}) async {
+    final doc = _doc(front ? _DocType.aadhaar : _DocType.aadhaarBack);
+    final bytes = doc.bytes;
+    if (bytes == null || bytes.isEmpty) return;
+
+    setState(() {
+      if (front) {
+        _ocrBusyFront = true;
+      } else {
+        _ocrBusyBack = true;
+      }
+    });
+
+    Map<String, dynamic>? ai;
+    try {
+      ai = await AadhaarAiOcr.read(
+        bytes,
+        side: front ? 'all' : 'back',
+      );
+    } catch (_) {
+      ai = null;
+    }
+    if (!mounted) return;
+
+    if (ai == null || ai.isEmpty) {
+      setState(() {
+        _ocrBusyFront = false;
+        _ocrBusyBack = false;
+      });
+      showAppSnackbar(
+        context,
+        'AI could not read this photo. Check the connection and try again.',
+        warning: true,
+      );
+      return;
+    }
+
+    if (front) {
+      _applyFrontFields(
+        name: null,
+        dobText: null,
+        gender: null,
+        aadhaar: null,
+        letter: null,
+        ai: ai,
+      );
+    } else {
+      _applyBackFields(address: null, cityState: null, ai: ai);
+    }
+
+    showAppSnackbar(
+      context,
+      'AI re-read this side. Please verify every field.',
+      success: true,
+      warning: true,
+    );
   }
 
   // ---------------- OCR text parsing ----------------
@@ -1762,6 +2080,12 @@ class _AddBeneficiaryPageState extends State<AddBeneficiaryPage> {
               right: 6,
               child: Row(
                 children: [
+                  action(
+                    Icons.auto_awesome,
+                    'Read with AI',
+                    () => _reReadWithAi(front: front),
+                  ),
+                  const SizedBox(width: 6),
                   action(
                     Icons.refresh_rounded,
                     'Replace',
