@@ -10,6 +10,7 @@ import path from 'path';
 import { execSync, spawn } from 'child_process';
 import crypto from 'crypto';
 import { fileURLToPath } from 'url';
+import { SERVICE_DEFS } from './dashboard/service-defs.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -20,12 +21,23 @@ const SECRET = (() => {
   catch { return ''; }
 })();
 const AUTO_RESTART = process.env.AUTO_RESTART !== 'false';
-const LOG_FILE = path.join(__dirname, 'webhook.log');
 
+// Logs stay in memory only: this server's stdout is captured by its log-host,
+// which feeds the Webhook card terminal. Nothing is written to disk.
 function log(msg) {
-  const line = `[${new Date().toISOString()}] ${msg}`;
-  console.log(line);
-  try { fs.appendFileSync(LOG_FILE, line + '\n'); } catch {}
+  console.log(`[${new Date().toISOString()}] ${msg}`);
+}
+
+// Start a service under its in-memory log host (no files, no console window).
+function spawnLogHost(name) {
+  const def = SERVICE_DEFS[name];
+  if (!def) return null;
+  return spawn(process.execPath, [path.join(__dirname, 'dashboard', 'log-host.mjs'), name], {
+    cwd: PROJECT_ROOT,
+    detached: true,
+    windowsHide: true,
+    stdio: 'ignore',
+  });
 }
 
 // ── Crash guards: keep the auto-pull watcher alive ──
@@ -50,13 +62,13 @@ let lastLocalSha = null;
 let polling = false;
 
 function localSha() {
-  try { return execSync('git rev-parse HEAD', { cwd: PROJECT_ROOT, encoding: 'utf8', timeout: 15000 }).trim(); }
+  try { return execSync('git rev-parse HEAD', { cwd: PROJECT_ROOT, encoding: 'utf8', timeout: 15000, windowsHide: true }).trim(); }
   catch { return null; }
 }
 
 function remoteSha() {
   try {
-    const out = execSync('git ls-remote origin master', { cwd: PROJECT_ROOT, encoding: 'utf8', timeout: 20000 });
+    const out = execSync('git ls-remote origin master', { cwd: PROJECT_ROOT, encoding: 'utf8', timeout: 20000, windowsHide: true });
     const line = out.split(/\r?\n/).find(l => l.includes('refs/heads/master'));
     return line ? line.split(/\s+/)[0] : null;
   } catch { return null; }
@@ -73,6 +85,18 @@ function pollOnce() {
       lastRemoteSha = remote;
       lastLocalSha = local;
       log('auto-pull ready — watching origin/master (currently ' + String(remote).slice(0, 7) + ')');
+      // Catch up on commits that landed while this watcher was down. Without
+      // this, the first poll only records the remote SHA and missed commits
+      // are never pulled until somebody pushes again.
+      if (local !== remote) {
+        log('auto-pull: local is behind origin/master — pulling missed commit(s)');
+        const result = pullLatest();
+        if (result.ok && result.changed) {
+          lastLocalSha = localSha();
+          log('auto-pull: updated to ' + String(lastLocalSha).slice(0, 7) + ' — restarting backend + frontend');
+          restartServices();
+        }
+      }
       return;
     }
     if (remote !== lastRemoteSha) {
@@ -97,17 +121,36 @@ function pollOnce() {
   }
 }
 
+let lastPullError = '';
+
 function pullLatest() {
   const before = localSha();
   try {
-    const out = execSync('git pull --ff-only origin master', { cwd: PROJECT_ROOT, encoding: 'utf8', timeout: 60000 });
+    const out = execSync('git pull --ff-only origin master', { cwd: PROJECT_ROOT, encoding: 'utf8', timeout: 60000, windowsHide: true });
     const after = localSha();
     const changed = before !== after;
+    lastPullError = '';
     log('pull: ' + out.trim().replace(/\n/g, ' | ').slice(0, 300));
     return { ok: true, changed, message: changed ? 'Pulled latest code' : 'Already up to date' };
   } catch (e) {
-    const msg = (e.stderr || e.message || '').toString().trim().split('\n').slice(-2).join(' | ').slice(0, 300);
-    log('pull failed: ' + msg);
+    const raw = (e.stderr || e.stdout || e.message || '').toString();
+    let msg;
+    if (/Not possible to fast-forward|diverging branches/i.test(raw)) {
+      // This PC has its own commits on top of origin/master. `pull --ff-only`
+      // can never succeed until that is reconciled, so say it once, clearly,
+      // instead of repeating git's multi-line hint block.
+      let ahead = '?';
+      try {
+        ahead = execSync('git rev-list --count origin/master..HEAD', { cwd: PROJECT_ROOT, encoding: 'utf8', timeout: 15000, windowsHide: true }).trim();
+      } catch {}
+      msg = 'auto-pull paused: this PC has ' + ahead + ' local commit(s) that are not on origin/master. Merge or reset them once and auto-pull resumes.';
+    } else {
+      msg = raw.trim().split(/\r?\n/)
+        .filter(l => !/^hint:/i.test(l) && l.trim())
+        .slice(-2).join(' | ').slice(0, 300);
+    }
+    if (msg !== lastPullError) log('pull failed: ' + msg);
+    lastPullError = msg;
     return { ok: false, changed: false, error: msg };
   }
 }
@@ -122,7 +165,7 @@ function sleepSync(ms) {
 function portPids(port) {
   const pids = new Set();
   try {
-    const out = execSync(`netstat -ano | findstr :${port} | findstr LISTENING`, { encoding: 'utf8', timeout: 10000 });
+    const out = execSync(`netstat -ano | findstr :${port} | findstr LISTENING`, { encoding: 'utf8', timeout: 10000, windowsHide: true });
     for (const line of out.split(/\r?\n/)) {
       const m = line.trim().match(/\s+(\d+)\s*$/);
       if (m) pids.add(m[1]);
@@ -133,7 +176,7 @@ function portPids(port) {
 
 function killPort(port) {
   for (const pid of portPids(port)) {
-    try { execSync(`taskkill /F /PID ${pid}`, { stdio: 'ignore', timeout: 10000 }); } catch {}
+    try { execSync(`taskkill /F /PID ${pid}`, { stdio: 'ignore', timeout: 10000, windowsHide: true }); } catch {}
   }
 }
 
@@ -142,18 +185,11 @@ function restartServices() {
   if (restarting) { log('restart already in progress -> skipping duplicate restart'); return; }
   restarting = true;
   try {
-    // Only restart services that were ALREADY running. The old code always
-    // spawned a backend, so every pull created a new backend even if none was
-    // running (and a duplicate when the old one did not die in time).
+    // Only restart services that were ALREADY running. Each runs under its own
+    // in-memory log host, so restarting means replacing the host too.
     const services = [
-      {
-        name: 'backend', port: 5000,
-        start: () => spawn('C:\\Program Files\\nodejs\\node.exe', ['src/index.js'], { cwd: PROJECT_ROOT + '/backend', detached: true, stdio: 'ignore', windowsHide: true }),
-      },
-      {
-        name: 'frontend', port: 5173,
-        start: () => spawn('cmd.exe', ['/c', 'npm run dev -- --host'], { cwd: PROJECT_ROOT + '/client', detached: true, stdio: 'ignore', windowsHide: true, shell: true }),
-      },
+      { name: 'backend', port: 5000 },
+      { name: 'frontend', port: 5173 },
     ];
 
     const running = [];
@@ -164,12 +200,17 @@ function restartServices() {
     if (running.length === 0) { log('nothing was running -> no restart needed'); return; }
 
     log('restarting ' + running.map(s => s.name).join(' + ') + '...');
-    for (const s of running) killPort(s.port);
+    for (const s of running) {
+      killPort(s.port);
+      const def = SERVICE_DEFS[s.name];
+      if (def) killPort(def.logPort);
+    }
     sleepSync(1500);
 
     for (const s of running) {
       if (portPids(s.port).size > 0) { log(s.name + ' :' + s.port + ' is still busy -> not starting a duplicate'); continue; }
-      const p = s.start();
+      const p = spawnLogHost(s.name);
+      if (!p) { log('no definition for ' + s.name); continue; }
       p.on('error', (e) => log('failed to start ' + s.name + ': ' + e.message));
       p.unref();
       log(s.name + ' restarted');
@@ -207,10 +248,9 @@ const server = http.createServer((req, res) => {
   }
 
   if (req.method === 'GET' && req.url === '/log') {
-    let lines = [];
-    try { lines = fs.readFileSync(LOG_FILE, 'utf8').trim().split(/\r?\n/).slice(-30); } catch {}
+    // Kept for compatibility; real output is served by the in-memory log host.
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ lines }));
+    res.end(JSON.stringify({ lines: [] }));
     return;
   }
 
