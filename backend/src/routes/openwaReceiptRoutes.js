@@ -2,7 +2,7 @@ import { Router } from 'express';
 import crypto from 'crypto';
 import db from '../config/db.js';
 import { pluginGuardKey } from '../services/openwaPluginConfig.js';
-import { buildReceiptPdfKit, receiptFileName, formatAmount } from '../services/receiptPdf.js';
+import { buildReceiptPdfViaBrowser, buildReceiptPdfKit, receiptFileName, formatAmount } from '../services/receiptPdf.js';
 
 // Receipt-on-request for the AI responder. The plugin asks with the chat's own id; the
 // CRM resolves the phone from the chat registry and returns up to two PDFs (latest, or
@@ -81,6 +81,16 @@ function parseDate(value) {
 function captionFor(receipt) {
   const date = String(receipt.receipt_date || '').slice(0, 10).split('-').reverse().join('/');
   return `Receipt ${receipt.receipt_no || ''} · Rs.${formatAmount(receipt.amount)} · ${date}`;
+}
+
+// The Accounts page template is rendered in headless Chrome. Keep a hard ceiling below
+// the plugin's 20-second lookup timeout so a missing/slow browser still gets a PDF.
+function withTimeout(promise, ms) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error('browser template timed out')), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
 // POST /lookup — plugin -> CRM. Header carries the same shared key as the scope guard.
@@ -178,17 +188,27 @@ router.post('/lookup', async (req, res) => {
     for (const receipt of usable) {
       const token = crypto.randomBytes(24).toString('hex');
       let pdf;
+      let renderer = 'browser';
+      let browserError = null;
       try {
-        // Render with pdfkit directly. The browser template needs Chrome and a built
-        // client, which the WhatsApp server may not have; a slow browser render also
-        // exceeds the plugin's 20-second lookup timeout. The pdfkit receipt carries the
-        // same fields and statutory text and is returned in milliseconds.
-        pdf = await buildReceiptPdfKit(receipt);
-      } catch {
-        return res.json({
-          found: false,
-          message: 'I could not prepare the receipt PDF right now. Please try again in a moment.',
-        });
+        // Same template the Accounts panel downloads: render the client's
+        // /receipt-print page in headless Chrome, bounded by the plugin's timeout.
+        pdf = await withTimeout(buildReceiptPdfViaBrowser(receipt), 12000);
+      } catch (error) {
+        browserError = error instanceof Error ? error.message : String(error);
+        console.warn(
+          `[openwaReceipt] browser template failed for ${receipt.receipt_no || receipt.id}; using pdfkit:`,
+          browserError,
+        );
+        try {
+          pdf = await buildReceiptPdfKit(receipt);
+          renderer = 'pdfkit';
+        } catch {
+          return res.json({
+            found: false,
+            message: 'I could not prepare the receipt PDF right now. Please try again in a moment.',
+          });
+        }
       }
       const fileName = receiptFileName(receipt);
       await db._pool.query(
@@ -203,6 +223,8 @@ router.post('/lookup', async (req, res) => {
         date: String(receipt.receipt_date || '').slice(0, 10) || null,
         amount: receipt.amount,
         caption: captionFor(receipt),
+        renderer,
+        ...(browserError ? { browserError: browserError.slice(0, 160) } : {}),
       });
     }
 
