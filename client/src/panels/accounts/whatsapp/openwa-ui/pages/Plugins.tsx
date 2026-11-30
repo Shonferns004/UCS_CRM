@@ -1082,6 +1082,148 @@ function AiNgoTab({ plugin }: { plugin: Plugin }) {
   );
 }
 
+function AiOfficeHours() {
+  const toast = useToast();
+  const [settings, setSettings] = useState<{
+    enabled: boolean;
+    days: string;
+    start: string;
+    end: string;
+    timezone: string;
+  } | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    void api('/openwa-ai-settings')
+      .then((data: any) => {
+        if (alive && data?.settings) setSettings(data.settings);
+      })
+      .catch(() => {
+        if (alive) toast.error('Could not load the office-hours setting.');
+      })
+      .finally(() => {
+        if (alive) setLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [toast]);
+
+  const days = [
+    [1, 'Mon'],
+    [2, 'Tue'],
+    [3, 'Wed'],
+    [4, 'Thu'],
+    [5, 'Fri'],
+    [6, 'Sat'],
+    [7, 'Sun'],
+  ] as const;
+
+  const savedDays = new Set(String(settings?.days || '1,2,3,4,5,6').split(',').map(Number));
+
+  const toggleDay = (day: number) => {
+    if (!settings) return;
+    const next = new Set(savedDays);
+    if (next.has(day)) next.delete(day);
+    else next.add(day);
+    if (next.size === 0) return;
+    setSettings({ ...settings, days: [...next].sort((a, b) => a - b).join(',') });
+  };
+
+  const save = async () => {
+    if (!settings) return;
+    setSaving(true);
+    try {
+      const result: any = await api('/openwa-ai-settings', {
+        method: 'PUT',
+        body: JSON.stringify({ settings }),
+      });
+      if (!result?.success) throw new Error(result?.message || 'Save failed');
+      toast.success('Office hours saved.');
+    } catch (err: any) {
+      toast.error(err?.message || 'Could not save office hours.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="config-ui-status">
+        <Loader2 size={16} className="animate-spin" />
+      </div>
+    );
+  }
+  if (!settings) return null;
+
+  return (
+    <section className="ai-office-hours">
+      <label className="ai-office-toggle">
+        <input
+          type="checkbox"
+          checked={settings.enabled}
+          onChange={(event) => setSettings({ ...settings, enabled: event.target.checked })}
+        />
+        <span>
+          <strong>Pause the bot during office hours</strong>
+          <small>
+            Donor chats are answered by people; new numbers and the “reply in office hours”
+            people are still answered by the AI.
+          </small>
+        </span>
+      </label>
+
+      {settings.enabled && (
+        <div className="ai-office-fields">
+          <div className="ai-office-days">
+            {days.map(([day, label]) => (
+              <label key={day} className="ai-office-day">
+                <input
+                  type="checkbox"
+                  checked={savedDays.has(day)}
+                  onChange={() => toggleDay(day)}
+                />
+                {label}
+              </label>
+            ))}
+          </div>
+          <div className="ai-office-times">
+            <label>
+              <span>Start</span>
+              <input
+                type="time"
+                value={settings.start}
+                onChange={(event) => setSettings({ ...settings, start: event.target.value })}
+              />
+            </label>
+            <label>
+              <span>End</span>
+              <input
+                type="time"
+                value={settings.end}
+                onChange={(event) => setSettings({ ...settings, end: event.target.value })}
+              />
+            </label>
+            <label>
+              <span>Timezone</span>
+              <input
+                value={settings.timezone}
+                onChange={(event) => setSettings({ ...settings, timezone: event.target.value })}
+              />
+            </label>
+          </div>
+        </div>
+      )}
+
+      <button type="button" className="btn-secondary" onClick={() => void save()} disabled={saving}>
+        {saving ? <Loader2 size={14} className="animate-spin" /> : 'Save office hours'}
+      </button>
+    </section>
+  );
+}
+
 function MediaLibraryTab() {
   const toast = useToast();
   const fileRef = useRef<HTMLInputElement>(null);
@@ -1295,11 +1437,36 @@ function SessionsTab({ plugin }: { plugin: Plugin }) {
     }
   };
 
-  // ── Per-session config override ───────────────────────────────────────────
+  // Per-session config override ─────────────────────────────────────────────
   // `properties` is optional in practice: the gateway does not validate a manifest's configSchema.
   const hasSchema = Object.keys(plugin.configSchema?.properties ?? {}).length > 0;
   const hasUi = !!plugin.configUi;
   const lzProps = localizePlugin(plugin, i18n.language).configSchema?.properties;
+  const { data: assignmentsData } = useQuery({
+    queryKey: ['openwa-assignments'],
+    queryFn: openwaAssignmentsApi.list,
+    staleTime: 30_000,
+  });
+  // A session's name is a snapshot from creation ("UCS4-771"); the number may since
+  // have been assigned to another team. Activation groups by the LIVE assignment.
+  const sessionTeams = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const row of assignmentsData?.assignments ?? []) {
+      const id = String(row.session_id || '');
+      if (!id) continue;
+      const teams = Array.isArray((row as { teams?: string[] }).teams)
+        ? ((row as { teams?: string[] }).teams as string[])
+        : [];
+      if (!teams.length) continue;
+      const existing = map.get(id) ?? [];
+      for (const team of teams) {
+        const clean = String(team || '').trim().toUpperCase();
+        if (clean && !existing.includes(clean)) existing.push(clean);
+      }
+      map.set(id, existing);
+    }
+    return map;
+  }, [assignmentsData]);
   const [selSession, setSelSession] = useState<string>('');
   const [overrideCfg, setOverrideCfg] = useState<Record<string, unknown>>({});
   const [savingOverride, setSavingOverride] = useState(false);
@@ -1384,13 +1551,20 @@ function SessionsTab({ plugin }: { plugin: Plugin }) {
   // activation list can be grouped by team: one click enables the plugin for every
   // number of that team instead of ticking them one by one.
   const teamGroups = useMemo(() => {
-    const teamOf = (name?: string | null) => {
-      const match = String(name || '').trim().match(/^([A-Za-z]+\d+)\b/);
+    // Group by the LIVE team assignment; the name prefix is only a fallback for a
+    // number that has no team yet. A session named UCS4-771 moved to UCS1 appears
+    // under UCS1, matching the Team column in the session list.
+    const teamOf = (session: { id: string; name?: string | null }) => {
+      const assigned = (sessionTeams.get(session.id) ?? [])
+        .slice()
+        .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
+      if (assigned.length) return assigned.join(' · ');
+      const match = String(session.name || '').trim().match(/^([A-Za-z]+\d+)\b/);
       return match ? match[1].toUpperCase() : 'Other';
     };
     const map = new Map<string, typeof sessions>();
     for (const session of sessions) {
-      const key = teamOf(session.name);
+      const key = teamOf(session);
       const list = map.get(key) ?? [];
       list.push(session);
       map.set(key, list);
@@ -1398,7 +1572,7 @@ function SessionsTab({ plugin }: { plugin: Plugin }) {
     return [...map.entries()].sort(([a], [b]) =>
       a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }),
     );
-  }, [sessions]);
+  }, [sessions, sessionTeams]);
 
   const toggleTeam = (ids: string[], checked: boolean) => {
     const next = new Set(picked);
@@ -1416,6 +1590,7 @@ function SessionsTab({ plugin }: { plugin: Plugin }) {
     Array<{ ngoId: string; ngoName?: string | null; station: string; workerName?: string | null }>
   >([]);
   const [scopeSelected, setScopeSelected] = useState<Set<string>>(new Set());
+  const [scopeAlways, setScopeAlways] = useState<Set<string>>(new Set());
   const [scopeConfigured, setScopeConfigured] = useState(false);
   const [scopeLoading, setScopeLoading] = useState(false);
   const [scopeSaving, setScopeSaving] = useState(false);
@@ -1426,6 +1601,7 @@ function SessionsTab({ plugin }: { plugin: Plugin }) {
     if (plugin.id !== 'ai-responder' || !selSession) {
       setScopeStations([]);
       setScopeSelected(new Set());
+      setScopeAlways(new Set());
       setScopeConfigured(false);
       return;
     }
@@ -1436,9 +1612,13 @@ function SessionsTab({ plugin }: { plugin: Plugin }) {
         if (!alive) return;
         const rows = Array.isArray(data?.stations) ? data.stations : [];
         setScopeStations(rows);
-        setScopeSelected(
+        const selectedRows = Array.isArray(data?.selected) ? data.selected : [];
+        setScopeSelected(new Set(selectedRows.map((row: any) => scopeKey(row))));
+        setScopeAlways(
           new Set(
-            (Array.isArray(data?.selected) ? data.selected : []).map((row: any) => scopeKey(row)),
+            selectedRows
+              .filter((row: any) => row.alwaysReply === true)
+              .map((row: any) => scopeKey(row)),
           ),
         );
         setScopeConfigured(Boolean(data?.configured));
@@ -1447,6 +1627,7 @@ function SessionsTab({ plugin }: { plugin: Plugin }) {
         if (alive) {
           setScopeStations([]);
           setScopeSelected(new Set());
+          setScopeAlways(new Set());
           setScopeConfigured(false);
         }
       })
@@ -1464,7 +1645,11 @@ function SessionsTab({ plugin }: { plugin: Plugin }) {
     try {
       const stations = scopeStations
         .filter((row) => scopeSelected.has(scopeKey(row)))
-        .map((row) => ({ ngoId: row.ngoId, station: row.station }));
+        .map((row) => ({
+          ngoId: row.ngoId,
+          station: row.station,
+          alwaysReply: scopeAlways.has(scopeKey(row)),
+        }));
       const result: any = await api(
         `/openwa-plugin-scope/ai-responder/${encodeURIComponent(selSession)}`,
         { method: 'PUT', body: JSON.stringify({ stations }) },
@@ -1494,6 +1679,17 @@ function SessionsTab({ plugin }: { plugin: Plugin }) {
       <section className="sessions-section">
         <h3>{t('plugins.sessions.activationTitle')}</h3>
         <small>{t('plugins.sessions.activationDesc')}</small>
+        {(() => {
+          const active = plugin.activeSessions ?? [];
+          const dead = active.filter((id) => id !== '*' && !sessions.some((session) => session.id === id));
+          if (dead.length === 0) return null;
+          return (
+            <p className="sessions-empty" style={{ color: '#b45309' }}>
+              {dead.length} saved session{dead.length === 1 ? '' : 's'} no longer exist{dead.length === 1 ? 's' : ''}{' '}
+              (the number was re-paired). Tick the live number below and press Save activation.
+            </p>
+          );
+        })()}
         <label className="sessions-radio">
           <input type="radio" name="activation" checked={mode === 'all'} onChange={() => setMode('all')} />
           <span>{t('plugins.sessions.allSessions')}</span>
@@ -1596,23 +1792,44 @@ function SessionsTab({ plugin }: { plugin: Plugin }) {
                   <div className="sessions-checklist ai-scope-list">
                     {scopeStations.map((row) => {
                       const key = scopeKey(row);
+                      const selected = scopeSelected.has(key);
                       return (
-                        <label key={key} className="sessions-check">
-                          <input
-                            type="checkbox"
-                            checked={scopeSelected.has(key)}
-                            onChange={(event) => {
-                              const next = new Set(scopeSelected);
-                              if (event.target.checked) next.add(key);
-                              else next.delete(key);
-                              setScopeSelected(next);
-                            }}
-                          />
-                          <span>
-                            {row.workerName ? `${row.workerName} — ${row.station}` : row.station}
-                            {row.ngoName ? ` (${row.ngoName})` : ''}
-                          </span>
-                        </label>
+                        <div key={key} className="ai-scope-row">
+                          <label className="sessions-check">
+                            <input
+                              type="checkbox"
+                              checked={selected}
+                              onChange={(event) => {
+                                const next = new Set(scopeSelected);
+                                if (event.target.checked) next.add(key);
+                                else next.delete(key);
+                                setScopeSelected(next);
+                              }}
+                            />
+                            <span>
+                              {row.workerName ? `${row.workerName} — ${row.station}` : row.station}
+                              {row.ngoName ? ` (${row.ngoName})` : ''}
+                            </span>
+                          </label>
+                          {selected && (
+                            <label
+                              className="ai-scope-always"
+                              title="Normally the bot stays silent during office hours; this person's chats are answered anyway."
+                            >
+                              <input
+                                type="checkbox"
+                                checked={scopeAlways.has(key)}
+                                onChange={(event) => {
+                                  const next = new Set(scopeAlways);
+                                  if (event.target.checked) next.add(key);
+                                  else next.delete(key);
+                                  setScopeAlways(next);
+                                }}
+                              />
+                              Reply in office hours
+                            </label>
+                          )}
+                        </div>
                       );
                     })}
                   </div>
@@ -2515,6 +2732,7 @@ export default function Plugins() {
                 <PluginConfigUi plugin={configPlugin} />
               ) : lz.configSchema && Object.keys(lz.configSchema.properties ?? {}).length > 0 ? (
                 <>
+                  {configPlugin.id === 'ai-responder' && <AiOfficeHours />}
                   {configPlugin.id === 'ai-responder' && (
                     <div className="ai-provider-presets">
                       <span>Quick setup</span>

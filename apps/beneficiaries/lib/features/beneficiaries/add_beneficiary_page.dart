@@ -685,7 +685,8 @@ class _AddBeneficiaryPageState extends State<AddBeneficiaryPage> {
           bytes,
           side: front ? 'all' : 'back',
         );
-      } catch (_) {
+      } catch (e) {
+        debugPrint('Aadhaar AI read failed (back/front OCR): $e');
         ai = null; // offline / model unavailable — keep the local read
       }
     }
@@ -935,7 +936,8 @@ class _AddBeneficiaryPageState extends State<AddBeneficiaryPage> {
         bytes,
         side: front ? 'all' : 'back',
       );
-    } catch (_) {
+    } catch (e) {
+      debugPrint('Aadhaar AI re-read failed: $e');
       ai = null;
     }
     if (!mounted) return;

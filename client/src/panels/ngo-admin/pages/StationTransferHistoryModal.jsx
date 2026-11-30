@@ -12,6 +12,18 @@ const FILTER_LABELS = {
   low: 'Low Value',
   below: 'Below Low',
 };
+const FREQUENCY_LABELS = {
+  all: 'All frequencies',
+  one_time: 'One-Time Donor',
+  monthly: 'Monthly',
+  two_month: '2 Month',
+  quarterly: 'Quarterly',
+  half_yearly: 'Half-Yearly',
+  yearly: 'Yearly',
+  more_than_yearly: 'More Than Yearly',
+  no_donation: 'No Donation',
+  not_available: 'Not Available',
+};
 
 const fmt = (v) => {
   const d = new Date(v);
@@ -107,6 +119,7 @@ export default function StationTransferHistoryModal({ onClose, onChanged }) {
                         <div style={{ fontSize: 11, color: 'var(--ink-soft)', marginTop: 3 }}>
                           {t.ngo_code || 'NGO'} · {t.donor_count || total} lead(s) · {FILTER_LABELS[t.filter_key] || t.filter_key}
                           {t.bsct_filter_key && t.bsct_filter_key !== 'all' ? ` · BSCT: ${FILTER_LABELS[t.bsct_filter_key] || t.bsct_filter_key}` : ''}
+                          {t.frequency_filter_key && t.frequency_filter_key !== 'all' ? ` · Frequency: ${FREQUENCY_LABELS[t.frequency_filter_key] || t.frequency_filter_key}` : ''}
                           {' · '}{fmt(t.created_at)}
                           {!active && total > 0 ? ` · restored ${restored}/${total}` : ''}
                         </div>

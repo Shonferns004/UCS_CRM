@@ -3400,14 +3400,20 @@ export default function StationManagement() {
   // Live (ACTIVE or SCHEDULED) grants covering this station row's (station,
   // NGO) pair — what the badge shows and what revoke acts on. A row can
   // theoretically hold grants from multiple NGOs' scopes, so it returns a list.
-  const liveGrantsFor = (s) => {
-    const ngoId = ngoScopeForRow(s);
+  const liveGrantsFor = (s, ngoId) => {
+    const scopeId = ngoId ?? s.ngo_id ?? ngoScopeForRow(s);
     return tempGrants.filter(g =>
       g.station === s.station
       && (g.computed_status === 'ACTIVE' || g.computed_status === 'SCHEDULED')
-      && (!ngoId || !g.ngo_id || g.ngo_id === ngoId)
+      && (!scopeId || !g.ngo_id || String(g.ngo_id) === String(scopeId))
     );
   };
+
+  // Stack assignment creates an access grant internally, but it is not an
+  // admin-created temporary assignment. Stack FROs are shown on their stack
+  // row; they must not appear as temporary-access chips on the station.
+  const isStackGrant = (grant) => String(grant?.reason_note || '').trim().startsWith('Stack:');
+  const visibleTempGrantsFor = (s, ngoId) => liveGrantsFor(s, ngoId).filter(g => !isStackGrant(g));
 
   const handleRevokeGrant = async () => {
     if (!revokeGrantTarget) return;
@@ -3437,7 +3443,7 @@ export default function StationManagement() {
 
   // Is the stack feature on for THIS row's (NGO, station)? Per-row on purpose:
   // enabling BOD-1 must not enable BOD-2 or another NGO's BOD-1.
-  const stacksEnabledFor = (s) => !!stackSettings[stackKey(ngoScopeForRow(s), s.station)];
+  const stacksEnabledFor = (s, ngoId = ngoScopeForRow(s)) => !!stackSettings[stackKey(ngoId, s.station)];
 
   useEffect(() => {
     if (!toolsOpen) return;
@@ -3634,14 +3640,19 @@ export default function StationManagement() {
   const renderStationRow = (s, ngo) => {
     const ngoName = ngo?.name || s.ngos?.[0]?.ngo_name;
     const rowAssign = (s.ngos || []).find(n => String(n.ngo_id) === String(ngo?.id)) || (s.ngos || [])[0];
+    const rowNgoId = rowAssign?.ngo_id || ngo?.id || null;
+    const stacksOn = stacksEnabledFor(s, rowNgoId);
     const ngoCol = ngoColor(ngoName);
-    const at = activeTransfers.find(t => t.station?.trim() === s.station?.trim());
-    const w = froWorkers.find(fw => fw.id === s.fro_worker_id);
+    const at = activeTransfers.find(t => t.station?.trim() === s.station?.trim()
+      && (!rowNgoId || !t.ngo_id || String(t.ngo_id) === String(rowNgoId)));
+    const froId = rowAssign?.fro_worker_id || null;
+    const froName = rowAssign?.fro_worker_name || null;
+    const w = froWorkers.find(fw => fw.id === froId);
     return (
-      <tr key={`${ngo?.id || 'x'}-${s.station}`} style={{ borderBottom: '1px solid var(--line, #f1f5f9)', background: (!s.fro_worker_id && !s.fro_worker_name) ? `${ngoCol}14` : 'transparent' }}>
+      <tr key={`${ngo?.id || 'x'}-${s.station}`} style={{ borderBottom: '1px solid var(--line, #f1f5f9)', background: (!froId && !froName) ? `${ngoCol}14` : 'transparent' }}>
         <td style={{ padding: '6px 8px', verticalAlign: 'top' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
-            <strong style={{ fontSize: 14, letterSpacing: '.2px', cursor: 'pointer', color: 'var(--sage)' }} onClick={() => setDonorListTarget({ station: s.station, ngoList: s.ngos || [], defaultNgoId: ngoScopeForRow(s) })}>{s.station}</strong>
+            <strong style={{ fontSize: 14, letterSpacing: '.2px', cursor: 'pointer', color: 'var(--sage)' }} onClick={() => setDonorListTarget({ station: s.station, ngoList: s.ngos || [], defaultNgoId: rowNgoId })}>{s.station}</strong>
             {(() => {
               const key = stationValueCategoryTag(s.station) || s.dominant_category?.[ngo?.id];
               const meta = key ? VALUE_CATEGORY_META[key] : null;
@@ -3663,7 +3674,7 @@ export default function StationManagement() {
                 </span>
               );
             })()}
-            {liveGrantsFor(s).filter(g => g.scope_type !== 'STATION_HIGH_TIER').map(g => (
+            {visibleTempGrantsFor(s, rowNgoId).filter(g => g.scope_type !== 'STATION_HIGH_TIER').map(g => (
               <TempGrantChip
                 key={g.id}
                 name={g.working_fro_name || 'FRO'}
@@ -3683,14 +3694,14 @@ export default function StationManagement() {
             {leadLoans
               .filter(l => l.source_station === s.station
                 && (l.computed_status === 'ACTIVE' || l.computed_status === 'SCHEDULED')
-                && (!ngoScopeForRow(s) || !l.ngo_id || String(l.ngo_id) === String(ngoScopeForRow(s))))
+                && (!rowNgoId || !l.ngo_id || String(l.ngo_id) === String(rowNgoId)))
               .map(l => (
                 <LoanChip key={l.id} loan={l} onRevoke={revokeLoan} />
               ))}
             {leadLoans
               .filter(l => l.target_station === s.station
                 && (l.computed_status === 'ACTIVE' || l.computed_status === 'SCHEDULED')
-                && (!ngoScopeForRow(s) || !l.ngo_id || String(l.ngo_id) === String(ngoScopeForRow(s))))
+                && (!rowNgoId || !l.ngo_id || String(l.ngo_id) === String(rowNgoId)))
               .map(l => (
                 <IncomingLoanChip key={`in-${l.id}`} loan={l} onRevoke={revokeLoan} />
               ))}
@@ -3704,28 +3715,37 @@ export default function StationManagement() {
         </td>
         <td style={{ padding: '6px 8px', verticalAlign: 'top' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <SearchableSelect
-                options={froWorkers}
-                value={s.fro_worker_id || ''}
-                onChange={(val) => handleFroChange(s.station, val, rowAssign?.assignment_id)}
-                placeholder={s.fro_worker_id ? (w?.name || '--') : '+ Assign FRO'}
-              />
-            </div>
-            {s.fro_worker_id && froStationCount[String(s.fro_worker_id)] >= 1 && (
-              <span title={`${w?.name || 'This FRO'} is assigned to ${froStationCount[String(s.fro_worker_id)]} ${stationTab === 'new' ? 'new' : stationTab === 'other' ? 'other' : 'old'} station${froStationCount[String(s.fro_worker_id)] === 1 ? '' : 's'} (this tab).`}
-                style={{ fontSize: 10, fontWeight: 700, padding: '2px 7px', borderRadius: 999, background: '#eef2ff', color: '#4338ca', border: '1px solid #c7d2fe', flexShrink: 0, whiteSpace: 'nowrap' }}>
-                {froStationCount[String(s.fro_worker_id)]}
+            {!stacksOn && (
+              <>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <SearchableSelect
+                    options={froWorkers}
+                    value={froId || ''}
+                    onChange={(val) => handleFroChange(s.station, val, rowAssign?.assignment_id)}
+                    placeholder={froId ? (w?.name || '--') : '+ Assign FRO'}
+                  />
+                </div>
+                {froId && froStationCount[String(froId)] >= 1 && (
+                  <span title={`${w?.name || 'This FRO'} is assigned to ${froStationCount[String(froId)]} ${stationTab === 'new' ? 'new' : stationTab === 'other' ? 'other' : 'old'} station${froStationCount[String(froId)] === 1 ? '' : 's'} (this tab).`}
+                    style={{ fontSize: 10, fontWeight: 700, padding: '2px 7px', borderRadius: 999, background: '#eef2ff', color: '#4338ca', border: '1px solid #c7d2fe', flexShrink: 0, whiteSpace: 'nowrap' }}>
+                    {froStationCount[String(froId)]}
+                  </span>
+                )}
+              </>
+            )}
+            {stacksOn && (
+              <span style={{ flex: 1, fontSize: 11, color: '#64748b', whiteSpace: 'nowrap' }}>
+                FRO assigned per stack
               </span>
             )}
             <RowAssignmentsKebab
               hasStacks={(allStacks || []).some(st => st.station === s.station)}
-              stacksEnabled={stacksEnabledFor(s)}
-              onTemp={() => openAssignments(s, 'temp')}
-              onStacks={() => openAssignments(s, 'stacks')}
-              onSettings={() => setStackSettingsTarget({ station: s.station, ngoId: ngoScopeForRow(s) })}
-              onLend={() => openLeadLoan(s)}
-              onDelete={() => handleDeleteStation(s.station, ngoScopeForRow(s))}
+              stacksEnabled={stacksOn}
+              onTemp={() => openAssignments(s, 'temp', rowNgoId)}
+              onStacks={() => openAssignments(s, 'stacks', rowNgoId)}
+              onSettings={() => setStackSettingsTarget({ station: s.station, ngoId: rowNgoId })}
+              onLend={() => openLeadLoan(s, rowNgoId)}
+              onDelete={() => handleDeleteStation(s.station, rowNgoId)}
             />
           </div>
         </td>
@@ -3748,7 +3768,10 @@ export default function StationManagement() {
         Mobile: r.donor_mobile,
         Mobile2: r.donor_mobile_2,
         City: r.donor_city,
-        Category: r.data_category,
+        'Data Category': r.data_category,
+        'Donation Category': VALUE_CATEGORY_META[r.value_category || 'below']?.label || 'Below Low',
+        'Average Donation': r.avg_donation || 0,
+        Donations: r.donation_count || 0,
         Amount: r.amount,
         Fro: r.fro_name,
         Status: r.status,
@@ -3873,25 +3896,30 @@ export default function StationManagement() {
   // Open the merged station dialog on a given tab. The target carries the
   // permanent-FRO context the temp-access form needs even when the stacks tab
   // opened the dialog, so switching tabs never leaves a half-populated form.
-  const openAssignments = (s, tab) => setAssignmentsTarget({
-    station: s.station,
-    ngoId: ngoScopeForRow(s),
-    permanentFroId: s.fro_worker_id || null,
-    permanentFroName: (froWorkers.find(w => w.id === s.fro_worker_id) || {}).name || null,
-    donorCount: (ngoScopeForRow(s) && s.donor_count?.[ngoScopeForRow(s)]) || 0,
-    tab,
-  });
+  const openAssignments = (s, tab, ngoId = ngoScopeForRow(s)) => {
+    const assignment = (s.ngos || []).find(n => String(n.ngo_id) === String(ngoId));
+    const froId = assignment?.fro_worker_id || null;
+    setAssignmentsTarget({
+      station: s.station,
+      ngoId,
+      permanentFroId: froId,
+      permanentFroName: (froWorkers.find(w => String(w.id) === String(froId)) || {}).name || null,
+      donorCount: (ngoId && s.donor_count?.[ngoId]) || 0,
+      tab,
+    });
+  };
 
   // Lead Loans — same source payload the lend modal builds, so lending from
   // the station row behaves exactly like the board's Lend button.
-  const openLeadLoan = (s) => {
-    const ngoId = ngoScopeForRow(s);
+  const openLeadLoan = (s, ngoId = ngoScopeForRow(s)) => {
     const ngo = (s.ngos || []).find(n => String(n.ngo_id) === String(ngoId));
+    const assignment = ngo || (s.ngos || [])[0];
+    const froId = assignment?.fro_worker_id || null;
     setLoanTarget({
       station: s.station,
       ngoId,
       ngoName: ngo?.ngo_name || '',
-      permanentFroName: (froWorkers.find(w => w.id === s.fro_worker_id) || {}).name || null,
+      permanentFroName: (froWorkers.find(w => String(w.id) === String(froId)) || {}).name || null,
     });
   };
 
@@ -3932,10 +3960,10 @@ export default function StationManagement() {
   const handleFroChange = async (station, froWorkerId, assignmentId) => {
     const s = stations.find(st => st.station === station);
     if (!s) return;
-    if (String(froWorkerId || '') === String(s.fro_worker_id || '')) return;
     const rowAssign = assignmentId
       ? (s.ngos || []).find(n => String(n.assignment_id) === String(assignmentId))
       : (s.ngos || [])[0];
+    if (String(froWorkerId || '') === String(rowAssign?.fro_worker_id || '')) return;
     const ngoId = rowAssign?.ngo_id || null;
     const workerName = froWorkers.find(w => String(w.id) === String(froWorkerId))?.name || 'new FRO';
 
@@ -4274,7 +4302,11 @@ export default function StationManagement() {
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(230px, 1fr))', gap: 12 }}>
               {filteredStations.map((s) => {
                 const at = activeTransfers.find(t => t.station?.trim() === s.station?.trim());
-                const w = froWorkers.find(fw => fw.id === s.fro_worker_id);
+                const rowAssign = (s.ngos || [])[0];
+                const rowNgoId = rowAssign?.ngo_id || null;
+                const stacksOn = stacksEnabledFor(s, rowNgoId);
+                const froId = rowAssign?.fro_worker_id || null;
+                const w = froWorkers.find(fw => fw.id === froId);
                 return (
                   <div
                     key={s.station}
@@ -4289,22 +4321,24 @@ export default function StationManagement() {
                       </div>
                     </div>
 
-                    <div>
-                      <div style={{ fontSize: 9.5, fontWeight: 800, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--ink-soft)', marginBottom: 5 }}>FRO Name</div>
-                      <SearchableSelect
-                        options={froWorkers}
-                        value={s.fro_worker_id || ''}
-                        onChange={(val) => handleFroChange(s.station, val, (s.ngos || [])[0]?.assignment_id)}
-                        placeholder={s.fro_worker_id ? (w?.name || '--') : '+ Assign FRO'}
-                      />
-                    </div>
+                    {!stacksOn && (
+                      <div>
+                        <div style={{ fontSize: 9.5, fontWeight: 800, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--ink-soft)', marginBottom: 5 }}>FRO Name</div>
+                        <SearchableSelect
+                          options={froWorkers}
+                          value={froId || ''}
+                          onChange={(val) => handleFroChange(s.station, val, rowAssign?.assignment_id)}
+                          placeholder={froId ? (w?.name || '--') : '+ Assign FRO'}
+                        />
+                      </div>
+                    )}
 
                     {at && (
                       <div style={{ fontSize: 11, color: '#b45309', fontWeight: 600 }}>
                         → {at.target_station}
                       </div>
                     )}
-                    {liveGrantsFor(s).map(g => (
+                    {visibleTempGrantsFor(s).map(g => (
                       <TempGrantChip
                         key={g.id}
                         name={g.working_fro_name || 'FRO'}

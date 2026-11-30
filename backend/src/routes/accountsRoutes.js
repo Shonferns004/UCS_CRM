@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { authenticateRole } from '../middleware/authMiddleware.js';
-import { getLeadList, verifyLead, quickVerifyLead, doneLead, rejectLead, goBackLead, undoLeadVerification, undoReceipt, deleteLead, deleteAllPendingLeads, getSuspenseList, createSuspense, addSuspenseNote, assignSuspense, generateReceipt, getReceipt, getReceiptList, getAddressSuggestions, getPendingReceipts, markReceiptAsSent, patchLeadField, getDonorHistory, getDayEndReport, importReceipts, importReceiptNames, getReceiptByMobile, clearReceipts, getReceiptCount, getReceiptNumbers, getSuspenseByNgo, getDonorsList, getDndDonors, exportDndDonors, quickSearchDonors, exportDonors, exportDuplicateDonorAssignments, getDonorDetail, updateDonor, deleteDonor, createDonorAssignment, importDonorAddresses, getExcludedReceipts, fixAndQueueReceipt, deleteQueueReceipt, getImportNgoOptions, getFroWorkersList, updateReceipt, getStationOptions, updateAssignmentStations, deleteAssignment, replaceAssignment, repairDonorSync, backfillReceiptAssignments, getReportTargets, putReportTargets, getTeamTargets, putTeamTargets, postSyncTeamTargets, getReportData, getAgentTeamCollections, getMonthlyCollections, getAccessCodeStatus, createAccessCode, verifyAccessCode, changeAccessCode, getNgoCollections } from '../controllers/accountsController.js';
+import { getLeadList, verifyLead, quickVerifyLead, doneLead, rejectLead, goBackLead, undoLeadVerification, undoReceipt, deleteLead, deleteAllPendingLeads, getSuspenseList, createSuspense, addSuspenseNote, assignSuspense, generateReceipt, getReceipt, getReceiptList, getAddressSuggestions, getPendingReceipts, markReceiptAsSent, patchLeadField, getDonorHistory, getDayEndReport, importReceipts, importReceiptNames, getReceiptByMobile, clearReceipts, getReceiptCount, getReceiptNumbers, getSuspenseByNgo, getDonorsList, getDonorDataList, getDonorDataDetail, updateDonorIdentity, getDndDonors, exportDndDonors, quickSearchDonors, exportDonors, exportDuplicateDonorAssignments, getDonorDetail, updateDonor, deleteDonor, createDonorAssignment, markDonorDnd, importDonorAddresses, getExcludedReceipts, fixAndQueueReceipt, deleteQueueReceipt, getImportNgoOptions, getFroWorkersList, updateReceipt, getStationOptions, updateAssignmentStations, deleteAssignment, replaceAssignment, repairDonorSync, backfillReceiptAssignments, getReportTargets, putReportTargets, getTeamTargets, putTeamTargets, postSyncTeamTargets, getReportData, getAgentTeamCollections, getMonthlyCollections, getAccessCodeStatus, createAccessCode, verifyAccessCode, changeAccessCode, getNgoCollections } from '../controllers/accountsController.js';
 import { restoreWrongAssignments } from '../controllers/ngoAdminController.js';
 import { getWorkerOverview, getWorkerCollectionTrend, getWorkerHeatmap, getWorkerTimeline } from '../services/workerOverviewService.js';
 import { downloadStationCollection } from '../controllers/stationCollectionController.js';
@@ -104,6 +104,10 @@ router.get('/receipts/by-mobile', getReceiptByMobile);
 router.get('/ngos', getImportNgoOptions);
 router.delete('/receipts', clearReceipts);
 router.get('/donors/quick-search', quickSearchDonors);
+// Donor Data Update tab: one row per (donor mobile, NGO) + the row's receipts.
+router.get('/donor-data', getDonorDataList);
+router.get('/donor-data/:mobile', getDonorDataDetail);
+router.patch('/donor-data/:mobile/identity', updateDonorIdentity);
 router.get('/donors', getDonorsList);
 router.get('/donors/dnd', getDndDonors);
 router.get('/donors/dnd/export', exportDndDonors);
@@ -119,6 +123,7 @@ router.delete('/donors/:id/assignments/:assignmentId', deleteAssignment);
 router.patch('/donors/:id/assignments/:assignmentId/replace', replaceAssignment);
 router.get('/donors/:id', getDonorDetail);
 router.patch('/donors/:id', updateDonor);
+router.post('/donors/:id/dnd', donorManageRole, markDonorDnd);
 router.get('/donor/:donorId/history', getDonorHistory);
 
 router.get('/day-end-report', getDayEndReport);

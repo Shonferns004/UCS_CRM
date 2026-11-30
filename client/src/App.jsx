@@ -23,6 +23,7 @@ const NgoAdminPanel = lazy(() => import('./panels/ngo-admin/NgoAdminPanel'))
 const FROPanel = lazy(() => import('./panels/fro/FROPanel'))
 const RecruiterPanel = lazy(() => import('./panels/recruiter/RecruiterPanel'))
 const EventHeadPanel = lazy(() => import('./panels/event-head/EventHeadPanel'))
+const ReceiptPrintPage = lazy(() => import('./panels/accounts/ReceiptPrintPage'))
 const DocumentationPanel = lazy(() => import('./panels/documentation/DocumentationPanel'))
 
 const DevPanel = lazy(() => import('./panels/dev-panel/DevPanel'))
@@ -264,6 +265,7 @@ export default function App() {
       <MeetingGate />
       <Routes>
         <Route path="/login" element={<LoginWrapper />} />
+        <Route path="/receipt-print" element={<Suspense fallback={null}><ReceiptPrintPage /></Suspense>} />
         <Route path="/" element={<RootRedirect />} />
 
         <Route path="/sa/*" element={

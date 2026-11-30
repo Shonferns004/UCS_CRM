@@ -29,6 +29,23 @@ function getTemplateId(projectId) { return DB_TO_TEMPLATE[projectId] || 'beingse
 
 const currency = n => n != null ? '\u20B9' + Number(n).toLocaleString('en-IN') : 'NA';
 
+const PAN_JUNK_RE = /^(na|n\/a|n\.a\.?|null|none|nil|not\s*available|-+|—|\?|0)$/i;
+const cleanPan = (v) => {
+  const s = String(v ?? '').trim();
+  return (!s || PAN_JUNK_RE.test(s)) ? '' : s.toUpperCase();
+};
+const cleanAddressLine = (v) => {
+  const s = String(v ?? '').trim().replace(/\s+/g, ' ');
+  return (!s || /^(na|n\/a|n\.a\.?|null|none|nil|not\s*available|-+|—|\?)$/i.test(s)) ? '' : s;
+};
+const fullAddress = (a1, a2) => [cleanAddressLine(a1), cleanAddressLine(a2)].filter(Boolean).join(', ');
+
+const DONOR_CHOICE_SELECT = {
+  width: '100%', padding: '8px 10px', borderRadius: 8,
+  border: '1.5px solid var(--line)', fontSize: 12, background: '#fff',
+  color: 'var(--ink)', fontFamily: 'inherit',
+};
+
 function SkeletonField({ w = 100 }) {
   return <span style={{ display:'block', height:14, width: typeof w === 'number' ? w : w, borderRadius:4, background:'linear-gradient(90deg,#e5e7eb 25%,#f3f4f6 50%,#e5e7eb 75%)', backgroundSize:'200% 100%', animation:'sk-shimmer 1.4s infinite', marginBottom:3 }} />;
 }
@@ -100,6 +117,12 @@ export default function LeadDetail({ logId, onBack, onAfterAction, variant = 'pa
   const [showAddrSuggestions, setShowAddrSuggestions] = useState(false);
   const addrSuggestRef = useRef(null);
   const addrSuggestTimer = useRef(null);
+
+  // Multiple saved names / PANs / addresses for this mobile, so accounts can
+  // choose which one belongs on this receipt instead of silently using the
+  // master profile's first value.
+  const [donorChoices, setDonorChoices] = useState({ names: [], pans: [], addresses: [], profiles: [] });
+  const [choicesLoading, setChoicesLoading] = useState(false);
 
   const fetchAddressSuggestions = useCallback(async (typed, leadName, leadMobile) => {
     try {
@@ -217,6 +240,86 @@ export default function LeadDetail({ logId, onBack, onAfterAction, variant = 'pa
       .catch(()=>{});
     return ()=>{ cancelled = true; };
   },[lead?.log_id, lead?.donor_mobile, lead?.accounts_status]);
+
+  useEffect(() => {
+    const raw = String(lead?.donor_mobile || '').replace(/\D/g, '');
+    const mobile = raw.length > 10 ? raw.slice(-10) : raw;
+    if (!mobile || mobile.length < 10) {
+      setDonorChoices({ names: [], pans: [], addresses: [], profiles: [] });
+      return;
+    }
+    let cancelled = false;
+    setChoicesLoading(true);
+    apiGet('/accounts/donor-data/' + encodeURIComponent(mobile))
+      .then(res => {
+        if (cancelled) return;
+        const identities = Array.isArray(res?.identities) ? res.identities : [];
+        const nameMap = new Map();
+        const panMap = new Map();
+        const profiles = [];
+
+        for (const idn of identities) {
+          const name = String(idn.name || '').trim();
+          const pan = cleanPan(idn.pan_number);
+          const address = fullAddress(idn.address_1, idn.address_2);
+          const count = Number(idn.receipt_count) || 0;
+
+          if (name) {
+            const key = name.toLowerCase();
+            const current = nameMap.get(key) || { name, count: 0, is_primary: false };
+            current.count += count;
+            current.is_primary = current.is_primary || !!idn.is_primary;
+            nameMap.set(key, current);
+          }
+          if (pan) {
+            const key = pan.toUpperCase();
+            const current = panMap.get(key) || { pan, count: 0, is_primary: false };
+            current.count += count;
+            current.is_primary = current.is_primary || !!idn.is_primary;
+            panMap.set(key, current);
+          }
+          if (name || pan || address) {
+            profiles.push({ key: idn.key || `${name}|${pan}`, name, pan, address, count, is_primary: !!idn.is_primary });
+          }
+        }
+
+        const addressMap = new Map();
+        for (const a of (res?.addresses || [])) {
+          const address = fullAddress(a.address_1, a.address_2);
+          if (!address) continue;
+          const key = address.toLowerCase();
+          const current = addressMap.get(key) || { address, count: 0, is_primary: false };
+          current.count += Number(a.receipt_count) || 0;
+          current.is_primary = current.is_primary || !!a.is_primary;
+          addressMap.set(key, current);
+        }
+
+        setDonorChoices({
+          names: [...nameMap.values()].sort((a, b) => (Number(b.is_primary) - Number(a.is_primary)) || (b.count - a.count)),
+          pans: [...panMap.values()].sort((a, b) => (Number(b.is_primary) - Number(a.is_primary)) || (b.count - a.count)),
+          addresses: [...addressMap.values()].sort((a, b) => (Number(b.is_primary) - Number(a.is_primary)) || (b.count - a.count)),
+          profiles: profiles.sort((a, b) => (Number(b.is_primary) - Number(a.is_primary)) || (b.count - a.count)),
+        });
+      })
+      .catch(() => {
+        if (!cancelled) setDonorChoices({ names: [], pans: [], addresses: [], profiles: [] });
+      })
+      .finally(() => { if (!cancelled) setChoicesLoading(false); });
+    return () => { cancelled = true; };
+  }, [lead?.log_id, lead?.donor_mobile, lead?.accounts_status]);
+
+  const applyDonorName = (value) => {
+    setForm(prev => ({ ...prev, donor_name: value, donor_receipt_name: value }));
+  };
+  const applyDonorProfile = (profile) => {
+    setForm(prev => ({
+      ...prev,
+      donor_name: profile.name || prev.donor_name,
+      donor_receipt_name: profile.name || prev.donor_receipt_name,
+      donor_pan: profile.pan || (profile.name ? '' : prev.donor_pan),
+      donor_address: profile.address || prev.donor_address,
+    }));
+  };
 
   const handleVerify = async () => {
     if (!lead) return; setConfirmOpen(false); setSubmitting(true);
@@ -468,6 +571,125 @@ export default function LeadDetail({ logId, onBack, onAfterAction, variant = 'pa
               <h3 style={{margin:0,fontSize:14,fontWeight:700,color:'var(--ink)'}}>Donor Information</h3>
             </div>
             <div style={{padding:'18px'}}>
+              {isPending && (donorChoices.names.length > 1 || donorChoices.pans.length > 1 || donorChoices.addresses.length > 1) && (
+                <div style={{ marginBottom: 16, border: '1px solid #fde68a', background: '#fffbeb', borderRadius: 10, padding: '12px 14px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                    <div>
+                      <div style={{ fontSize: 12, fontWeight: 700, color: '#b45309' }}>This number has multiple saved details</div>
+                      <div style={{ fontSize: 11, color: '#92400e', marginTop: 2 }}>Choose the correct name / PAN / address for this receipt.</div>
+                      <div style={{ fontSize: 10.5, color: '#b45309', marginTop: 2 }}>
+                        {[
+                          donorChoices.names.length > 1 ? `${donorChoices.names.length} names` : '',
+                          donorChoices.pans.length > 1 ? `${donorChoices.pans.length} PANs` : '',
+                          donorChoices.addresses.length > 1 ? `${donorChoices.addresses.length} addresses` : '',
+                        ].filter(Boolean).join(' · ')}
+                      </div>
+                    </div>
+                    {choicesLoading && <span style={{ fontSize: 10.5, color: '#92400e' }}>Checking…</span>}
+                  </div>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 10, marginTop: 10 }}>
+                    {donorChoices.names.length > 1 && (
+                      <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 10, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '.04em', color: '#92400e' }}>
+                        Name
+                        <select
+                          value={form.donor_name || ''}
+                          onChange={e => applyDonorName(e.target.value)}
+                          style={DONOR_CHOICE_SELECT}
+                        >
+                          <option value="">Choose name</option>
+                          {donorChoices.names.map(n => (
+                            <option key={n.name} value={n.name}>
+                              {n.name}{n.is_primary ? ' (Primary)' : ''} — {n.count} receipt{n.count === 1 ? '' : 's'}
+                            </option>
+                          ))}
+                          {form.donor_name && !donorChoices.names.some(n => n.name === form.donor_name) && (
+                            <option value={form.donor_name}>{form.donor_name} (current)</option>
+                          )}
+                        </select>
+                      </label>
+                    )}
+
+                    {donorChoices.pans.length > 1 && (
+                      <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 10, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '.04em', color: '#92400e' }}>
+                        PAN No.
+                        <select
+                          value={form.donor_pan || ''}
+                          onChange={e => setField('donor_pan', e.target.value)}
+                          style={{ ...DONOR_CHOICE_SELECT, fontFamily: 'monospace', textTransform: 'uppercase' }}
+                        >
+                          <option value="">Choose PAN</option>
+                          {donorChoices.pans.map(p => (
+                            <option key={p.pan} value={p.pan}>
+                              {p.pan}{p.is_primary ? ' (Primary)' : ''} — {p.count} receipt{p.count === 1 ? '' : 's'}
+                            </option>
+                          ))}
+                          {form.donor_pan && !donorChoices.pans.some(p => p.pan.toUpperCase() === String(form.donor_pan).toUpperCase()) && (
+                            <option value={form.donor_pan}>{form.donor_pan} (current)</option>
+                          )}
+                        </select>
+                      </label>
+                    )}
+
+                    {donorChoices.addresses.length > 1 && (
+                      <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 10, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '.04em', color: '#92400e' }}>
+                        Address
+                        <select
+                          value={form.donor_address || ''}
+                          onChange={e => setField('donor_address', e.target.value)}
+                          style={DONOR_CHOICE_SELECT}
+                        >
+                          <option value="">Choose address</option>
+                          {donorChoices.addresses.map(a => (
+                            <option key={a.address} value={a.address}>
+                              {a.address}{a.is_primary ? ' (Primary)' : ''} — {a.count} receipt{a.count === 1 ? '' : 's'}
+                            </option>
+                          ))}
+                          {form.donor_address && !donorChoices.addresses.some(a => a.address === form.donor_address) && (
+                            <option value={form.donor_address}>{form.donor_address} (current)</option>
+                          )}
+                        </select>
+                      </label>
+                    )}
+                  </div>
+
+                  {donorChoices.profiles.length > 1 && (
+                    <div style={{ marginTop: 10 }}>
+                      <div style={{ fontSize: 10, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '.04em', color: '#92400e', marginBottom: 6 }}>
+                        Saved profiles (name + PAN + address)
+                      </div>
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                        {donorChoices.profiles.map(p => (
+                          <button
+                            key={p.key}
+                            type="button"
+                            onClick={() => applyDonorProfile(p)}
+                            title={`${p.name || 'No name'} · ${p.pan || 'No PAN'} · ${p.address || 'No address'}`}
+                            style={{
+                              textAlign: 'left', fontFamily: 'inherit', cursor: 'pointer',
+                              border: `1px solid ${p.is_primary ? '#86efac' : '#fcd34d'}`,
+                              background: p.is_primary ? '#f0fdf4' : '#fff',
+                              borderRadius: 8, padding: '7px 9px', maxWidth: 280,
+                            }}
+                          >
+                            <div style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--ink)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                              {p.name || 'No name'}{p.is_primary ? ' · Primary' : ''}
+                            </div>
+                            <div style={{ fontSize: 10.5, fontFamily: 'monospace', color: 'var(--ink-soft)' }}>{p.pan || 'No PAN'}</div>
+                            {p.address && (
+                              <div style={{ fontSize: 10.5, color: 'var(--ink-soft)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={p.address}>
+                                {p.address}
+                              </div>
+                            )}
+                            <div style={{ fontSize: 10, color: '#b45309' }}>{p.count} receipt{p.count === 1 ? '' : 's'}</div>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
               <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit, minmax(140px, 1fr))',gap:'16px 20px'}}>
                 <div>
                   <div style={{fontSize:10,fontWeight:700,color:'var(--ink-soft)',textTransform:'uppercase',letterSpacing:'0.05em',marginBottom:6}}>Name</div>

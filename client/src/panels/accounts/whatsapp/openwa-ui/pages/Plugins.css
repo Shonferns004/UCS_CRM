@@ -1891,3 +1891,103 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* AI Responder office hours. */
+.config-modal .ai-office-hours {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 14px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-light);
+}
+
+.config-modal .ai-office-toggle {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.config-modal .ai-office-toggle span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 13px;
+}
+
+.config-modal .ai-office-toggle small {
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
+.config-modal .ai-office-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.config-modal .ai-office-days {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.config-modal .ai-office-day {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.config-modal .ai-office-times {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.config-modal .ai-office-times label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.config-modal .ai-office-times input {
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-white);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 12px;
+}
+
+.config-modal .ai-office-hours > .btn-secondary {
+  align-self: flex-start;
+}
+
+/* Per-person scope row + office-hours override. */
+.config-modal .ai-scope-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+  padding: 2px 0;
+}
+
+.config-modal .ai-scope-always {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-inline-start: 24px;
+  font-size: 11px;
+  color: var(--text-muted);
+  cursor: pointer;
+}

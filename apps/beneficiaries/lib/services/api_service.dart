@@ -57,7 +57,7 @@ class ApiService {
   static Future<Map<String, dynamic>> parseAadhaarPhoto(String base64,
       {String side = 'all'}) async {
     return post('/beneficiaries/aadhaar/parse-photo',
-        body: {'image': base64, 'side': side}, timeout: const Duration(seconds: 60));
+        body: {'image': base64, 'side': side}, timeout: const Duration(seconds: 30));
   }
 
   static Future<Map<String, dynamic>> patch(String path, {Map<String, dynamic>? body}) async {

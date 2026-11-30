@@ -86,10 +86,15 @@ export async function ensureWhatsAppChatScopeSchema() {
       session_id text NOT NULL,
       ngo_id uuid REFERENCES ngos(id) ON DELETE CASCADE,
       station text NOT NULL,
+      always_reply boolean NOT NULL DEFAULT false,
       created_at timestamptz NOT NULL DEFAULT now(),
       UNIQUE (plugin_id, session_id, ngo_id, station)
     )
   `);
+  await db._pool.query(`
+    ALTER TABLE whatsapp_plugin_scopes
+      ADD COLUMN IF NOT EXISTS always_reply boolean NOT NULL DEFAULT false
+  `).catch(() => undefined);
   await db._pool.query(`
     CREATE INDEX IF NOT EXISTS idx_whatsapp_plugin_scopes_session
       ON whatsapp_plugin_scopes (plugin_id, session_id)
@@ -109,6 +114,56 @@ export async function ensureWhatsAppChatScopeSchema() {
       data bytea NOT NULL,
       created_by uuid,
       created_at timestamptz NOT NULL DEFAULT now()
+    )
+  `);
+
+  // AI office hours: while open, donor chats are answered by humans; new numbers and
+  // the per-person "always reply" rows are still answered by the bot.
+  // (Named apart from the older `whatsapp_ai_settings` automation table.)
+  await db._pool.query(`
+    CREATE TABLE IF NOT EXISTS whatsapp_ai_office_hours (
+      id integer PRIMARY KEY,
+      office_hours_enabled boolean NOT NULL DEFAULT true,
+      office_days text NOT NULL DEFAULT '1,2,3,4,5,6',
+      office_start text NOT NULL DEFAULT '10:00',
+      office_end text NOT NULL DEFAULT '19:00',
+      timezone text NOT NULL DEFAULT 'Asia/Kolkata',
+      updated_at timestamptz NOT NULL DEFAULT now(),
+      CONSTRAINT whatsapp_ai_office_hours_single_row CHECK (id = 1)
+    )
+  `);
+  await db._pool.query(`
+    INSERT INTO whatsapp_ai_office_hours (id) VALUES (1)
+    ON CONFLICT (id) DO NOTHING
+  `);
+
+  // PDFs generated for a donor who asked for a receipt in WhatsApp. Short-lived: the
+  // token is what the gateway fetches, and old rows are pruned on the next lookup.
+  await db._pool.query(`
+    CREATE TABLE IF NOT EXISTS whatsapp_receipt_files (
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      token text NOT NULL UNIQUE,
+      receipt_id bigint,
+      session_id text,
+      chat_id text,
+      file_name text,
+      data bytea NOT NULL,
+      created_at timestamptz NOT NULL DEFAULT now()
+    )
+  `);
+
+  // Dashboard alerts for new numbers the AI answered. One row per chat per IST day.
+  await db._pool.query(`
+    CREATE TABLE IF NOT EXISTS whatsapp_ai_alerts (
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      chat_id text NOT NULL,
+      alert_date date NOT NULL,
+      session_id text,
+      session_name text,
+      chat_name text,
+      chat_phone text,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      UNIQUE (chat_id, alert_date)
     )
   `);
 

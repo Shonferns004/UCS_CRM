@@ -13,6 +13,7 @@ import {
 } from '../hooks/queries';
 import { PageHeader } from '../components/PageHeader';
 import { RecentDeletions } from '../components/RecentDeletions';
+import { NewNumberAlerts } from '../components/NewNumberAlerts';
 import { isSessionStarted } from '../utils/sessionActions';
 import { openwaAssignmentsApi } from '../services/crmAssignments';
 import './Dashboard.css';
@@ -29,7 +30,12 @@ const SESSION_REFRESH_MS = 30_000;
 export function Dashboard({
   onViewSession,
   onViewLogs,
-}: { onViewSession?: () => void; onViewLogs?: () => void } = {}) {
+  onViewLeads,
+}: {
+  onViewSession?: () => void;
+  onViewLogs?: () => void;
+  onViewLeads?: () => void;
+} = {}) {
   const { t } = useTranslation();
   useDocumentTitle(t('dashboard.title'));
   const { canWrite, isAdmin, scoped } = useRole();
@@ -215,6 +221,8 @@ export function Dashboard({
           </div>
         ))}
       </div>
+
+      <NewNumberAlerts onViewLeads={onViewLeads} />
 
       <RecentDeletions onViewAll={onViewLogs} />
 
