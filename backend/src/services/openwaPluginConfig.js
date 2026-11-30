@@ -62,7 +62,10 @@ export async function injectPluginRuntimeConfig(extra = {}) {
     const key = pluginGuardKey();
     const config = {
       ...(plugin?.config || {}),
-      scopeGuardUrl: pluginGuardUrl(),
+      // The CRM can run the AI responder without the per-person/office-hours gate.
+      // Set OPENWA_AI_SCOPE_GUARD=off to stop a config save from writing the guard
+      // URL back into the plugin.
+      scopeGuardUrl: process.env.OPENWA_AI_SCOPE_GUARD === 'off' ? '' : pluginGuardUrl(),
       scopeGuardKey: key,
       receiptLookupUrl: pluginReceiptUrl(),
       receiptLookupKey: key,

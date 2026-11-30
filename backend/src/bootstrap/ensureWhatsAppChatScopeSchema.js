@@ -116,6 +116,14 @@ export async function ensureWhatsAppChatScopeSchema() {
       created_at timestamptz NOT NULL DEFAULT now()
     )
   `);
+  await db._pool.query(`
+    ALTER TABLE whatsapp_media_library
+      ADD COLUMN IF NOT EXISTS ngo_id uuid REFERENCES ngos(id) ON DELETE CASCADE
+  `).catch(() => undefined);
+  await db._pool.query(`
+    CREATE INDEX IF NOT EXISTS idx_whatsapp_media_library_ngo
+      ON whatsapp_media_library (ngo_id)
+  `).catch(() => undefined);
 
   // AI office hours: while open, donor chats are answered by humans; new numbers and
   // the per-person "always reply" rows are still answered by the bot.

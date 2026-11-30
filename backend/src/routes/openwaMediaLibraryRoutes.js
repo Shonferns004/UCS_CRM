@@ -63,8 +63,9 @@ function buildEntries(rows) {
 }
 
 /**
- * Write the library index into the AI responder's config. The plugin reads it on the
- * next message and appends it to the system prompt.
+ * Write the library index into the AI responder's config, per NGO. A session only sees
+ * files for the NGOs that number serves (plus files marked "all NGOs"); a number serving
+ * BSCT never offers the MANN leaflet.
  */
 async function injectLibrary() {
   const { baseUrl, apiKey } = gatewayConfig();
@@ -76,9 +77,8 @@ async function injectLibrary() {
   };
   try {
     const { rows } = await db._pool.query(
-      'SELECT title, keywords, caption, mime_type, token FROM whatsapp_media_library ORDER BY created_at ASC',
+      'SELECT title, keywords, caption, mime_type, token, ngo_id FROM whatsapp_media_library ORDER BY created_at ASC',
     );
-    const entries = buildEntries(rows);
 
     const pluginResponse = await fetch(`${baseUrl}/api/plugins/ai-responder`, {
       headers,
@@ -86,33 +86,75 @@ async function injectLibrary() {
     });
     if (!pluginResponse.ok) return { ok: false, message: `Gateway answered ${pluginResponse.status}` };
     const plugin = await pluginResponse.json();
-    const config = {
-      ...(plugin?.config || {}),
-      mediaLibrary: JSON.stringify(entries),
-    };
-    const saveResponse = await fetch(`${baseUrl}/api/plugins/ai-responder/config`, {
+    const sessionConfig = plugin?.sessionConfig || {};
+
+    // Base config: only "all NGOs" files. Per-session overrides add that number's NGOs.
+    const globalEntries = buildEntries(rows.filter((row) => !row.ngo_id));
+    const saveBase = await fetch(`${baseUrl}/api/plugins/ai-responder/config`, {
       method: 'PUT',
       headers,
-      body: JSON.stringify({ config }),
+      body: JSON.stringify({
+        config: { ...(plugin?.config || {}), mediaLibrary: JSON.stringify(globalEntries) },
+      }),
       signal: AbortSignal.timeout(8000),
     });
-    return saveResponse.ok
-      ? { ok: true, count: entries.length }
-      : { ok: false, message: `Gateway answered ${saveResponse.status}` };
+    if (!saveBase.ok) return { ok: false, message: `Gateway answered ${saveBase.status}` };
+
+    const { rows: numbers } = await db._pool.query(
+      'SELECT id, session_id FROM whatsapp_numbers WHERE session_id IS NOT NULL',
+    );
+    const { effectiveStationRows } = await import('../services/whatsappTeams.js');
+    for (const number of numbers) {
+      let ngoIds = new Set();
+      try {
+        const pairs = await effectiveStationRows({ numberId: number.id });
+        ngoIds = new Set(pairs.map((pair) => String(pair.ngo_id)));
+      } catch {
+        ngoIds = new Set();
+      }
+      const entries = buildEntries(
+        rows.filter((row) => !row.ngo_id || ngoIds.has(String(row.ngo_id))),
+      );
+      const override = {
+        ...(sessionConfig[number.session_id] || {}),
+        mediaLibrary: JSON.stringify(entries),
+      };
+      await fetch(
+        `${baseUrl}/api/plugins/ai-responder/config/${encodeURIComponent(number.session_id)}`,
+        {
+          method: 'PUT',
+          headers,
+          body: JSON.stringify({ config: override }),
+          signal: AbortSignal.timeout(8000),
+        },
+      ).catch(() => undefined);
+    }
+
+    return { ok: true, count: rows.length };
   } catch (error) {
     return { ok: false, message: error?.message || 'Gateway unreachable' };
   }
 }
 
-// GET / — the library, with the same keys the model sees.
-router.get('/', requireAdmin, async (_req, res) => {
+// GET / — the library, with the same keys the model sees. `?ngoId=` filters one NGO.
+router.get('/', requireAdmin, async (req, res) => {
+  const filter = String(req.query.ngoId || '').trim();
   try {
     const { rows } = await db._pool.query(
-      'SELECT id, title, keywords, caption, mime_type, file_name, token, created_at FROM whatsapp_media_library ORDER BY created_at DESC',
+      `SELECT m.id, m.title, m.keywords, m.caption, m.mime_type, m.file_name, m.token,
+              m.ngo_id, n.name AS ngo_name, m.created_at
+         FROM whatsapp_media_library m
+         LEFT JOIN ngos n ON n.id = m.ngo_id
+        ORDER BY m.created_at DESC`,
     );
-    const keys = new Map(buildEntries([...rows].reverse()).map((entry) => [entry.url, entry.key]));
+    const visible = filter
+      ? rows.filter((row) => !row.ngo_id || String(row.ngo_id) === filter)
+      : rows;
+    const keys = new Map(
+      buildEntries([...visible].reverse()).map((entry) => [entry.url, entry.key]),
+    );
     return res.json({
-      items: rows.map((row) => ({
+      items: visible.map((row) => ({
         id: row.id,
         key: keys.get(fileUrl(row.token)) || null,
         title: row.title,
@@ -120,6 +162,8 @@ router.get('/', requireAdmin, async (_req, res) => {
         caption: row.caption,
         mimeType: row.mime_type,
         fileName: row.file_name,
+        ngoId: row.ngo_id,
+        ngoName: row.ngo_name,
         url: fileUrl(row.token),
         createdAt: row.created_at,
       })),
@@ -137,9 +181,14 @@ router.post('/', requireAdmin, async (req, res) => {
   const fileName = String(req.body?.fileName || '').trim().slice(0, 200) || null;
   const declared = String(req.body?.mimeType || '').trim().toLowerCase();
   const raw = String(req.body?.base64 || '').replace(/^data:[^;]+;base64,/, '');
+  const ngoId = String(req.body?.ngoId || '').trim() || null;
 
   if (!title) return res.status(400).json({ message: 'A title is required (the model uses it to pick the file).' });
   if (!raw) return res.status(400).json({ message: 'No file was uploaded.' });
+  if (ngoId) {
+    const { data: ngo } = await db.from('ngos').select('id').eq('id', ngoId).maybeSingle();
+    if (!ngo) return res.status(400).json({ message: 'Unknown NGO for this file.' });
+  }
 
   let data;
   try {
@@ -164,10 +213,10 @@ router.post('/', requireAdmin, async (req, res) => {
   try {
     const { rows } = await db._pool.query(
       `INSERT INTO whatsapp_media_library
-         (token, title, keywords, caption, mime_type, file_name, data, created_by)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
-       RETURNING id, title, keywords, caption, mime_type, file_name, token, created_at`,
-      [token, title, keywords, caption, mime, fileName, data, req.user?.id || null],
+         (token, title, keywords, caption, mime_type, file_name, data, created_by, ngo_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+       RETURNING id, title, keywords, caption, mime_type, file_name, token, ngo_id, created_at`,
+      [token, title, keywords, caption, mime, fileName, data, req.user?.id || null, ngoId],
     );
     const injected = await injectLibrary();
     return res.status(201).json({ item: { ...rows[0], url: fileUrl(token) }, injected });

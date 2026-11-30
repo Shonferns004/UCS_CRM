@@ -1236,9 +1236,14 @@ function MediaLibraryTab() {
       caption?: string | null;
       mimeType?: string | null;
       fileName?: string | null;
+      ngoId?: string | null;
+      ngoName?: string | null;
       url: string;
     }>
   >([]);
+  const [ngos, setNgos] = useState<Array<{ id: string; name: string }>>([]);
+  const [uploadNgo, setUploadNgo] = useState('');
+  const [filterNgo, setFilterNgo] = useState('');
   const [loading, setLoading] = useState(true);
   const [title, setTitle] = useState('');
   const [keywords, setKeywords] = useState('');
@@ -1260,6 +1265,26 @@ function MediaLibraryTab() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    let alive = true;
+    void api('/openwa-assignments/meta')
+      .then((data: any) => {
+        if (!alive) return;
+        setNgos(
+          (Array.isArray(data?.ngos) ? data.ngos : []).map((ngo: any) => ({
+            id: String(ngo.id),
+            name: ngo.name || ngo.code || 'NGO',
+          })),
+        );
+      })
+      .catch(() => {
+        /* the NGO list is optional; files can be global */
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   const upload = async () => {
     const file = fileRef.current?.files?.[0];
@@ -1291,6 +1316,7 @@ function MediaLibraryTab() {
           caption: caption.trim(),
           mimeType: file.type,
           fileName: file.name,
+          ngoId: uploadNgo || null,
           base64,
         }),
       });
@@ -1322,6 +1348,10 @@ function MediaLibraryTab() {
     }
   };
 
+  const visibleItems = items.filter(
+    (item) => !filterNgo || !item.ngoId || String(item.ngoId) === filterNgo,
+  );
+
   return (
     <div className="ai-library">
       <section className="sessions-section">
@@ -1331,6 +1361,17 @@ function MediaLibraryTab() {
           AI sees when it picks a file to send.
         </small>
         <div className="ai-library-form">
+          <label>
+            <span>NGO</span>
+            <select value={uploadNgo} onChange={(event) => setUploadNgo(event.target.value)}>
+              <option value="">All NGOs (every number)</option>
+              {ngos.map((ngo) => (
+                <option key={ngo.id} value={ngo.id}>
+                  {ngo.name}
+                </option>
+              ))}
+            </select>
+          </label>
           <label>
             <span>Title *</span>
             <input
@@ -1380,15 +1421,26 @@ function MediaLibraryTab() {
 
       <section className="sessions-section">
         <h3>Library</h3>
+        <div className="ai-library-filter">
+          <span>Showing</span>
+          <select value={filterNgo} onChange={(event) => setFilterNgo(event.target.value)}>
+            <option value="">All NGOs</option>
+            {ngos.map((ngo) => (
+              <option key={ngo.id} value={ngo.id}>
+                {ngo.name}
+              </option>
+            ))}
+          </select>
+        </div>
         {loading ? (
           <div className="config-ui-status">
             <Loader2 size={18} className="animate-spin" />
           </div>
-        ) : items.length === 0 ? (
-          <p className="sessions-empty">No files yet. Add a QR code above.</p>
+        ) : visibleItems.length === 0 ? (
+          <p className="sessions-empty">No files for this NGO yet. Add a QR code above.</p>
         ) : (
           <div className="ai-library-grid">
-            {items.map((item) => (
+            {visibleItems.map((item) => (
               <div key={item.id} className="ai-library-card">
                 {String(item.mimeType || '').startsWith('image/') ? (
                   <img src={item.url} alt={item.title} loading="lazy" />
@@ -1397,6 +1449,7 @@ function MediaLibraryTab() {
                 )}
                 <div className="ai-library-meta">
                   <strong>{item.title}</strong>
+                  <span>NGO: {item.ngoName || 'All NGOs'}</span>
                   <span>key: {item.key || '—'}</span>
                   {item.keywords ? <span>asks: {item.keywords}</span> : null}
                   {item.caption ? <span>caption: {item.caption}</span> : null}
