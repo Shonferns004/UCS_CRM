@@ -102,10 +102,16 @@ export const createStack = async (req, res) => {
       if (Array.isArray(donor_ids) && donor_ids.length > 0) {
         await client.query(
           `INSERT INTO donor_stack_members (stack_id, donor_id, assignment_id)
-           SELECT $1, donor_id, id FROM fro_assignments
-            WHERE station = $2 AND ngo_id = $3 AND donor_id = ANY($4::int[])
-              AND (status IS NULL OR status <> 'reassigned')
-           ON CONFLICT (stack_id, donor_id) DO NOTHING`,
+           SELECT $1, fa.donor_id, fa.id FROM fro_assignments fa
+            WHERE fa.station = $2 AND fa.ngo_id = $3 AND fa.donor_id = ANY($4::int[])
+              AND (fa.status IS NULL OR fa.status <> 'reassigned')
+              AND NOT EXISTS (
+                SELECT 1 FROM donor_stack_members existing
+                 WHERE existing.donor_id = fa.donor_id
+                   AND existing.station = $2
+                   AND existing.ngo_id = $3
+              )
+           ON CONFLICT DO NOTHING`,
           [stackId, station, ngo_id, donor_ids],
         );
       }
@@ -174,6 +180,101 @@ export const deleteStack = async (req, res) => {
   }
 };
 
+export const splitMembersAcrossStacks = async (req, res) => {
+  const client = await db._pool.connect();
+  try {
+    const stackIds = [...new Set((req.body?.stack_ids || []).map(String).filter(Boolean))];
+    const donorIds = [...new Set((req.body?.donor_ids || []).map(Number).filter(Number.isInteger))];
+    if (stackIds.length < 2) return res.status(400).json({ message: 'Select at least two stacks to split donors' });
+    if (donorIds.length === 0) return res.status(400).json({ message: 'donor_ids required' });
+
+    await client.query('BEGIN');
+    const { rows: stacks } = await client.query(
+      `SELECT id, ngo_id, station, name
+         FROM donor_stacks
+        WHERE id = ANY($1::uuid[])
+        ORDER BY COALESCE(substring(name from '([0-9]+)\\s*$')::int, 2147483647), name`,
+      [stackIds],
+    );
+    if (stacks.length !== stackIds.length) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ message: 'One or more stacks were not found' });
+    }
+    const station = stacks[0].station;
+    const ngoId = stacks[0].ngo_id;
+    if (stacks.some(s => s.station !== station || s.ngo_id !== ngoId)) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ message: 'All target stacks must belong to the same NGO and station' });
+    }
+
+    const { rows: eligible } = await client.query(
+      `SELECT fa.donor_id
+         FROM fro_assignments fa
+        WHERE fa.station = $1
+          AND fa.ngo_id = $2
+          AND fa.donor_id = ANY($3::int[])
+          AND (fa.status IS NULL OR fa.status <> 'reassigned')
+          AND NOT EXISTS (
+            SELECT 1 FROM donor_stack_members existing
+             WHERE existing.donor_id = fa.donor_id
+               AND existing.station = $1
+               AND existing.ngo_id = $2
+          )
+        ORDER BY fa.donor_id`,
+      [station, ngoId, donorIds],
+    );
+
+    const buckets = stacks.map(stack => ({ stack, donor_ids: [] }));
+    eligible.forEach((row, index) => {
+      buckets[index % buckets.length].donor_ids.push(row.donor_id);
+    });
+
+    const distribution = [];
+    let added = 0;
+    for (const bucket of buckets) {
+      if (bucket.donor_ids.length === 0) {
+        distribution.push({ stack_id: bucket.stack.id, name: bucket.stack.name, count: 0 });
+        continue;
+      }
+      const { rows } = await client.query(
+        `INSERT INTO donor_stack_members (stack_id, donor_id, assignment_id)
+         SELECT $1, fa.donor_id, fa.id
+           FROM fro_assignments fa
+          WHERE fa.station = $2
+            AND fa.ngo_id = $3
+            AND fa.donor_id = ANY($4::int[])
+            AND (fa.status IS NULL OR fa.status <> 'reassigned')
+            AND NOT EXISTS (
+              SELECT 1 FROM donor_stack_members existing
+               WHERE existing.donor_id = fa.donor_id
+                 AND existing.station = $2
+                 AND existing.ngo_id = $3
+            )
+         ON CONFLICT DO NOTHING
+         RETURNING donor_id`,
+        [bucket.stack.id, station, ngoId, bucket.donor_ids],
+      );
+      added += rows.length;
+      distribution.push({ stack_id: bucket.stack.id, name: bucket.stack.name, count: rows.length });
+    }
+    await client.query('COMMIT');
+
+    for (const stack of stacks) await syncStackGrant(stack.id);
+    return res.json({
+      ok: true,
+      added,
+      requested: donorIds.length,
+      skipped: donorIds.length - added,
+      distribution,
+    });
+  } catch (e) {
+    await client.query('ROLLBACK').catch(() => {});
+    return res.status(500).json({ message: e.message });
+  } finally {
+    client.release();
+  }
+};
+
 export const addMembers = async (req, res) => {
   try {
     const { id } = req.params;
@@ -182,21 +283,33 @@ export const addMembers = async (req, res) => {
     const { rows: st } = await db._pool.query('SELECT station, ngo_id FROM donor_stacks WHERE id = $1', [id]);
     if (!st.length) return res.status(404).json({ message: 'stack not found' });
     const { station, ngo_id } = st[0];
-    await db._pool.query(
+
+    // A donor can belong to only one stack per station. Filter out members that
+    // appeared after the admin's screen loaded, then insert the eligible rows in
+    // one statement. A stale selection must not make the whole bulk add fail.
+    const { rows: added } = await db._pool.query(
       `INSERT INTO donor_stack_members (stack_id, donor_id, assignment_id)
-       SELECT $1, donor_id, id FROM fro_assignments
-        WHERE station = $2 AND ngo_id = $3 AND donor_id = ANY($4::int[])
-          AND (status IS NULL OR status <> 'reassigned')
-       ON CONFLICT (stack_id, donor_id) DO NOTHING`,
+       SELECT $1, fa.donor_id, fa.id
+         FROM fro_assignments fa
+        WHERE fa.station = $2
+          AND fa.ngo_id = $3
+          AND fa.donor_id = ANY($4::int[])
+          AND (fa.status IS NULL OR fa.status <> 'reassigned')
+          AND NOT EXISTS (
+            SELECT 1 FROM donor_stack_members existing
+             WHERE existing.donor_id = fa.donor_id
+               AND existing.station = $2
+               AND existing.ngo_id = $3
+          )
+       ON CONFLICT DO NOTHING
+       RETURNING donor_id`,
       [id, station, ngo_id, donor_ids],
     );
+
     // Re-sync temp grant if stack has an assigned FRO.
     await syncStackGrant(id);
-    return res.json({ ok: true });
+    return res.json({ ok: true, added: added.length, requested: donor_ids.length, skipped: donor_ids.length - added.length });
   } catch (e) {
-    if (e?.code === '23505') {
-      return res.status(409).json({ message: 'One or more donors are already in another stack on this station. Remove them first.' });
-    }
     return res.status(500).json({ message: e.message });
   }
 };
@@ -272,45 +385,49 @@ export const assignFroToStack = async (req, res) => {
           [targetStation, ids],
         );
       }
-      // Create temp grant with explicit allowed_assignment_ids.
-      const start = new Date();
-      const expiry = new Date(start.getTime() + 30 * 24 * 60 * 60 * 1000);
-      // One FRO can only have ONE active grant per station (unique constraint).
-      // If a grant already exists for this FRO on this station, MERGE the new
-      // slice ids into it instead of inserting a duplicate.
-      const { rows: existing } = await db._pool.query(
-        `SELECT id, allowed_assignment_ids FROM temporary_data_assignments
-          WHERE station = $1 AND working_fro_worker_id = $2 AND status IN ('SCHEDULED','ACTIVE')
-          ORDER BY created_at DESC LIMIT 1`,
-        [stack.station, fro_worker_id],
-      );
-      if (existing.length > 0) {
-        const grant = existing[0];
-        const oldIds = grant.allowed_assignment_ids || [];
-        const merged = [...new Set([...oldIds, ...ids])];
-        await db._pool.query(
-          `UPDATE temporary_data_assignments
-              SET allowed_assignment_ids = $1,
-                  allowed_count = $2,
-                  expires_at = $3,
-                  updated_at = now()
-            WHERE id = $4`,
-          [merged, merged.length, expiry.toISOString(), grant.id],
+      // The grant is what gives the FRO access to this stack. It must be
+      // created even when the FRO has no permanent station row of their own —
+      // only the optional target_station hint depends on that row.
+      if (count > 0) {
+        const start = new Date();
+        const expiry = new Date(start.getTime() + 30 * 24 * 60 * 60 * 1000);
+        // One FRO can only have ONE active grant per station (unique constraint).
+        // If a grant already exists for this FRO on this station, MERGE the new
+        // slice ids into it instead of inserting a duplicate.
+        const { rows: existing } = await db._pool.query(
+          `SELECT id, allowed_assignment_ids FROM temporary_data_assignments
+            WHERE station = $1 AND working_fro_worker_id = $2 AND status IN ('SCHEDULED','ACTIVE')
+            ORDER BY created_at DESC LIMIT 1`,
+          [stack.station, fro_worker_id],
         );
-      } else {
-        await db._pool.query(
-          `INSERT INTO temporary_data_assignments
-             (ngo_id, station, working_fro_worker_id, granted_by_admin_id, scope_type,
-              starts_at, expires_at, status, reason_code, reason_note,
-              allowed_count, allowed_offset, allowed_assignment_ids)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
-          [
-            stack.ngo_id, stack.station, fro_worker_id, adminId,
-            stack.stack_type === 'high_tier' ? 'STATION_HIGH_TIER' : 'STATION_ALL',
-            start.toISOString(), expiry.toISOString(), 'ACTIVE', 'WORKLOAD_SUPPORT', `Stack: ${stack.name}`,
-            count, 0, ids,
-          ],
-        );
+        if (existing.length > 0) {
+          const grant = existing[0];
+          const oldIds = grant.allowed_assignment_ids || [];
+          const merged = [...new Set([...oldIds, ...ids])];
+          await db._pool.query(
+            `UPDATE temporary_data_assignments
+                SET allowed_assignment_ids = $1,
+                    allowed_count = $2,
+                    expires_at = $3,
+                    updated_at = now()
+              WHERE id = $4`,
+            [merged, merged.length, expiry.toISOString(), grant.id],
+          );
+        } else {
+          await db._pool.query(
+            `INSERT INTO temporary_data_assignments
+               (ngo_id, station, working_fro_worker_id, granted_by_admin_id, scope_type,
+                starts_at, expires_at, status, reason_code, reason_note,
+                allowed_count, allowed_offset, allowed_assignment_ids)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+            [
+              stack.ngo_id, stack.station, fro_worker_id, adminId,
+              stack.stack_type === 'high_tier' ? 'STATION_HIGH_TIER' : 'STATION_ALL',
+              start.toISOString(), expiry.toISOString(), 'ACTIVE', 'WORKLOAD_SUPPORT', `Stack: ${stack.name}`,
+              count, 0, ids,
+            ],
+          );
+        }
       }
       return res.json({ ok: true, fro_worker_id, member_count: count, target_station: targetStation });
     }
@@ -442,18 +559,43 @@ async function recordFroHistory({ stack, nextFro, adminId }) {
 // Helper: re-sync temp grant allowed_assignment_ids when stack members change.
 async function syncStackGrant(stackId) {
   try {
-    const { rows: st } = await db._pool.query('SELECT station, fro_worker_id FROM donor_stacks WHERE id = $1', [stackId]);
+    const { rows: st } = await db._pool.query(
+      'SELECT ngo_id, station, fro_worker_id, stack_type, name FROM donor_stacks WHERE id = $1',
+      [stackId],
+    );
     if (!st.length || !st[0].fro_worker_id) return;
-    const station = st[0].station;
-    const fro = st[0].fro_worker_id;
+    const { ngo_id: ngoId, station, fro_worker_id: fro, stack_type: stackType, name: stackName } = st[0];
     const { rows: mc } = await db._pool.query('SELECT array_agg(assignment_id) AS ids FROM donor_stack_members WHERE stack_id = $1 AND assignment_id IS NOT NULL', [stackId]);
     const ids = (mc[0]?.ids || []).filter(Boolean);
-    await db._pool.query(
+    if (ids.length === 0) return;
+
+    const update = await db._pool.query(
       `UPDATE temporary_data_assignments
           SET allowed_assignment_ids = $1, allowed_count = $2, updated_at = now()
         WHERE station = $3 AND working_fro_worker_id = $4 AND status IN ('SCHEDULED','ACTIVE')`,
       [ids, ids.length, station, fro],
     );
+
+    // Older stack assignments could save fro_worker_id but fail to create the
+    // grant when the FRO had no permanent station row. Repair that here.
+    if (update.rowCount === 0) {
+      const start = new Date();
+      const expiry = new Date(start.getTime() + 30 * 24 * 60 * 60 * 1000);
+      await db._pool.query(
+        `INSERT INTO temporary_data_assignments
+           (ngo_id, station, working_fro_worker_id, granted_by_admin_id, scope_type,
+            starts_at, expires_at, status, reason_code, reason_note,
+            allowed_count, allowed_offset, allowed_assignment_ids)
+         VALUES ($1,$2,$3,NULL,$4,$5,$6,'ACTIVE','WORKLOAD_SUPPORT',$7,$8,0,$9)`,
+        [
+          ngoId, station, fro,
+          stackType === 'high_tier' ? 'STATION_HIGH_TIER' : 'STATION_ALL',
+          start.toISOString(), expiry.toISOString(), `Stack: ${stackName}`,
+          ids.length, ids,
+        ],
+      );
+    }
+
     invalidateGrantCache(fro);
     // Invalidate slice cache for all grants on this station.
     invalidateSliceCache(null);

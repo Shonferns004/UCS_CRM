@@ -1,7 +1,7 @@
-import { useState, useRef, useEffect, useMemo, Fragment } from 'react'
+import { useState, useRef, useEffect, useMemo, useCallback } from 'react'
 import * as XLSX from 'xlsx'
-import { X, Pencil, Check } from 'lucide-react'
-import { apiGet, apiPost } from '../api/auth'
+import { X, Pencil, Check, Search, ReceiptText, User } from 'lucide-react'
+import { apiGet, apiPost, apiPatch } from '../api/auth'
 import DonorTabs from '../components/DonorTabs'
 import ReceiptEditModal from '../components/ReceiptEditModal'
 
@@ -62,6 +62,710 @@ const Chip = ({ value, label, color }) => (
   </div>
 )
 
+const na = (v) => {
+  const s = String(v ?? '').trim()
+  return (!s || s === '-' || s === '—') ? 'NA' : s
+}
+
+const PAN_JUNK_RE = /^(na|n\/a|n\.a\.?|null|none|nil|not\s*available|-+|—|\?|0)$/i
+const panDisplay = (v) => {
+  const s = String(v ?? '').trim()
+  return (!s || PAN_JUNK_RE.test(s)) ? '' : s
+}
+
+const currency = (n) => {
+  if (n == null || isNaN(n)) return '\u20B90'
+  return '\u20B9' + Number(n).toLocaleString('en-IN', { maximumFractionDigits: 0 })
+}
+
+const fmtDate = (d) => d ? new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : 'NA'
+
+const NGO_TONES = [
+  { bg: '#E8EDE1', fg: '#44543a', dot: '#5B6B4E' },
+  { bg: '#F6EAD0', fg: '#7a5a17', dot: '#C08A2E' },
+  { bg: '#F4E4DA', fg: '#8a4626', dot: '#B5603A' },
+  { bg: '#E3ECF3', fg: '#33566e', dot: '#48789b' },
+  { bg: '#EDE7F1', fg: '#5d4370', dot: '#825aa0' },
+]
+const ngoTone = (id) => {
+  let h = 0
+  const s = String(id ?? '')
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0
+  return NGO_TONES[h % NGO_TONES.length]
+}
+
+const NGO_CODE_KEYS = new Set(['bsct', 'aflf', 'mann', 'manncare', 'ashray', 'beingsevak'])
+const ngoLabel = (v) => {
+  const s = String(v ?? '').trim()
+  if (!s) return ''
+  return NGO_CODE_KEYS.has(s.toLowerCase()) ? s.toUpperCase() : s
+}
+
+const NgoBadge = ({ name }) => {
+  if (!name) return <span style={{ color: 'var(--ink-soft)' }}>NA</span>
+  const tone = ngoTone(name)
+  return (
+    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, background: tone.bg, color: tone.fg, borderRadius: 999, padding: '3px 9px', fontSize: 11, fontWeight: 700, whiteSpace: 'nowrap' }}>
+      <span style={{ width: 6, height: 6, borderRadius: '50%', background: tone.dot }} />
+      {ngoLabel(name)}
+    </span>
+  )
+}
+
+const fieldStyle = {
+  width: '100%', boxSizing: 'border-box', padding: '9px 10px', borderRadius: 9,
+  border: '1px solid var(--line, #d1d5db)', fontSize: 12.5, fontFamily: 'inherit',
+  background: '#fff', outline: 'none', color: 'var(--ink)',
+}
+
+const DONOR_EDIT_FIELDS = [
+  { key: 'name', label: 'Donor Name', span: 2 },
+  { key: 'address_1', label: 'Address-1', span: 2, textarea: true },
+  { key: 'address_2', label: 'Address-2', span: 2, textarea: true },
+  { key: 'pan_number', label: 'PAN No.' },
+  { key: 'email', label: 'Mail Id' },
+]
+
+// ─── Donor details + receipts modal ────────────────────────────────────────
+function DonorDataModal({ row, onClose, onChanged }) {
+  const [detail, setDetail] = useState(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [editing, setEditing] = useState(false)
+  const [form, setForm] = useState({})
+  const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState('')
+  const [editReceipt, setEditReceipt] = useState(null)
+  const [flash, setFlash] = useState('')
+  // Changes held while the user picks which identity they belong to.
+  const [pendingChanges, setPendingChanges] = useState(null)
+  const [activeIdentityKey, setActiveIdentityKey] = useState('')
+  // This row's NGO or every NGO the donor has given in.
+  const [scope, setScope] = useState(row.ngo ? 'ngo' : 'all')
+  const loadSeq = useRef(0)
+
+  const load = useCallback(() => {
+    const seq = ++loadSeq.current
+    setLoading(true)
+    setError('')
+    const params = new URLSearchParams()
+    if (scope === 'ngo' && row.ngo) params.set('ngo', row.ngo)
+    apiGet(`/accounts/donor-data/${encodeURIComponent(row.mobile)}?${params.toString()}`)
+      .then(res => { if (seq === loadSeq.current) setDetail(res) })
+      .catch(err => { if (seq === loadSeq.current) setError(err.message || 'Could not load donor') })
+      .finally(() => { if (seq === loadSeq.current) setLoading(false) })
+  }, [row.mobile, row.ngo, scope])
+
+  useEffect(() => { load() }, [load])
+
+  useEffect(() => {
+    document.body.style.overflow = 'hidden'
+    return () => { document.body.style.overflow = '' }
+  }, [])
+
+  useEffect(() => {
+    if (!flash) return
+    const t = setTimeout(() => setFlash(''), 2500)
+    return () => clearTimeout(t)
+  }, [flash])
+
+  const profile = detail?.profile || null
+  const receipts = detail?.receipts || []
+  const summary = detail?.summary || {}
+  const identities = detail?.identities || []
+  const addresses = detail?.addresses || []
+  // "This NGO" also scopes the profile list and the save target: editing from a
+  // BSCT row must not touch AFLF/MANN receipts. "All NGOs" is the explicit
+  // opt-in for a cross-NGO change.
+  const scopedIdentities = (row.ngo && scope === 'ngo')
+    ? identities.filter(i => Array.isArray(i.ngos)
+      && i.ngos.some(n => String(n).toLowerCase() === String(row.ngo).toLowerCase()))
+    : identities
+  const displayIdentities = scopedIdentities.length > 0 ? scopedIdentities : identities
+  const activeIdentity = displayIdentities.find(i => i.key === activeIdentityKey)
+    || displayIdentities.find(i => i.is_primary)
+    || displayIdentities[0]
+    || null
+
+  // A secondary identity must never inherit the primary donor's PAN/address as
+  // a starting value, otherwise saving it would copy the husband's PAN onto the
+  // wife's receipt.
+  const secondaryIdentity = !!activeIdentity && !activeIdentity.is_primary
+  const display = {
+    name: secondaryIdentity ? (activeIdentity.name || '') : (activeIdentity?.name || profile?.name || row.name || ''),
+    mobile: profile?.mobile_number || row.mobile || '',
+    address_1: secondaryIdentity
+      ? (activeIdentity.address_1 || '')
+      : (profile?.address_1 || activeIdentity?.address_1 || row.address_1 || ''),
+    address_2: secondaryIdentity
+      ? (activeIdentity.address_2 || '')
+      : (profile?.address_2 || activeIdentity?.address_2 || row.address_2 || ''),
+    pan_number: secondaryIdentity
+      ? panDisplay(activeIdentity.pan_number)
+      : panDisplay(profile?.pan_number || activeIdentity?.pan_number || row.pan_number || ''),
+    email: secondaryIdentity
+      ? (activeIdentity.email || '')
+      : (profile?.email || activeIdentity?.email || row.email || ''),
+  }
+
+  const startEdit = () => {
+    setForm({
+      name: display.name || '',
+      address_1: display.address_1 || '',
+      address_2: display.address_2 || '',
+      pan_number: display.pan_number || '',
+      email: display.email || '',
+    })
+    setSaveError('')
+    setPendingChanges(null)
+    setEditing(true)
+  }
+
+  const applyChanges = async (changes, identity) => {
+    if (saving) return
+    // Save can be pressed without touching a field. The profile prompt still
+    // appears (that is the point of the flow), but there is nothing to write.
+    if (Object.keys(changes || {}).length === 0) {
+      setEditing(false)
+      setPendingChanges(null)
+      setSaveError('')
+      setFlash('No changes to save')
+      return
+    }
+    setSaving(true)
+    setSaveError('')
+    try {
+      const body = {
+        changes,
+        apply_to: identity ? 'identity' : 'all',
+        // Default saves are scoped to the NGO this row was opened from. Only
+        // the explicit "All NGOs" view opts into a cross-NGO write.
+        ngo: scope === 'ngo' ? (row.ngo || '') : '',
+      }
+      if (identity) body.match = { name: identity.name || '', pan_number: identity.pan_number || '' }
+      const res = await apiPatch(`/accounts/donor-data/${encodeURIComponent(row.mobile)}/identity`, body)
+      const count = Number(res?.updated_receipts) || 0
+      setEditing(false)
+      setPendingChanges(null)
+      setFlash(`${count} receipt${count === 1 ? '' : 's'} updated`)
+      load()
+      onChanged?.()
+    } catch (err) {
+      setSaveError(err.message || 'Unable to update donor')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const saveEdit = async (e) => {
+    e?.preventDefault?.()
+    if (saving) return
+    const changes = {}
+    for (const { key } of DONOR_EDIT_FIELDS) {
+      if (String(form[key] ?? '').trim() !== String(display[key] ?? '').trim()) changes[key] = form[key]
+    }
+    if (displayIdentities.length >= 1) {
+      // Always ask which profile these details belong to — even when only one
+      // profile exists and even when no field was changed. "Save" is the
+      // profile-confirmation step, not an implicit write.
+      setSaveError('')
+      setPendingChanges(changes)
+      return
+    }
+    await applyChanges(changes, null)
+  }
+
+  const initial = (display.name || display.mobile || '?').trim().charAt(0).toUpperCase()
+  const receiptTotal = Number(summary.total_amount ?? row.total_amount ?? 0)
+  const receiptCount = Number(summary.receipt_count ?? row.receipt_count ?? 0)
+  const identityReceiptTotal = displayIdentities.reduce((sum, i) => sum + Number(i.receipt_count || 0), 0)
+  const saveNgoLabel = row.ngo && scope === 'ngo' ? ngoLabel(row.ngo) : ''
+  const saveScopeText = scope === 'all'
+    ? 'Saare NGOs ke receipts update honge.'
+    : saveNgoLabel ? `Sirf ${saveNgoLabel} ke receipts update honge.` : ''
+
+  return (
+    <div
+      className="modal-overlay"
+      onClick={onClose}
+      style={{ position: 'fixed', inset: 0, zIndex: 300, background: 'rgba(15,23,42,.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}
+    >
+      <div
+        className="modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Donor details ${display.name || display.mobile}`}
+        onClick={e => e.stopPropagation()}
+        style={{ background: '#fff', borderRadius: 16, width: '100%', maxWidth: 820, maxHeight: '90vh', display: 'flex', flexDirection: 'column', overflow: 'hidden', boxShadow: '0 24px 60px rgba(15,23,42,.25)' }}
+      >
+        <div style={{ padding: '16px 20px', borderBottom: '1px solid var(--line)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexShrink: 0 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
+            <div style={{ width: 42, height: 42, borderRadius: '50%', background: 'var(--sage, #5B6B4E)', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 15, fontWeight: 700, flexShrink: 0 }}>
+              {initial}
+            </div>
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontSize: 16, fontWeight: 700, color: 'var(--ink)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                {display.name || 'Donor'}
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 3, flexWrap: 'wrap', fontSize: 11.5, color: 'var(--ink-soft)' }}>
+                <span style={{ fontFamily: 'monospace' }}>{na(display.mobile)}</span>
+                <NgoBadge name={row.ngo} />
+                {profile?.mobile_2 && <span style={{ fontFamily: 'monospace' }}>· {profile.mobile_2}</span>}
+                {displayIdentities.length > 1 && (
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, background: '#eef2ff', color: '#3730a3', border: '1px solid #c7d2fe', borderRadius: 999, padding: '2px 8px', fontSize: 10, fontWeight: 700 }}>
+                    {displayIdentities.length} profiles
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+            {!editing && (profile?.id || displayIdentities.length > 0) && (
+              <button className="btn btn-sm btn-primary" onClick={startEdit}>Edit donor</button>
+            )}
+            <button onClick={onClose} title="Close" aria-label="Close" style={{ border: 'none', background: 'transparent', color: 'var(--ink-soft)', borderRadius: 8, width: 32, height: 32, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <X size={16} />
+            </button>
+          </div>
+        </div>
+
+        <div style={{ padding: 20, overflowY: 'auto', flex: 1, minHeight: 0 }}>
+          {flash && (
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 11.5, fontWeight: 700, color: '#15803d', background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: 999, padding: '4px 11px', marginBottom: 12 }}>
+              <Check size={12} strokeWidth={3} /> {flash}
+            </div>
+          )}
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: 10, background: 'var(--bg, #f8fafc)', borderRadius: 12, padding: '12px 14px', marginBottom: 16 }}>
+            <div>
+              <div style={{ fontSize: 10, color: 'var(--ink-soft)', textTransform: 'uppercase', letterSpacing: .4 }}>Donations</div>
+              <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--ink)' }}>{receiptCount}</div>
+            </div>
+            <div>
+              <div style={{ fontSize: 10, color: 'var(--ink-soft)', textTransform: 'uppercase', letterSpacing: .4 }}>Total Given</div>
+              <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--sage, #5B6B4E)' }}>{currency(receiptTotal)}</div>
+            </div>
+            <div>
+              <div style={{ fontSize: 10, color: 'var(--ink-soft)', textTransform: 'uppercase', letterSpacing: .4 }}>First Donation</div>
+              <div style={{ fontSize: 12.5, color: 'var(--ink)' }}>{fmtDate(summary.first_receipt_date || row.first_receipt_date)}</div>
+            </div>
+            <div>
+              <div style={{ fontSize: 10, color: 'var(--ink-soft)', textTransform: 'uppercase', letterSpacing: .4 }}>Last Donation</div>
+              <div style={{ fontSize: 12.5, color: 'var(--ink)' }}>{fmtDate(summary.last_receipt_date || row.last_receipt_date)}</div>
+            </div>
+          </div>
+
+          {displayIdentities.length > 1 && !editing && (
+            <div style={{ marginBottom: 16 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 10.5, fontWeight: 800, letterSpacing: '.05em', textTransform: 'uppercase', color: 'var(--ink-soft)', marginBottom: 7 }}>
+                Profiles {saveNgoLabel ? `in ${saveNgoLabel}` : 'on this number'} · <span style={{ fontFamily: 'monospace' }}>{display.mobile}</span>
+              </div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                {displayIdentities.map(idn => {
+                  const active = activeIdentity?.key === idn.key
+                  return (
+                    <button
+                      key={idn.key}
+                      type="button"
+                      onClick={() => setActiveIdentityKey(idn.key)}
+                      title={idn.ngos?.length ? `NGOs: ${idn.ngos.map(ngoLabel).join(', ')}` : undefined}
+                      style={{
+                        textAlign: 'left',
+                        fontFamily: 'inherit',
+                        cursor: 'pointer',
+                        minWidth: 190,
+                        flex: '1 1 190px',
+                        border: `1px solid ${active ? 'var(--sage, #5B6B4E)' : 'var(--line)'}`,
+                        background: active ? 'var(--sage-soft, #E8EDE1)' : '#fff',
+                        borderRadius: 10,
+                        padding: '9px 11px',
+                        boxShadow: active ? '0 0 0 1px var(--sage, #5B6B4E)' : 'none',
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                        <span style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--ink)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          {idn.name || 'No name'}
+                        </span>
+                        {idn.is_primary && (
+                          <span style={{ fontSize: 9, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '.04em', color: '#15803d', background: '#dcfce7', borderRadius: 999, padding: '2px 6px', flexShrink: 0 }}>
+                            Primary
+                          </span>
+                        )}
+                      </div>
+                      <div style={{ fontSize: 11, fontFamily: 'monospace', color: 'var(--ink-soft)', marginTop: 3, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        {panDisplay(idn.pan_number) || 'No PAN'}
+                      </div>
+                      <div style={{ fontSize: 10.5, color: 'var(--ink-soft)', marginTop: 3 }}>
+                        {idn.receipt_count} receipt{idn.receipt_count === 1 ? '' : 's'}
+                        {idn.ngos?.length ? ` · ${idn.ngos.map(ngoLabel).join(', ')}` : ''}
+                      </div>
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+          )}
+
+          {!editing ? (
+            <>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '9px 16px', marginBottom: 4 }}>
+                {[
+                  ['Donor Name', display.name],
+                  ['Mobile', display.mobile],
+                  ['Address-1', display.address_1],
+                  ['Address-2', display.address_2],
+                  ['PAN No.', display.pan_number],
+                  ['Mail Id', display.email],
+                  ...(profile?.city && !secondaryIdentity ? [['City', profile.city]] : []),
+                  ...(profile?.pin_code && !secondaryIdentity ? [['PIN Code', profile.pin_code]] : []),
+                ].map(([label, value]) => (
+                  <div key={label} style={{ minWidth: 0 }}>
+                    <div style={{ fontSize: 10, color: 'var(--ink-soft)', textTransform: 'uppercase', letterSpacing: .4 }}>{label}</div>
+                    <div style={{ fontSize: 13, color: value ? 'var(--ink)' : 'var(--ink-soft)', fontFamily: label === 'PAN No.' || label === 'Mobile' ? 'monospace' : undefined, wordBreak: 'break-word' }}>
+                      {value || '\u2014'}
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {addresses.length > 1 && (
+                <div style={{ marginTop: 12, border: '1px solid #fde68a', background: '#fffbeb', borderRadius: 8, padding: '9px 12px' }}>
+                  <div style={{ fontSize: 12, fontWeight: 700, color: '#b45309' }}>
+                    This number has {addresses.length} addresses
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 6 }}>
+                    {addresses.map(a => (
+                      <div key={a.key} style={{ fontSize: 11.5, color: '#92400e', wordBreak: 'break-word' }}>
+                        {[a.address_1, a.address_2].filter(Boolean).join(', ')}
+                        <span style={{ color: '#b45309' }}>
+                          {' '}· {a.receipt_count} receipt{a.receipt_count === 1 ? '' : 's'}{a.is_primary ? ' · Primary' : ''}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </>
+          ) : (
+            <form onSubmit={saveEdit} style={{ marginBottom: 8 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                {DONOR_EDIT_FIELDS.map(({ key, label, span, textarea }) => (
+                  <label key={key} style={{ gridColumn: span === 2 ? '1 / -1' : undefined, display: 'flex', flexDirection: 'column', gap: 4, fontSize: 10, color: 'var(--ink-soft)', fontWeight: 700, letterSpacing: '.04em', textTransform: 'uppercase' }}>
+                    {label}
+                    {textarea ? (
+                      <textarea
+                        rows={2}
+                        value={form[key] ?? ''}
+                        onChange={e => setForm(p => ({ ...p, [key]: e.target.value }))}
+                        style={{ ...fieldStyle, resize: 'vertical', minHeight: 58 }}
+                      />
+                    ) : (
+                      <input
+                        value={form[key] ?? ''}
+                        onChange={e => setForm(p => ({ ...p, [key]: e.target.value }))}
+                        style={{ ...fieldStyle, fontFamily: key === 'pan_number' ? 'monospace' : undefined }}
+                      />
+                    )}
+                  </label>
+                ))}
+              </div>
+
+              {addresses.length > 1 && (
+                <div style={{ marginTop: 10, border: '1px solid #fde68a', background: '#fffbeb', borderRadius: 8, padding: '9px 11px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                    <div style={{ fontSize: 12, fontWeight: 700, color: '#b45309' }}>
+                      This number has {addresses.length} addresses
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={saving}
+                      onClick={() => {
+                        const fullOf = (a) => [a?.address_1, a?.address_2].filter(Boolean).join(', ')
+                        setForm(p => ({ ...p, address_1: fullOf(addresses[0]), address_2: fullOf(addresses[1]) }))
+                      }}
+                    >
+                      Use first two (A-1, A-2)
+                    </button>
+                  </div>
+                  <div style={{ fontSize: 11, color: '#92400e', marginTop: 2 }}>
+                    Neeche se koi address Address-1 ya Address-2 me daal sakte ho.
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 7, marginTop: 8 }}>
+                    {addresses.map(a => {
+                      const full = [a.address_1, a.address_2].filter(Boolean).join(', ')
+                      return (
+                        <div key={a.key} style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                          <span style={{ flex: '1 1 230px', minWidth: 0, fontSize: 11.5, color: '#92400e', wordBreak: 'break-word' }}>
+                            {full}
+                            {a.is_primary && <span style={{ color: '#15803d', fontWeight: 700 }}> · Primary</span>}
+                          </span>
+                          <button type="button" className="btn btn-sm" onClick={() => setForm(p => ({ ...p, address_1: full }))} disabled={saving}>
+                            → Address-1
+                          </button>
+                          <button type="button" className="btn btn-sm" onClick={() => setForm(p => ({ ...p, address_2: full }))} disabled={saving}>
+                            → Address-2
+                          </button>
+                        </div>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {displayIdentities.length > 0 && (
+                <div style={{ marginTop: 10, fontSize: 11.5, color: '#3730a3', background: '#eef2ff', border: '1px solid #c7d2fe', borderRadius: 8, padding: '8px 11px' }}>
+                  Is number par <strong>{displayIdentities.length} profile{displayIdentities.length === 1 ? '' : 's'}</strong> hain
+                  {activeIdentity?.name ? ` — abhi "${activeIdentity.name}" ki details edit ho rahi hain` : ''}.
+                  Save dabane ke baad poocha jayega kis profile par apply karna hai.
+                  {saveScopeText ? ` ${saveScopeText}` : ''}
+                </div>
+              )}
+              {saveError && <div style={{ fontSize: 12, color: '#b91c1c', background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 8, padding: '8px 11px', marginTop: 10 }}>{saveError}</div>}
+              <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 12 }}>
+                <button type="button" className="btn btn-sm" onClick={() => { setEditing(false); setSaveError(''); setPendingChanges(null) }} disabled={saving}>Cancel</button>
+                <button type="submit" className="btn btn-sm btn-primary" disabled={saving}>
+                  {saving ? 'Saving…' : displayIdentities.length > 0 ? 'Save & choose profile' : 'Save changes'}
+                </button>
+              </div>
+            </form>
+          )}
+
+          {!profile && !loading && (
+            <div style={{ fontSize: 12, color: '#b45309', background: '#fffbeb', border: '1px solid #fde68a', borderRadius: 8, padding: '9px 12px', marginTop: 10 }}>
+              No donor profile exists for this number yet — the details above come from the receipts. Upload an address sheet or edit a receipt to complete it.
+            </div>
+          )}
+
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, margin: '18px 0 8px', borderTop: '1px solid var(--line)', paddingTop: 14, flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 12, fontWeight: 700, color: 'var(--ink-soft)', textTransform: 'uppercase', letterSpacing: .5 }}>
+              <ReceiptText size={14} /> Receipts
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              {row.ngo && (
+                <div style={{ display: 'inline-flex', background: '#f1f5f9', borderRadius: 999, padding: 2 }}>
+                  <button
+                    type="button"
+                    onClick={() => setScope('ngo')}
+                    style={{ border: 'none', borderRadius: 999, padding: '4px 10px', fontSize: 11, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit', background: scope === 'ngo' ? '#fff' : 'transparent', color: scope === 'ngo' ? 'var(--ink)' : 'var(--ink-soft)', boxShadow: scope === 'ngo' ? '0 1px 2px rgba(15,23,42,.12)' : 'none' }}
+                  >
+                    This NGO
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setScope('all')}
+                    style={{ border: 'none', borderRadius: 999, padding: '4px 10px', fontSize: 11, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit', background: scope === 'all' ? '#fff' : 'transparent', color: scope === 'all' ? 'var(--ink)' : 'var(--ink-soft)', boxShadow: scope === 'all' ? '0 1px 2px rgba(15,23,42,.12)' : 'none' }}
+                  >
+                    All NGOs
+                  </button>
+                </div>
+              )}
+              <span style={{ fontSize: 11.5, color: 'var(--ink-soft)' }}>{receiptCount} receipt{receiptCount !== 1 ? 's' : ''}</span>
+            </div>
+          </div>
+
+          {loading ? (
+            <div style={{ fontSize: 12.5, color: 'var(--ink-soft)', padding: '20px 0', textAlign: 'center' }}>Loading receipts…</div>
+          ) : error ? (
+            <div style={{ fontSize: 12.5, color: '#b91c1c', background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 8, padding: '9px 12px' }}>{error}</div>
+          ) : receipts.length === 0 ? (
+            <div style={{ fontSize: 12.5, color: 'var(--ink-soft)', padding: '20px 0', textAlign: 'center' }}>No receipts found{scope === 'ngo' && row.ngo ? ` for ${ngoLabel(row.ngo)}` : ''}.</div>
+          ) : (
+            <div className="table-wrap" style={{ border: '1px solid var(--line)', borderRadius: 10, overflowX: 'auto' }}>
+              <table className="donors-table" style={{ width: '100%', minWidth: 720, borderCollapse: 'collapse' }}>
+                <thead>
+                  <tr>
+                    <th style={{ textAlign: 'left' }}>Receipt No.</th>
+                    <th style={{ textAlign: 'left' }}>Date</th>
+                    {scope === 'all' && <th style={{ textAlign: 'left' }}>NGO</th>}
+                    <th style={{ textAlign: 'left' }}>Identity</th>
+                    <th style={{ textAlign: 'right' }}>Amount</th>
+                    <th style={{ textAlign: 'left' }}>Mode</th>
+                    <th style={{ textAlign: 'left' }}>FRO / Agent</th>
+                    <th style={{ textAlign: 'right' }}>Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {receipts.map(r => (
+                    <tr key={r.id}>
+                      <td style={{ fontFamily: 'monospace', fontWeight: 600, whiteSpace: 'nowrap' }}>{r.receipt_no || 'NA'}</td>
+                      <td style={{ whiteSpace: 'nowrap' }}>{fmtDate(r.receipt_date)}</td>
+                      {scope === 'all' && <td><NgoBadge name={r.project_id} /></td>}
+                      <td style={{ minWidth: 150 }}>
+                        <div style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--ink)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 190 }}>
+                          {na(r.donor_name)}
+                        </div>
+                        <div style={{ fontSize: 10, fontFamily: 'monospace', color: 'var(--ink-soft)' }}>
+                          {panDisplay(r.pan_number) || 'No PAN'}
+                        </div>
+                      </td>
+                      <td style={{ textAlign: 'right', fontWeight: 700, color: 'var(--sage, #5B6B4E)', whiteSpace: 'nowrap' }}>{currency(r.amount)}</td>
+                      <td>{na(r.mode)}</td>
+                      <td>{na(r.agent_name)}</td>
+                      <td style={{ textAlign: 'right' }}>
+                        <button
+                          type="button"
+                          className="rc-row-edit"
+                          onClick={() => setEditReceipt(r)}
+                          title="Edit receipt"
+                          aria-label={`Edit receipt ${r.receipt_no || ''}`}
+                        >
+                          <Pencil size={12} strokeWidth={2.2} /> Edit
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+
+        <div style={{ padding: '12px 20px', borderTop: '1px solid var(--line)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexShrink: 0, background: '#fafbf8' }}>
+          <span style={{ fontSize: 11.5, color: 'var(--ink-soft)' }}>
+            Total {scope === 'all' ? '(all NGOs)' : `in ${ngoLabel(row.ngo) || 'this NGO'}`}
+          </span>
+          <span style={{ fontSize: 15, fontWeight: 700, color: 'var(--sage, #5B6B4E)' }}>
+            {currency(receiptTotal)} <span style={{ fontSize: 11, fontWeight: 400, color: 'var(--ink-soft)' }}>({receiptCount})</span>
+          </span>
+        </div>
+      </div>
+
+      {pendingChanges && (
+        <div
+          style={{ position: 'fixed', inset: 0, zIndex: 350, background: 'rgba(15,23,42,.45)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}
+          onClick={e => { e.stopPropagation(); if (!saving) setPendingChanges(null) }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Choose donor profile"
+            onClick={e => e.stopPropagation()}
+            style={{ background: '#fff', borderRadius: 14, width: '100%', maxWidth: 540, maxHeight: '88vh', display: 'flex', flexDirection: 'column', overflow: 'hidden', boxShadow: '0 24px 60px rgba(15,23,42,.25)' }}
+          >
+            <div style={{ padding: '16px 20px', borderBottom: '1px solid var(--line)' }}>
+              <div style={{ fontSize: 15.5, fontWeight: 700, color: 'var(--ink)' }}>Ye details kis profile par save karni hain?</div>
+              <div style={{ fontSize: 12, color: 'var(--ink-soft)', marginTop: 3 }}>
+                {displayIdentities.length === 1
+                  ? `Is number (${display.mobile}) ka ek hi profile hai. Confirm karke save karo.`
+                  : `Is number (${display.mobile}) par ${displayIdentities.length} profiles hain.`}
+                {saveScopeText ? ` ${saveScopeText}` : ' Sirf selected profile ke receipts update honge.'}
+              </div>
+              {Object.keys(pendingChanges).length === 0 ? (
+                <div style={{ marginTop: 8, fontSize: 11.5, color: '#92400e', background: '#fff7ed', border: '1px solid #fed7aa', borderRadius: 6, padding: '6px 9px', display: 'inline-block' }}>
+                  No fields changed — bas profile confirm karna hai.
+                </div>
+              ) : (
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 8, fontSize: 11, color: 'var(--ink)' }}>
+                  <span style={{ fontWeight: 700 }}>Changes:</span>
+                  {DONOR_EDIT_FIELDS.filter(f => f.key in pendingChanges).map(f => (
+                    <span key={f.key} style={{ background: '#f1f5f9', borderRadius: 6, padding: '2px 7px' }}>
+                      {f.label}: {String(pendingChanges[f.key] ?? '').trim() || '—'}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+            <div style={{ padding: 16, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {displayIdentities.map(idn => {
+                const active = activeIdentity?.key === idn.key
+                return (
+                  <button
+                    key={idn.key}
+                    type="button"
+                    onClick={() => applyChanges(pendingChanges, idn)}
+                    disabled={saving}
+                    style={{
+                      textAlign: 'left',
+                      fontFamily: 'inherit',
+                      cursor: saving ? 'wait' : 'pointer',
+                      border: `1px solid ${active ? 'var(--sage, #5B6B4E)' : 'var(--line)'}`,
+                      background: active ? 'var(--sage-soft, #E8EDE1)' : '#fff',
+                      borderRadius: 10,
+                      padding: '11px 13px',
+                      opacity: saving ? .65 : 1,
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                      <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--ink)' }}>{idn.name || 'No name'}</span>
+                      {idn.is_primary && (
+                        <span style={{ fontSize: 9, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '.04em', color: '#15803d', background: '#dcfce7', borderRadius: 999, padding: '2px 6px' }}>
+                          Primary
+                        </span>
+                      )}
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 4 }}>
+                      <span style={{ fontSize: 11, fontFamily: 'monospace', color: 'var(--ink-soft)' }}>{panDisplay(idn.pan_number) || 'No PAN'}</span>
+                      <span style={{ fontSize: 11, color: 'var(--ink-soft)' }}>· {idn.receipt_count} receipt{idn.receipt_count === 1 ? '' : 's'}</span>
+                      {idn.ngos?.length > 0 && <span style={{ fontSize: 11, color: 'var(--ink-soft)' }}>· {idn.ngos.map(ngoLabel).join(', ')}</span>}
+                    </div>
+                    {(idn.address_1 || idn.address_2) && (
+                      <div style={{ fontSize: 10.5, color: 'var(--ink-soft)', marginTop: 3, wordBreak: 'break-word' }}>
+                        {[idn.address_1, idn.address_2].filter(Boolean).join(', ')}
+                      </div>
+                    )}
+                  </button>
+                )
+              })}
+
+              {displayIdentities.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => applyChanges(pendingChanges, null)}
+                  disabled={saving}
+                  style={{
+                    textAlign: 'left',
+                    fontFamily: 'inherit',
+                    cursor: saving ? 'wait' : 'pointer',
+                    border: '1px dashed #fdba74',
+                    background: '#fff7ed',
+                    borderRadius: 10,
+                    padding: '11px 13px',
+                    opacity: saving ? .65 : 1,
+                  }}
+                >
+                  <div style={{ fontSize: 13, fontWeight: 700, color: '#9a3412' }}>
+                    {saveNgoLabel
+                      ? `All receipts in ${saveNgoLabel} (${Number(row.receipt_count) || 0})`
+                      : `All receipts of this number (${identityReceiptTotal})`}
+                  </div>
+                  <div style={{ fontSize: 11, color: '#9a3412', marginTop: 3 }}>
+                    Warning: {saveNgoLabel ? `${saveNgoLabel} ke` : 'is number ke'} saare receipts ka name/PAN same ho jayega.
+                  </div>
+                </button>
+              )}
+
+              {saveError && (
+                <div style={{ fontSize: 12, color: '#b91c1c', background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 8, padding: '8px 11px' }}>
+                  {saveError}
+                </div>
+              )}
+            </div>
+            <div style={{ padding: '12px 20px', borderTop: '1px solid var(--line)', display: 'flex', justifyContent: 'flex-end', background: '#fafbf8' }}>
+              <button type="button" className="btn btn-sm" onClick={() => { setPendingChanges(null); setSaveError('') }} disabled={saving}>
+                Back to editing
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {editReceipt && (
+        <ReceiptEditModal
+          receipt={editReceipt}
+          onClose={() => setEditReceipt(null)}
+          onSaved={() => {
+            setFlash(`Receipt ${editReceipt.receipt_no || ''} updated`.replace(/\s+/g, ' ').trim())
+            setEditReceipt(null)
+            load()
+            onChanged?.()
+          }}
+        />
+      )}
+    </div>
+  )
+}
+
 export default function AddressImport() {
   const [fileName, setFileName] = useState('')
   const [rows, setRows] = useState([])
@@ -86,232 +790,66 @@ export default function AddressImport() {
     return () => window.removeEventListener('open-upload-sheet-modal', handler)
   }, [])
 
-  // ── Receipts list (search by mobile / receipt no. + date range) ──
+  // ── Donor list (one row per donor × NGO) ──
   const LIST_LIMIT = 20
-  const [receipts, setReceipts] = useState([])
-  const [receiptTotal, setReceiptTotal] = useState(0)
+  const [donorRows, setDonorRows] = useState([])
+  const [donorTotal, setDonorTotal] = useState(0)
   const [searchInput, setSearchInput] = useState('')
   const [search, setSearch] = useState('')
   const [fromDate, setFromDate] = useState('')
   const [toDate, setToDate] = useState('')
   const [filterProject, setFilterProject] = useState('')
-  const [filtersOpen, setFiltersOpen] = useState(false)
-  const [actionsOpen, setActionsOpen] = useState(false)
   const [projectOptions, setProjectOptions] = useState([])
-  const [receiptsLoading, setReceiptsLoading] = useState(true)
+  const [listLoading, setListLoading] = useState(true)
   const [listReload, setListReload] = useState(0)
-  // Receipt editing opens the shared Edit Receipt modal. The cell the user
-  // aimed at decides which field gets focus, but every receipt field is
-  // editable from the same place.
-  const [editReceipt, setEditReceipt] = useState(null)
-  const [editField, setEditField] = useState('')
-  const [savedFlash, setSavedFlash] = useState('')
-  const [sortKey, setSortKey] = useState('')
-  const [sortDir, setSortDir] = useState('')
-
-  const fullAddress = (r) => {
-    const parts = [r.address, r.address_2].map(s => String(s || '').trim()).filter(s => s && s !== '-' && s !== '—')
-    return parts.length ? parts.join(', ') : 'NA'
-  }
-  // Anything the table shows for a missing value reads "NA" — never a dash.
-  const na = (v) => {
-    const s = String(v ?? '').trim()
-    return (!s || s === '-' || s === '—') ? 'NA' : s
-  }
-  const sortAddress = (r) => [r.address, r.address_2]
-    .map(s => String(s || '').trim()).filter(Boolean).join(' ')
-  const rv = (r, k) => { const v = r?.[k]; return v == null ? '' : String(v) }
-  const fmtDate = (d) => d ? new Date(d).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : 'NA'
-
-  const SORT_COLS = [
-    ['receipt_no', 'Receipt No.'],
-    ['donor_name', 'Donor Name'],
-    ['donor_mobile', 'Mobile'],
-    ['address', 'Address'],
-    ['pan_number', 'PAN'],
-  ]
-
-  const toggleSort = (key) => {
-    if (sortKey !== key) { setSortKey(key); setSortDir('asc') }
-    else if (sortDir === 'asc') setSortDir('desc')
-    else { setSortKey(''); setSortDir('') }
-  }
-
-  const sortedReceipts = useMemo(() => {
-    if (!sortKey) return receipts
-    const sign = sortDir === 'asc' ? 1 : -1
-    return [...receipts].sort((a, b) => {
-      let av, bv
-      if (sortKey === 'receipt_no') {
-        const an = parseInt(a.receipt_no, 10); const bn = parseInt(b.receipt_no, 10)
-        av = Number.isFinite(an) ? an : null
-        bv = Number.isFinite(bn) ? bn : null
-      } else if (sortKey === 'address') {
-        av = sortAddress(a); bv = sortAddress(b)
-      } else {
-        av = rv(a, sortKey).trim(); bv = rv(b, sortKey).trim()
-      }
-      const ae = av == null || av === ''
-      const be = bv == null || bv === ''
-      if (ae && be) return 0
-      if (ae) return 1
-      if (be) return -1
-      if (typeof av === 'number' && typeof bv === 'number') return (av - bv) * sign
-      return String(av).localeCompare(String(bv)) * sign
-    })
-  }, [receipts, sortKey, sortDir])
+  const [page, setPage] = useState(1)
+  const [loadingMore, setLoadingMore] = useState(false)
+  const [selected, setSelected] = useState(null)
+  const [actionsOpen, setActionsOpen] = useState(false)
+  const loadSeq = useRef(0)
 
   useEffect(() => {
-    const t = setTimeout(() => { setSearch(searchInput) }, 400)
+    const t = setTimeout(() => { setSearch(searchInput.trim()) }, 350)
     return () => clearTimeout(t)
   }, [searchInput])
 
-  useEffect(() => {
-    let cancelled = false
-    setReceiptsLoading(true)
-    const params = new URLSearchParams({ limit: String(LIST_LIMIT), page: '1' })
-    if (search.trim()) params.set('search', search.trim())
-    if (fromDate) params.set('from_date', fromDate)
-    if (toDate) params.set('to_date', toDate)
-    if (filterProject) params.set('project', filterProject)
-    apiGet(`/accounts/receipts?${params.toString()}`)
-      .then(res => {
-        if (cancelled) return
-        setReceipts(Array.isArray(res?.data) ? res.data : [])
-        setReceiptTotal(Number(res?.total) || 0)
-        if (Array.isArray(res?.projects)) setProjectOptions(res.projects)
-      })
-      .catch(() => { if (!cancelled) { setReceipts([]); setReceiptTotal(0) } })
-      .finally(() => { if (!cancelled) setReceiptsLoading(false) })
-    return () => { cancelled = true }
-  }, [search, fromDate, toDate, filterProject, listReload])
-
-  const [loadingMore, setLoadingMore] = useState(false)
-  const hasMore = receipts.length < receiptTotal
-  const loadMore = async () => {
-    if (loadingMore || !hasMore) return
-    setLoadingMore(true)
+  const fetchDonorRows = useCallback(async (pg, append) => {
+    const seq = ++loadSeq.current
+    if (!append) { setListLoading(true); setLoadingMore(false) }
+    else setLoadingMore(true)
     try {
-      const nextPage = Math.floor(receipts.length / LIST_LIMIT) + 1
-      const params = new URLSearchParams({ limit: String(LIST_LIMIT), page: String(nextPage) })
-      if (search.trim()) params.set('search', search.trim())
+      const params = new URLSearchParams({ page: String(pg), limit: String(LIST_LIMIT) })
+      if (search) params.set('search', search)
+      if (filterProject) params.set('ngo', filterProject)
       if (fromDate) params.set('from_date', fromDate)
       if (toDate) params.set('to_date', toDate)
-      if (filterProject) params.set('project', filterProject)
-      const res = await apiGet(`/accounts/receipts?${params.toString()}`)
-      setReceipts(prev => [...prev, ...(Array.isArray(res?.data) ? res.data : [])])
-    } catch { /* keep what we have */ }
-    finally { setLoadingMore(false) }
-  }
-
-  const visibleReceipts = sortedReceipts
-
-  const isEditableKey = (key) => RECEIPT_EDIT_FIELDS.some(([k]) => k === key)
-
-  const beginCellEdit = (r, key) => {
-    if (!isEditableKey(key)) return
-    setEditError('')
-    setCellEdit({ id: r.id, key })
-    if (key === 'address') setCellForm({ address: rv(r, 'address'), address_2: rv(r, 'address_2') })
-    else setCellForm({ [key]: rv(r, key) })
-  }
-
-  const cancelCellEdit = () => { setCellEdit(null); setCellForm({}) }
-
-  const commitCellEdit = async (r) => {
-    if (!cellEdit || savingCell) return
-    const changes = {}
-    for (const [k, v] of Object.entries(cellForm)) {
-      if (String(v ?? '').trim() !== rv(r, k).trim()) changes[k] = v
-    }
-    if (Object.keys(changes).length === 0) { cancelCellEdit(); return }
-    setSavingCell(true); setEditError('')
-    try {
-      await apiPatch(`/accounts/receipts/${r.id}`, changes)
-      cancelCellEdit()
-      setListReload(c => c + 1)
+      const res = await apiGet(`/accounts/donor-data?${params.toString()}`)
+      if (seq !== loadSeq.current) return
+      const data = Array.isArray(res?.data) ? res.data : []
+      setDonorRows(prev => (append ? [...prev, ...data] : data))
+      setDonorTotal(Number(res?.total) || 0)
+      setPage(pg)
+      if (Array.isArray(res?.projects)) setProjectOptions(res.projects)
     } catch (err) {
-      setEditError(err.message || 'Unable to save receipt')
+      if (seq !== loadSeq.current) return
+      if (!append) { setDonorRows([]); setDonorTotal(0) }
     } finally {
-      setSavingCell(false)
+      if (seq === loadSeq.current) { setListLoading(false); setLoadingMore(false) }
     }
-  }
+  }, [search, filterProject, fromDate, toDate])
 
-  // In-cell editor. Blur only commits when focus leaves the whole cell. The
-  // address cell is two DB fields, so it gets full-width wrapped textareas —
-  // a side-by-side pair clipped long addresses to a few characters.
-  const cellEditor = (r, keys) => (
-    <div
-      onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) commitCellEdit(r) }}
-      style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 }}
-    >
-      {keys.map(key => (
-        key === 'address' || key === 'address_2' ? (
-          <textarea
-            key={key}
-            autoFocus={key === keys[0]}
-            rows={key === 'address' ? 2 : 1}
-            value={cellForm[key] ?? ''}
-            onChange={e => setCellForm(p => ({ ...p, [key]: e.target.value }))}
-            onKeyDown={e => {
-              if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); commitCellEdit(r) }
-              if (e.key === 'Escape') { e.preventDefault(); cancelCellEdit() }
-            }}
-            style={{ ...editInputStyle, height: 'auto', minHeight: key === 'address' ? 32 : 18, resize: 'vertical', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}
-          />
-        ) : (
-          <input
-            key={key}
-            autoFocus={key === keys[0]}
-            value={cellForm[key] ?? ''}
-            onChange={e => setCellForm(p => ({ ...p, [key]: e.target.value }))}
-            onKeyDown={e => {
-              if (e.key === 'Enter') { e.preventDefault(); commitCellEdit(r) }
-              if (e.key === 'Escape') { e.preventDefault(); cancelCellEdit() }
-            }}
-            style={{ ...editInputStyle, fontFamily: RECEIPT_MONO.includes(key) ? 'monospace' : undefined }}
-          />
-        )
-      ))}
-    </div>
-  )
-
-  const openEdit = (r, field) => {
-    setEditField(field || '')
-    setEditReceipt(r)
-  }
-
-  // Cell with a hover / keyboard-focus edit affordance. The pencil is the
-  // discoverable path; double-click opens the same modal so the old habit
-  // still works. Both land on the field the user pointed at.
-  const cell = (r, field, display, tdStyle) => (
-    <td
-      className="rc-cell"
-      style={tdStyle}
-      onDoubleClick={e => { e.preventDefault(); openEdit(r, field) }}
-    >
-      {display}
-      <button
-        type="button"
-        className="rc-cell-edit"
-        onClick={e => { e.stopPropagation(); openEdit(r, field) }}
-        title="Edit receipt"
-        aria-label={`Edit receipt ${r.receipt_no || ''}`}
-      >
-        <Pencil size={12} strokeWidth={2.2} />
-      </button>
-    </td>
-  )
-
-  useEffect(() => {
-    if (!savedFlash) return
-    const t = setTimeout(() => setSavedFlash(''), 2500)
-    return () => clearTimeout(t)
-  }, [savedFlash])
+  useEffect(() => { fetchDonorRows(1, false) }, [fetchDonorRows, listReload])
 
   useEffect(() => {
     if (result && resultRef.current) resultRef.current.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
   }, [result])
+
+  const loadMore = () => {
+    if (loadingMore || donorRows.length >= donorTotal) return
+    fetchDonorRows(page + 1, true)
+  }
+
+  const hasMore = donorRows.length < donorTotal
 
   const statusMap = useMemo(() => {
     const m = new Map()
@@ -394,43 +932,47 @@ export default function AddressImport() {
   const invalidCount = rows.length - validCount
   const s = result?.summary
 
+  const inputStyle = { height: 38, border: '1px solid #DCE6F1', borderRadius: 9, background: '#fff', padding: '0 10px', fontSize: 12.5, fontFamily: 'inherit', outline: 'none', color: 'var(--ink)', boxSizing: 'border-box' }
+
   return (
     <div>
       <DonorTabs>
         {(() => {
-          const activeFilterCount = (filterProject ? 1 : 0) + (fromDate ? 1 : 0) + (toDate ? 1 : 0)
           return (
             <>
-              <input
-                type="text"
-                placeholder="Search mobile / receipt no. / name..."
-                aria-label="Search receipts by mobile or receipt number"
-                value={searchInput}
-                onChange={e => setSearchInput(e.target.value)}
-                style={{ width: 260, maxWidth: '100%', height: 38, border: '1px solid #DCE6F1', borderRadius: 9, background: '#fff', padding: '0 12px', fontSize: 12.5, fontFamily: 'inherit', outline: 'none', color: 'var(--ink)', boxSizing: 'border-box' }}
-              />
+              <div style={{ position: 'relative' }}>
+                <Search size={14} style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: 'var(--ink-soft)', pointerEvents: 'none' }} />
+                <input
+                  type="text"
+                  placeholder="Search mobile / name / address / PAN..."
+                  aria-label="Search donors by mobile, name, address or PAN"
+                  value={searchInput}
+                  onChange={e => setSearchInput(e.target.value)}
+                  style={{ ...inputStyle, width: 280, maxWidth: '100%', paddingLeft: 32 }}
+                />
+              </div>
               <select
                 value={filterProject}
                 onChange={e => setFilterProject(e.target.value)}
-                title="Filter receipts by NGO"
-                style={{ height: 38, minWidth: 130, padding: '0 10px', borderRadius: 9, border: '1px solid #DCE6F1', background: '#fff', fontSize: 12.5, fontFamily: 'inherit', color: '#475569' }}
+                title="Filter by NGO"
+                style={{ ...inputStyle, minWidth: 130, color: '#475569' }}
               >
                 <option value="">All NGOs</option>
-                {projectOptions.map(p => <option key={p} value={p}>{p}</option>)}
+                {projectOptions.map(p => <option key={p} value={p}>{ngoLabel(p)}</option>)}
               </select>
               <input
                 type="date"
                 value={fromDate}
                 onChange={e => setFromDate(e.target.value)}
                 title="From date"
-                style={{ height: 38, borderRadius: 9, border: '1px solid #DCE6F1', background: '#fff', fontSize: 12.5, fontFamily: 'inherit', padding: '0 8px', color: '#475569' }}
+                style={{ ...inputStyle, color: '#475569' }}
               />
               <input
                 type="date"
                 value={toDate}
                 onChange={e => setToDate(e.target.value)}
                 title="To date"
-                style={{ height: 38, borderRadius: 9, border: '1px solid #DCE6F1', background: '#fff', fontSize: 12.5, fontFamily: 'inherit', padding: '0 8px', color: '#475569' }}
+                style={{ ...inputStyle, color: '#475569' }}
               />
               <div style={{ position: 'relative' }}>
                 <button
@@ -466,6 +1008,7 @@ export default function AddressImport() {
           )
         })()}
       </DonorTabs>
+
       {uploadModal && (
         <div className="modal-overlay" onClick={() => setUploadModal(false)} style={{ position: 'fixed', inset: 0, background: 'rgba(15,23,42,.45)', zIndex: 200, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 20 }}>
           <div
@@ -584,140 +1127,118 @@ export default function AddressImport() {
       )}
 
       <div className="card">
-        <div style={{ padding: '14px 16px', borderBottom: '1px solid var(--line)', display: 'flex', alignItems: 'center', gap: 8 }}>
-          <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--ink)' }}>Receipts</div>
-          <span style={{ fontSize: 11.5, color: 'var(--ink-soft)' }}>Hover a cell and click the pencil — or double-click the cell</span>
-          {savedFlash && (
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11.5, fontWeight: 700, color: '#15803d', marginLeft: 'auto', background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: 999, padding: '3px 10px' }}>
-              <Check size={12} strokeWidth={3} /> {savedFlash}
-            </span>
-          )}
+        <div style={{ padding: '14px 16px', borderBottom: '1px solid var(--line)', display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--ink)' }}>Donors</div>
+          <span style={{ fontSize: 11.5, color: 'var(--ink-soft)' }}>
+            One row per donor per NGO — click a row to see all details and receipts
+          </span>
         </div>
 
         <div className="table-wrap">
-          <table className="donors-table receipts-table" style={{ width: '100%', borderCollapse: 'collapse' }}>
+          <table className="donors-table donor-data-table" style={{ width: '100%', borderCollapse: 'collapse' }}>
+            <colgroup>
+              <col style={{ width: 190 }} />
+              <col style={{ width: 120 }} />
+              <col style={{ width: 110 }} />
+              <col style={{ width: 230 }} />
+              <col style={{ width: 170 }} />
+              <col style={{ width: 120 }} />
+              <col style={{ width: 180 }} />
+              <col style={{ width: 110 }} />
+              <col style={{ width: 120 }} />
+            </colgroup>
             <thead style={{ position: 'sticky', top: 0, background: '#fff', zIndex: 1 }}>
               <tr>
-                {SORT_COLS.map(([key, label]) => (
-                  <th key={key} onClick={() => toggleSort(key)} style={{ cursor: 'pointer', userSelect: 'none' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' }}>
-                      <span style={sortKey === key ? { fontWeight: 700, color: 'var(--sage)' } : undefined}>{label}</span>
-                      <span style={{ fontSize: 10, lineHeight: 1, color: sortKey === key ? 'var(--sage)' : 'rgba(0,0,0,.25)' }}>
-                        {sortKey === key ? (sortDir === 'asc' ? '▲' : '▼') : '⇅'}
-                      </span>
-                    </div>
-                  </th>
-                ))}
-                <th>Email</th>
-                <th>Amount</th>
-                <th>Date</th>
-                <th style={{ textAlign: 'right' }}>Actions</th>
+                <th>Donor Name</th>
+                <th>Mobile</th>
+                <th>NGO</th>
+                <th>Address-1</th>
+                <th>Address-2</th>
+                <th>PAN No.</th>
+                <th>Mail Id</th>
+                <th style={{ textAlign: 'right' }}>Total Given</th>
+                <th>Last Donation</th>
               </tr>
             </thead>
             <tbody>
-              {receiptsLoading ? (
+              {listLoading ? (
                 Array.from({ length: 8 }).map((_, i) => (
                   <tr key={`sk-${i}`}>
-                    {[70, 130, 100, 170, 90, 140, 60, 70, 56].map((w, j) => (
-                      <td key={j} style={{ padding: '10px 16px' }}>
+                    {[150, 100, 80, 190, 140, 90, 150, 70, 90].map((w, j) => (
+                      <td key={j} style={{ padding: '12px 16px' }}>
                         <span style={{ display: 'inline-block', width: w, height: 14, borderRadius: 4, background: 'linear-gradient(90deg, #eef2f7 25%, #f8fafc 50%, #eef2f7 75%)', backgroundSize: '200% 100%', animation: 'sk-shimmer 1.4s infinite' }} />
                       </td>
                     ))}
                   </tr>
                 ))
-              ) : receipts.length === 0 ? (
-                <tr><td colSpan={9} style={{ textAlign: 'center', fontSize: 12, color: 'var(--ink-soft)', padding: 20 }}>
-                  {search || fromDate || toDate ? 'No receipts match your search / date range.' : 'No receipts found.'}
+              ) : donorRows.length === 0 ? (
+                <tr><td colSpan={9} style={{ textAlign: 'center', fontSize: 12, color: 'var(--ink-soft)', padding: 24 }}>
+                  {search || filterProject || fromDate || toDate ? 'No donors match your search / filters.' : 'No donors found.'}
                 </td></tr>
-              ) : visibleReceipts.map(r => {
-                return (
-                  <tr key={r.id} style={{ verticalAlign: 'top' }}>
-                    <td style={{ fontFamily: 'monospace', fontWeight: 600, whiteSpace: 'nowrap' }}>{r.receipt_no || 'NA'}</td>
-                    {cell(r, 'donor_name', na(r.donor_name), { minWidth: 150 })}
-                    {cell(r, 'donor_mobile', na(r.donor_mobile), { fontFamily: 'monospace', whiteSpace: 'nowrap', minWidth: 110 })}
-                    {cell(r, 'address', <span style={{ wordBreak: 'break-word' }}>{fullAddress(r)}</span>, { maxWidth: 280, minWidth: 180 })}
-                    {cell(r, 'pan_number', na(r.pan_number), { fontFamily: 'monospace', minWidth: 120 })}
-                    {cell(r, 'email', <span style={{ wordBreak: 'break-word' }}>{na(r.email)}</span>, { maxWidth: 160, minWidth: 140 })}
-                    <td style={{ fontWeight: 700, color: 'var(--sage)', whiteSpace: 'nowrap' }}>₹{Number(r.amount || 0).toLocaleString('en-IN')}</td>
-                    <td style={{ whiteSpace: 'nowrap' }}>{fmtDate(r.receipt_date)}</td>
-                    <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
-                      <button
-                        type="button"
-                        onClick={() => openEdit(r, '')}
-                        title="Edit receipt"
-                        aria-label={`Edit receipt ${r.receipt_no || ''}`}
-                        className="rc-row-edit"
-                      >
-                        <Pencil size={12} strokeWidth={2.2} /> Edit
-                      </button>
-                    </td>
-                  </tr>
-                )
-              })}
+              ) : donorRows.map(d => (
+                <tr
+                  key={d.id}
+                  className="clickable-row"
+                  onClick={() => setSelected(d)}
+                  title="Click to view donor details and receipts"
+                >
+                  <td style={{ fontWeight: 600, color: '#102544' }}>{na(d.name)}</td>
+                  <td style={{ fontFamily: 'monospace', whiteSpace: 'nowrap' }}>{na(d.mobile)}</td>
+                  <td><NgoBadge name={d.ngo} /></td>
+                  <td style={{ wordBreak: 'break-word' }}>{na(d.address_1)}</td>
+                  <td style={{ wordBreak: 'break-word' }}>{na(d.address_2)}</td>
+                  <td style={{ fontFamily: 'monospace', whiteSpace: 'nowrap' }}>{na(d.pan_number)}</td>
+                  <td style={{ wordBreak: 'break-word' }}>{na(d.email)}</td>
+                  <td style={{ textAlign: 'right', fontWeight: 700, color: 'var(--sage, #5B6B4E)', whiteSpace: 'nowrap' }}>{currency(d.total_amount)}</td>
+                  <td style={{ whiteSpace: 'nowrap' }}>{d.last_receipt_date ? fmtDate(d.last_receipt_date) : 'NA'}</td>
+                </tr>
+              ))}
             </tbody>
           </table>
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 16px 6px', fontSize: 12, color: 'var(--ink-soft)' }}>
           <span>
-            {receiptsLoading
-              ? 'Loading receipts…'
-              : `Showing 1–${visibleReceipts.length.toLocaleString('en-IN')} of ${receiptTotal.toLocaleString('en-IN')}`}
+            {listLoading
+              ? 'Loading donors…'
+              : `Showing 1–${donorRows.length.toLocaleString('en-IN')} of ${donorTotal.toLocaleString('en-IN')}`}
           </span>
+          {donorRows.length > 0 && (
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+              <User size={12} /> one row per donor per NGO
+            </span>
+          )}
         </div>
-        {!receiptsLoading && hasMore && (
-          <div style={{ textAlign: 'center', paddingBottom: 8 }}>
+        {!listLoading && hasMore && (
+          <div style={{ textAlign: 'center', paddingBottom: 10 }}>
             <button
               className="btn btn-outline"
               style={{ borderRadius: 8, padding: '9px 24px' }}
               onClick={loadMore}
               disabled={loadingMore}
             >
-              {loadingMore ? 'Loading…' : `Load More (${(receiptTotal - receipts.length).toLocaleString('en-IN')} more)`}
+              {loadingMore ? 'Loading…' : `Load More (${(donorTotal - donorRows.length).toLocaleString('en-IN')} more)`}
             </button>
           </div>
         )}
       </div>
 
-      {editReceipt && (
-        <ReceiptEditModal
-          receipt={editReceipt}
-          focusField={editField}
-          onClose={() => { setEditReceipt(null); setEditField('') }}
-          onSaved={() => {
-            setSavedFlash(`Receipt ${editReceipt.receipt_no || ''} updated`.replace(/\s+/g, ' ').trim())
-            setEditReceipt(null)
-            setEditField('')
-            setListReload(c => c + 1)
-          }}
+      {selected && (
+        <DonorDataModal
+          row={selected}
+          onClose={() => setSelected(null)}
+          onChanged={() => setListReload(c => c + 1)}
         />
       )}
 
       <style>{`
         .donors-table th, .donors-table td { border-right: 1px solid var(--line); }
         .donors-table th:last-child, .donors-table td:last-child { border-right: none; }
-        .receipts-table td { padding: 10px 16px; line-height: 18px; height: 38px; vertical-align: middle; }
-        /* Every editable cell reserves a little room on the right so the
-           hover pencil never sits on top of the value. */
-        .receipts-table td.rc-cell { position: relative; padding-right: 32px; }
-        .rc-cell:hover { background: #f8fafc; }
-        .rc-cell-edit {
-          position: absolute; top: 4px; right: 4px;
-          width: 22px; height: 22px; padding: 0;
-          display: inline-flex; align-items: center; justify-content: center;
-          border: 1px solid var(--line); border-radius: 6px;
-          background: #fff; color: #475569; cursor: pointer;
-          box-shadow: 0 1px 2px rgba(15,23,42,.1); z-index: 2;
-          opacity: 0; transform: translateY(-2px); pointer-events: none;
-          transition: opacity .12s ease, transform .12s ease, background .12s ease, color .12s ease;
-        }
-        .rc-cell:hover .rc-cell-edit,
-        .rc-cell:focus-within .rc-cell-edit,
-        .rc-cell-edit:focus-visible {
-          opacity: 1; transform: none; pointer-events: auto;
-        }
-        .rc-cell-edit:hover { background: #eff6ff; border-color: #bfdbfe; color: #2563eb; }
-        .rc-cell-edit:focus-visible { outline: 2px solid var(--sage); outline-offset: 1px; }
+        .donor-data-table { min-width: 1200px; }
+        .donor-data-table td { padding: 10px 16px; line-height: 18px; vertical-align: top; }
+        .donor-data-table th { padding: 11px 16px; font-size: 10px; font-weight: 800; letter-spacing: .6px; text-transform: uppercase; color: #7c8aa0; background: #f8fafc; border-bottom: 1px solid #e6ecf4; text-align: left; white-space: nowrap; }
+        .donor-data-table tbody tr.clickable-row { cursor: pointer; }
+        .donor-data-table tbody tr.clickable-row:hover td { background: #f8fafc; }
         .rc-row-edit {
           display: inline-flex; align-items: center; gap: 4px;
           height: 26px; padding: 0 9px; border-radius: 7px;
@@ -726,10 +1247,6 @@ export default function AddressImport() {
         }
         .rc-row-edit:hover { background: #eff6ff; border-color: #bfdbfe; color: #2563eb; }
         .rc-row-edit:focus-visible { outline: 2px solid var(--sage); outline-offset: 1px; }
-        /* Touch screens have no hover: keep the affordance permanently visible. */
-        @media (hover: none) {
-          .rc-cell-edit { opacity: 1; transform: none; pointer-events: auto; }
-        }
       `}</style>
     </div>
   )

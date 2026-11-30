@@ -1855,9 +1855,10 @@ export const getStations = async (req, res) => {
     // and takes names from the access list, while an explicit ngo_id takes only
     // that NGO and looks its name up directly. A single-NGO admin hits exactly
     // that overlap, so keying on the set alone would hand them the wrong list.
-    // v2: payload now also carries donor_amount_min / donor_amount_max, so the
-    // cache key is versioned to avoid serving a stale v1 entry that lacks them.
-    const stationCacheKey = `stations:v2:${ngo_id ? 'one' : 'all'}:${targetNgoIds.slice().sort().join(',')}`;
+    // v3: payload carries per-NGO FRO ownership (fro_by_ngo / ngos[].fro_worker_id)
+    // so a shared station name (e.g. Monthly) cannot display one NGO's FRO in
+    // another NGO's column. Also carries donor_amount_min / donor_amount_max.
+    const stationCacheKey = `stations:v3:${ngo_id ? 'one' : 'all'}:${targetNgoIds.slice().sort().join(',')}`;
     if (req.query.fresh !== '1') {
       const cached = cacheGet(stationCacheKey, 60000);
       if (cached) return res.json(cached);
@@ -2094,13 +2095,20 @@ export const getStations = async (req, res) => {
           ngos: [],
           fro_worker_id: displayFroId(a),
           fro_worker_name: displayFroName(a),
+          fro_by_ngo: {},
         };
       }
       stationMap[s].ngos.push({
         ngo_id: a.ngo_id,
         ngo_name: ngoIdToName[a.ngo_id] || 'Unknown',
         assignment_id: a.id,
+        fro_worker_id: displayFroId(a),
+        fro_worker_name: displayFroName(a),
       });
+      stationMap[s].fro_by_ngo[a.ngo_id] = {
+        fro_worker_id: displayFroId(a),
+        fro_worker_name: displayFroName(a),
+      };
       // Update FRO if this assignment has one (first non-null wins)
       if (!stationMap[s].fro_worker_id && displayFroId(a)) {
         stationMap[s].fro_worker_id = displayFroId(a);

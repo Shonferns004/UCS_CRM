@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert';
-import { parseAadhaarFromText } from './aadhaarPhotoOcr.js';
+import { parseAadhaarFromText, normalizeAiAddress } from './aadhaarPhotoOcr.js';
 
 const BACK = [
   'Address:',
@@ -64,4 +64,42 @@ test('does not mistake part of the 12-digit Aadhaar number for the PIN', () => {
   assert.equal(out.pincode, '682016');
   assert.equal(out.vtc, 'Kochi');
   assert.equal(out.state, 'Kerala');
+});
+
+test('AI address lines lose labels and the relative name, and keep the VTC tail', () => {
+  const out = normalizeAiAddress({
+    address_lines: [
+      'S/O: Ram Kumar',
+      'House No: 12, Shanti Nagar',
+      'Street: Main Road',
+      'Landmark: Near Ganesh Temple',
+    ],
+    vtc: 'Kothrud',
+    district: 'Pune',
+    state: 'Maharashtra',
+    pincode: '411038',
+  });
+
+  assert.equal(
+    out.address_line_1,
+    '12, Shanti Nagar, Main Road, Near Ganesh Temple, Kothrud, Pune, Maharashtra, 411038',
+  );
+  assert.equal(out.address_lines, undefined);
+  assert.ok(!/S\/O|Ram Kumar|House No|Street:|Landmark:/.test(out.address_line_1));
+});
+
+test('AI labels inside one joined string are stripped too', () => {
+  const out = normalizeAiAddress({
+    address_line_1:
+      'S/O Ram Kumar, 12 Main Road, Street: Ganesh Nagar, District: Pune',
+    vtc: 'Kothrud',
+    district: 'Pune',
+    state: 'Maharashtra',
+    pincode: '411038',
+  });
+
+  assert.equal(
+    out.address_line_1,
+    '12 Main Road, Ganesh Nagar, Pune, Kothrud, Maharashtra, 411038',
+  );
 });

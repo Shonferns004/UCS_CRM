@@ -1785,13 +1785,56 @@ export const getReceipt = async (req, res) => {
 };
 
 // ─── Master donor fields (address / PAN) ──────────────────
-// A receipt keeps its own copy of address/PAN, so one mobile number can carry
-// several different (or blank) values across its receipts. The donor profile is
-// the master for that number: Address Import and the receipt editor both write
-// there. Resolving each row against that master makes the list, the Excel
-// export and the PDF receipts show one address/PAN per number instead of the
-// mix the receipts happen to carry.
+// One mobile number can legitimately carry more than one donor identity (for
+// example the donor and their spouse, each with their own PAN). The receipt's
+// own name/PAN is therefore the identity; the donor profile is only the
+// primary/default identity and a fallback for blank fields. It must never
+// overwrite a secondary identity's PAN/address/email, otherwise the wife's
+// receipt starts printing the husband's PAN.
 const mobileKey10 = (v) => String(v ?? '').replace(/\D/g, '').slice(-10);
+const normalizePersonName = (v) => String(v ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
+// "NA", "-", "No PAN" etc. are placeholders, not identities. Treating them as
+// blank keeps one donor from splitting into a dozen "identities".
+const PAN_PLACEHOLDERS = new Set([
+  '', 'NA', 'N/A', 'N.A', 'N.A.', 'NULL', 'NONE', 'NIL', 'NOT AVAILABLE',
+  'NOTAVAILABLE', '-', '--', '—', '?', '0',
+]);
+const normalizePan = (v) => {
+  const upper = String(v ?? '').trim().toUpperCase().replace(/\s+/g, ' ');
+  if (!upper || PAN_PLACEHOLDERS.has(upper)) return '';
+  const cleaned = upper.replace(/[^A-Z0-9]/g, '');
+  return PAN_PLACEHOLDERS.has(cleaned) ? '' : cleaned;
+};
+// SQL twin of normalizePan(), used when matching receipts of an identity.
+// Compare on the cleaned value so "N/A", "N.A." and "N A" all collapse to the
+// same placeholder in JS and SQL.
+const panKeySql = (expr) => `CASE
+  WHEN regexp_replace(upper(coalesce(${expr}::text, '')), '[^A-Z0-9]', '', 'g')
+       IN ('', 'NA', 'NULL', 'NONE', 'NIL', 'NOTAVAILABLE', '0') THEN ''
+  ELSE regexp_replace(upper(coalesce(${expr}::text, '')), '[^A-Z0-9]', '', 'g')
+END`;
+const samePersonName = (a, b) => {
+  const na = normalizePersonName(a);
+  const nb = normalizePersonName(b);
+  return !na || !nb || na === nb;
+};
+// Is this name/PAN pair the profile's primary identity? A partially filled
+// master matches on whichever part it has; a fully blank master matches any
+// identity (it has nothing to contradict).
+const sameIdentityAsMaster = (name, pan, masterName, masterPan) => {
+  const n = normalizePersonName(name);
+  const p = normalizePan(pan);
+  const mn = normalizePersonName(masterName);
+  const mp = normalizePan(masterPan);
+  // A blank value is missing data, not a different identity — match on the
+  // parts both sides actually carry. A completely blank identity on the receipt
+  // is not proof that it belongs to the master.
+  if (!mn && !mp) return true;
+  if (!n && !p) return false;
+  if (mn && n && n !== mn) return false;
+  if (mp && p && p !== mp) return false;
+  return true;
+};
 
 async function attachDonorMaster(rows) {
   if (!Array.isArray(rows) || rows.length === 0) return rows;
@@ -1805,6 +1848,7 @@ async function attachDonorMaster(rows) {
   const { rows: profiles } = await db._pool.query(
     `SELECT id,
             right(regexp_replace(mobile_number, '[^0-9]', '', 'g'), 10) AS mob,
+            name,
             address_1, address_2, pan_number, email, updated_at
        FROM donor_profiles
       WHERE id = ANY($1::int[])
@@ -1823,10 +1867,10 @@ async function attachDonorMaster(rows) {
     if (p.mob && !byMob.has(p.mob)) byMob.set(p.mob, p);
   }
 
-  // Field-by-field: the linked profile wins, then the profile that owns the
-  // mobile number, then the receipt's own copy. Per-field rather than
-  // per-profile so a linked profile with only an address does not hide the PAN
-  // that the mobile's profile carries.
+  // The receipt's own values win. The profile only fills blanks, and only when
+  // the receipt name matches the profile name (or either side has no name) —
+  // a receipt filed under a different person must keep its own blank PAN rather
+  // than inherit the primary donor's.
   const firstNonEmpty = (...sources) => {
     for (const v of sources) {
       if (v != null && String(v).trim() !== '') return v;
@@ -1838,10 +1882,20 @@ async function attachDonorMaster(rows) {
     const p1 = byId.get(Number(r.donor_id)) || null;
     const p2 = byMob.get(mobileKey10(r.donor_mobile)) || null;
     if (!p1 && !p2) continue;
-    r.address = firstNonEmpty(p1?.address_1, p2?.address_1, r.address) ?? r.address;
-    r.address_2 = firstNonEmpty(p1?.address_2, p2?.address_2, r.address_2) ?? r.address_2;
-    r.pan_number = firstNonEmpty(p1?.pan_number, p2?.pan_number, r.pan_number) ?? r.pan_number;
-    r.email = firstNonEmpty(p1?.email, p2?.email, r.email) ?? r.email;
+    const profileName = p1?.name || p2?.name || '';
+    const allowProfile = samePersonName(r.donor_name, profileName);
+    const masterAddress1 = allowProfile ? p1?.address_1 : null;
+    const masterAddress1b = allowProfile ? p2?.address_1 : null;
+    const masterAddress2 = allowProfile ? p1?.address_2 : null;
+    const masterAddress2b = allowProfile ? p2?.address_2 : null;
+    const masterPan = allowProfile ? p1?.pan_number : null;
+    const masterPanB = allowProfile ? p2?.pan_number : null;
+    const masterEmail = allowProfile ? p1?.email : null;
+    const masterEmailB = allowProfile ? p2?.email : null;
+    r.address = firstNonEmpty(r.address, masterAddress1, masterAddress1b) ?? r.address;
+    r.address_2 = firstNonEmpty(r.address_2, masterAddress2, masterAddress2b) ?? r.address_2;
+    r.pan_number = firstNonEmpty(r.pan_number, masterPan, masterPanB) ?? r.pan_number;
+    r.email = firstNonEmpty(r.email, masterEmail, masterEmailB) ?? r.email;
   }
   return rows;
 }
@@ -4078,6 +4132,512 @@ export const quickSearchDonors = async (req, res) => {
   }
 };
 
+// ─── Donor Data Update (Master Data tab) ──────────────────────────────────
+// One row per (donor mobile, NGO), not per receipt. A donor who gave in three
+// NGOs is three rows with an NGO column; the same donor inside one NGO is a
+// single row with aggregated totals. Donor master fields come from
+// donor_profiles and fall back to the newest receipt's own copy when a profile
+// is missing, so nothing disappears from the list.
+const donorDataDigits = (v) => String(v ?? '').replace(/\D/g, '').slice(-10);
+
+export const getDonorDataList = async (req, res) => {
+  try {
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const limit = Math.min(200, Math.max(1, parseInt(req.query.limit, 10) || 20));
+    const offset = (page - 1) * limit;
+    const search = String(req.query.search || '').trim();
+    const ngo = String(req.query.ngo || '').trim();
+    const fromDate = String(req.query.from_date || '').trim();
+    const toDate = String(req.query.to_date || '').trim();
+
+    const params = [];
+    const dateWhere = [];
+    if (fromDate) {
+      params.push(fromDate);
+      dateWhere.push(`r.receipt_date >= ($${params.length}::date AT TIME ZONE 'Asia/Kolkata')`);
+    }
+    if (toDate) {
+      params.push(toDate);
+      dateWhere.push(`r.receipt_date < (($${params.length}::date + INTERVAL '1 day') AT TIME ZONE 'Asia/Kolkata')`);
+    }
+
+    const outerWhere = [];
+    if (search) {
+      const digits = search.replace(/\D/g, '');
+      // A phone-number search must match the phone number only. Letting it fall
+      // through to address/PAN/name was pulling in other donors whose address
+      // merely contained the typed number.
+      const numericSearch = digits.length >= 4 && /^[0-9+\-()\s]+$/.test(search);
+      if (numericSearch) {
+        params.push(`%${digits}%`);
+        outerWhere.push(`g.mobile_key LIKE $${params.length}`);
+      } else {
+        params.push(`%${search}%`);
+        const likeIdx = params.length;
+        outerWhere.push(
+          `(COALESCE(p.name, g.receipt_name) ILIKE $${likeIdx}
+            OR COALESCE(p.pan_number, g.receipt_pan) ILIKE $${likeIdx}
+            OR COALESCE(p.email, g.receipt_email) ILIKE $${likeIdx}
+            OR COALESCE(g.mobile_key, '') LIKE $${likeIdx}
+            OR COALESCE(p.address_1, g.receipt_address) ILIKE $${likeIdx}
+            OR COALESCE(p.address_2, g.receipt_address_2) ILIKE $${likeIdx})`,
+        );
+      }
+    }
+    if (ngo) {
+      params.push(ngo);
+      outerWhere.push(`g.ngo = $${params.length}`);
+    }
+
+    params.push(limit);
+    const limitIdx = params.length;
+    params.push(offset);
+    const offsetIdx = params.length;
+
+    const sql = `
+      WITH receipts_norm AS (
+        SELECT
+          right(regexp_replace(
+            COALESCE(NULLIF(trim(r.donor_mobile::text), ''), p.mobile_number::text, ''),
+            '\\D', '', 'g'
+          ), 10) AS mobile_key,
+          r.project_id AS ngo,
+          r.donor_name, r.address, r.address_2, r.pan_number, r.email,
+          r.amount, r.receipt_date
+        FROM receipts r
+        LEFT JOIN donor_profiles p ON p.id = r.donor_id
+        WHERE r.receipt_no IS NOT NULL
+          ${dateWhere.length ? `AND ${dateWhere.join(' AND ')}` : ''}
+      ),
+      grouped AS (
+        SELECT
+          mobile_key,
+          ngo,
+          count(*)::int AS receipt_count,
+          COALESCE(sum(amount), 0)::float8 AS total_amount,
+          max(receipt_date) AS last_receipt_date,
+          min(receipt_date) AS first_receipt_date,
+          (array_agg(donor_name ORDER BY receipt_date DESC NULLS LAST))[1] AS receipt_name,
+          (array_agg(address ORDER BY receipt_date DESC NULLS LAST))[1] AS receipt_address,
+          (array_agg(address_2 ORDER BY receipt_date DESC NULLS LAST))[1] AS receipt_address_2,
+          (array_agg(pan_number ORDER BY receipt_date DESC NULLS LAST))[1] AS receipt_pan,
+          (array_agg(email ORDER BY receipt_date DESC NULLS LAST))[1] AS receipt_email
+        FROM receipts_norm
+        WHERE mobile_key <> ''
+        GROUP BY mobile_key, ngo
+      ),
+      profiles AS (
+        SELECT DISTINCT ON (right(regexp_replace(mobile_number::text, '\\D', '', 'g'), 10))
+          right(regexp_replace(mobile_number::text, '\\D', '', 'g'), 10) AS mobile_key,
+          id, name, address_1, address_2, pan_number, email
+        FROM donor_profiles
+        WHERE mobile_number IS NOT NULL AND mobile_number::text <> ''
+        ORDER BY right(regexp_replace(mobile_number::text, '\\D', '', 'g'), 10),
+                 updated_at DESC NULLS LAST, id ASC
+      )
+      SELECT
+        g.mobile_key AS mobile,
+        g.ngo,
+        COALESCE(NULLIF(p.name, ''), g.receipt_name) AS name,
+        COALESCE(NULLIF(p.address_1, ''), g.receipt_address) AS address_1,
+        COALESCE(NULLIF(p.address_2, ''), g.receipt_address_2) AS address_2,
+        COALESCE(NULLIF(p.pan_number, ''), g.receipt_pan) AS pan_number,
+        COALESCE(NULLIF(p.email, ''), g.receipt_email) AS email,
+        p.id AS donor_id,
+        g.receipt_count,
+        g.total_amount,
+        g.last_receipt_date,
+        g.first_receipt_date,
+        (count(*) OVER ())::int AS total_count
+      FROM grouped g
+      LEFT JOIN profiles p ON p.mobile_key = g.mobile_key
+      ${outerWhere.length ? `WHERE ${outerWhere.join(' AND ')}` : ''}
+      ORDER BY g.last_receipt_date DESC NULLS LAST, g.mobile_key ASC
+      LIMIT $${limitIdx} OFFSET $${offsetIdx}
+    `;
+
+    const { rows } = await db._pool.query(sql, params);
+    const total = rows.length > 0 ? Number(rows[0].total_count) || 0 : 0;
+    const data = rows.map((r) => ({
+      id: `${r.mobile}:${r.ngo || ''}`,
+      mobile: r.mobile,
+      ngo: r.ngo || '',
+      name: r.name || '',
+      address_1: r.address_1 || '',
+      address_2: r.address_2 || '',
+      pan_number: r.pan_number || '',
+      email: r.email || '',
+      donor_id: r.donor_id || null,
+      receipt_count: Number(r.receipt_count) || 0,
+      total_amount: Number(r.total_amount) || 0,
+      last_receipt_date: r.last_receipt_date,
+      first_receipt_date: r.first_receipt_date,
+    }));
+
+    const projects = await cached('acc:donor-data:projects', 60 * 1000, async () => {
+      const { rows: projectRows } = await db._pool.query(
+        `SELECT DISTINCT project_id FROM receipts
+          WHERE project_id IS NOT NULL AND project_id <> ''
+          ORDER BY project_id`,
+      );
+      return projectRows.map((p) => p.project_id);
+    });
+
+    return res.json({ data, total, page, limit, projects });
+  } catch (error) {
+    return res.status(500).json({ message: error.message });
+  }
+};
+
+// Distinct donor identities under one mobile number. An identity is the name +
+// PAN pair the donor actually asked the receipt to carry (a donor may ask for a
+// family member's name/PAN on some receipts). The donor profile is always
+// included and marked primary, even when its exact pair has no receipt.
+const buildDonorIdentities = (receipts, profile) => {
+  const map = new Map();
+
+  for (const r of receipts || []) {
+    const name = String(r.donor_name || '').trim();
+    const pan = normalizePan(r.pan_number);
+    const key = `${normalizePersonName(name)}|${pan}`;
+    let item = map.get(key);
+    if (!item) {
+      item = {
+        key,
+        name,
+        pan_number: pan,
+        address_1: '',
+        address_2: '',
+        email: '',
+        receipt_count: 0,
+        first_receipt_date: null,
+        last_receipt_date: null,
+        firstTime: null,
+        lastTime: null,
+        ngos: new Set(),
+        is_primary: false,
+      };
+      map.set(key, item);
+    }
+    item.receipt_count += 1;
+    if (r.project_id) item.ngos.add(r.project_id);
+    // Receipts arrive newest first, so the first non-empty value is the latest.
+    if (!item.address_1 && r.address) item.address_1 = r.address;
+    if (!item.address_2 && r.address_2) item.address_2 = r.address_2;
+    if (!item.email && r.email) item.email = r.email;
+    const t = r.receipt_date ? new Date(r.receipt_date).getTime() : NaN;
+    if (!Number.isNaN(t)) {
+      if (item.firstTime == null || t < item.firstTime) { item.firstTime = t; item.first_receipt_date = r.receipt_date; }
+      if (item.lastTime == null || t > item.lastTime) { item.lastTime = t; item.last_receipt_date = r.receipt_date; }
+    }
+  }
+
+  const profileName = String(profile?.name || '').trim();
+  const profilePan = normalizePan(profile?.pan_number);
+  if (profile && (profileName || profilePan)) {
+    const key = `${normalizePersonName(profileName)}|${profilePan}`;
+    const existing = map.get(key);
+    if (existing) {
+      existing.is_primary = true;
+    } else {
+      map.set(key, {
+        key,
+        name: profileName,
+        pan_number: profilePan,
+        address_1: profile?.address_1 || '',
+        address_2: profile?.address_2 || '',
+        email: profile?.email || '',
+        receipt_count: 0,
+        first_receipt_date: null,
+        last_receipt_date: null,
+        firstTime: null,
+        lastTime: null,
+        ngos: new Set(),
+        is_primary: true,
+      });
+    }
+  }
+
+  return [...map.values()]
+    .map(({ firstTime, lastTime, ngos, ...rest }) => ({ ...rest, ngos: [...ngos].sort() }))
+    .sort((a, b) => (Number(b.is_primary) - Number(a.is_primary))
+      || (b.receipt_count - a.receipt_count)
+      || String(a.name).localeCompare(String(b.name)));
+};
+
+// Distinct addresses recorded for one mobile number across its receipts. The
+// donor may have given a home and an office address over time; surfacing all of
+// them lets the editor choose which one belongs in Address-1 / Address-2.
+const ADDRESS_PLACEHOLDERS = new Set([
+  '', 'NA', 'N/A', 'N.A', 'N.A.', 'NULL', 'NONE', 'NIL', 'NOT AVAILABLE',
+  'NOTAVAILABLE', '-', '--', '—', '?',
+]);
+const cleanAddressValue = (v) => {
+  const s = String(v ?? '').trim().replace(/\s+/g, ' ');
+  if (!s) return '';
+  return ADDRESS_PLACEHOLDERS.has(s.toUpperCase()) ? '' : s;
+};
+
+const buildDonorAddresses = (receipts, profile) => {
+  const map = new Map();
+
+  const add = (rawA1, rawA2, receipt, isPrimary = false) => {
+    const a1 = cleanAddressValue(rawA1);
+    const a2 = cleanAddressValue(rawA2);
+    if (!a1 && !a2) return null;
+    const key = `${a1.toLowerCase()}|${a2.toLowerCase()}`;
+    let item = map.get(key);
+    if (!item) {
+      item = {
+        key,
+        address_1: a1,
+        address_2: a2,
+        receipt_count: 0,
+        last_receipt_date: null,
+        lastTime: null,
+        ngos: new Set(),
+        is_primary: false,
+      };
+      map.set(key, item);
+    }
+    if (isPrimary) item.is_primary = true;
+    if (receipt) {
+      item.receipt_count += 1;
+      if (receipt.project_id) item.ngos.add(receipt.project_id);
+      const t = receipt.receipt_date ? new Date(receipt.receipt_date).getTime() : NaN;
+      if (!Number.isNaN(t) && (item.lastTime == null || t > item.lastTime)) {
+        item.lastTime = t;
+        item.last_receipt_date = receipt.receipt_date;
+      }
+    }
+    return item;
+  };
+
+  for (const r of receipts || []) add(r.address, r.address_2, r);
+  if (profile) add(profile.address_1, profile.address_2, null, true);
+
+  return [...map.values()]
+    .map(({ lastTime, ngos, ...rest }) => ({ ...rest, ngos: [...ngos].sort() }))
+    .sort((a, b) => (Number(b.is_primary) - Number(a.is_primary))
+      || (b.receipt_count - a.receipt_count)
+      || String(a.address_1).localeCompare(String(b.address_1)));
+};
+
+// Receipts for one donor row. The NGO query param only scopes the receipt list
+// shown in the modal; identities are always read across every NGO because the
+// identity belongs to the mobile number, not to one NGO.
+export const getDonorDataDetail = async (req, res) => {
+  try {
+    const mobile = donorDataDigits(req.params.mobile);
+    const ngo = String(req.query.ngo || '').trim();
+    if (!mobile) return res.status(400).json({ message: 'Mobile number is required' });
+
+    const { rows: allReceipts } = await db._pool.query(
+      `SELECT r.id, r.log_id, r.receipt_no, r.project_id, r.donor_name,
+              COALESCE(NULLIF(trim(r.donor_mobile::text), ''), p.mobile_number::text) AS donor_mobile,
+              r.amount, r.receipt_date, r.receipt_time, r."mode", r.payment_id,
+              r.bank_name, r.bank_payer_name, r.address, r.address_2, r.pan_number, r.email,
+              r.donor_id, r.agent_name, r.caller_name, r.mobile_2, r.station, r.account_of,
+              r.wa_status, r.created_at
+         FROM receipts r
+         LEFT JOIN donor_profiles p ON p.id = r.donor_id
+        WHERE right(regexp_replace(
+                COALESCE(NULLIF(trim(r.donor_mobile::text), ''), p.mobile_number::text, ''),
+                '\\D', '', 'g'
+              ), 10) = $1
+          AND r.receipt_no IS NOT NULL
+        ORDER BY r.receipt_date DESC NULLS LAST, r.id DESC`,
+      [mobile],
+    );
+
+    const { rows: profiles } = await db._pool.query(
+      `SELECT id, name, mobile_number, mobile_2, email, pan_number,
+              address_1, address_2, city, pin_code, state
+         FROM donor_profiles
+        WHERE right(regexp_replace(mobile_number::text, '\\D', '', 'g'), 10) = $1
+        ORDER BY updated_at DESC NULLS LAST, id ASC
+        LIMIT 1`,
+      [mobile],
+    );
+
+    const profile = profiles[0] || null;
+    const identities = buildDonorIdentities(allReceipts, profile);
+    const addresses = buildDonorAddresses(allReceipts, profile);
+    const scopedReceipts = ngo
+      ? (allReceipts || []).filter((r) => String(r.project_id || '') === ngo)
+      : (allReceipts || []);
+
+    const rows = await attachDonorMaster(scopedReceipts);
+    const totalAmount = rows.reduce((sum, r) => sum + Number(r.amount || 0), 0);
+    const dates = rows
+      .map((r) => r.receipt_date)
+      .filter(Boolean)
+      .map((d) => new Date(d))
+      .filter((d) => !Number.isNaN(d.getTime()))
+      .sort((a, b) => a - b);
+
+    return res.json({
+      profile,
+      identities,
+      addresses,
+      receipts: rows,
+      summary: {
+        receipt_count: rows.length,
+        total_amount: totalAmount,
+        first_receipt_date: dates.length ? dates[0] : null,
+        last_receipt_date: dates.length ? dates[dates.length - 1] : null,
+      },
+    });
+  } catch (error) {
+    return res.status(500).json({ message: error.message });
+  }
+};
+
+// Save donor details to one identity (or to every receipt of the number).
+// Receipts are the identity of record, so the chosen identity's receipts are
+// updated first; the donor profile follows only when the chosen identity is the
+// primary one (or when "All receipts" was chosen). This keeps a wife's PAN edit
+// from overwriting the husband's master profile.
+export const updateDonorIdentity = async (req, res) => {
+  try {
+    const mobile = donorDataDigits(req.params.mobile);
+    if (!mobile) return res.status(400).json({ message: 'Mobile number is required' });
+
+    const applyTo = String(req.body?.apply_to || 'identity') === 'all' ? 'all' : 'identity';
+    const match = req.body?.match || {};
+    const changes = req.body?.changes || {};
+    // NGO scope: saving from a BSCT row must leave AFLF/MANN receipts alone.
+    const ngo = String(req.body?.ngo || '').trim();
+
+    const { rows: profileRows } = await db._pool.query(
+      `SELECT id, name, pan_number, address_1, address_2, email
+         FROM donor_profiles
+        WHERE right(regexp_replace(mobile_number::text, '\\D', '', 'g'), 10) = $1
+        ORDER BY updated_at DESC NULLS LAST, id ASC
+        LIMIT 1`,
+      [mobile],
+    );
+    const profile = profileRows[0] || null;
+
+    const colMap = {
+      name: 'donor_name',
+      pan_number: 'pan_number',
+      address_1: 'address',
+      address_2: 'address_2',
+      email: 'email',
+    };
+    const params = [];
+    const setSql = [];
+    const bankPatch = {};
+    for (const [key, col] of Object.entries(colMap)) {
+      if (!(key in changes)) continue;
+      let value = changes[key] == null ? '' : String(changes[key]).trim();
+      // A blank name on the form must not blank every receipt/profile.
+      if (key === 'name' && !value) continue;
+      params.push(value === '' ? null : value);
+      setSql.push(`${col} = $${params.length}`);
+      if (key === 'pan_number') bankPatch.donor_pan = value === '' ? null : value;
+      if (key === 'address_1') bankPatch.donor_address_1 = value === '' ? null : value;
+      if (key === 'address_2') bankPatch.donor_address_2 = value === '' ? null : value;
+      if (key === 'email') bankPatch.donor_email = value === '' ? null : value;
+    }
+    if (setSql.length === 0) {
+      return res.status(400).json({ message: 'No donor fields provided to update' });
+    }
+
+    params.push(mobile);
+    const mobileIdx = params.length;
+    const mobileCond = `right(regexp_replace(coalesce(r.donor_mobile::text, ''), '\\D', '', 'g'), 10) = $${mobileIdx}`;
+    let profileCond = null;
+    if (profile?.id) {
+      params.push(profile.id);
+      profileCond = `(r.donor_id = $${params.length} AND (r.donor_mobile IS NULL OR trim(r.donor_mobile::text) = ''))`;
+    }
+    let whereSql = `(${mobileCond}${profileCond ? ` OR ${profileCond}` : ''})`;
+
+    if (applyTo !== 'all') {
+      const nameNorm = normalizePersonName(match.name);
+      const panNorm = normalizePan(match.pan_number);
+      params.push(nameNorm);
+      const nameIdx = params.length;
+      params.push(panNorm);
+      const panIdx = params.length;
+      whereSql += ` AND lower(regexp_replace(trim(coalesce(r.donor_name, '')), '\\s+', ' ', 'g')) = $${nameIdx}`
+        + ` AND ${panKeySql('r.pan_number')} = $${panIdx}`;
+    }
+    if (ngo) {
+      params.push(ngo);
+      whereSql += ` AND r.project_id = $${params.length}`;
+    }
+    // The donor-data screens only ever show numbered receipts; never rewrite an
+    // un-numbered/suspense row through an identity bulk edit.
+    whereSql += ` AND r.receipt_no IS NOT NULL`;
+
+    const { rows: updatedRows } = await db._pool.query(
+      `UPDATE receipts r
+          SET ${setSql.join(', ')}
+        WHERE ${whereSql}
+        RETURNING r.id`,
+      params,
+    );
+    const receiptIds = (updatedRows || []).map((r) => r.id);
+
+    // Keep the linked bank-audit row in step with the identity fields (payer
+    // name is the bank's immutable value and is deliberately untouched).
+    if (receiptIds.length > 0 && Object.keys(bankPatch).length > 0) {
+      const bankParams = Object.values(bankPatch);
+      const bankSet = Object.keys(bankPatch).map((col, i) => `${col} = $${i + 1}`);
+      bankParams.push(receiptIds);
+      await db._pool.query(
+        `UPDATE bank_audit_entries
+            SET ${bankSet.join(', ')}, updated_at = now()
+          WHERE receipt_id = ANY($${bankParams.length})`,
+        bankParams,
+      );
+    }
+
+    // The profile is the primary identity. Update it when this edit targets the
+    // primary pair, when "All receipts" was chosen, or when the profile has no
+    // identity yet. A secondary identity edit leaves the master untouched.
+    const targetsPrimary = applyTo === 'all' || !profile
+      || sameIdentityAsMaster(match.name, match.pan_number, profile?.name, profile?.pan_number);
+
+    let updatedProfile = false;
+    // An NGO-scoped edit that matched no receipt in this NGO must not rewrite
+    // the global profile either.
+    if (profile?.id && targetsPrimary && (!ngo || receiptIds.length > 0)) {
+      const dpMap = {
+        name: 'name',
+        pan_number: 'pan_number',
+        address_1: 'address_1',
+        address_2: 'address_2',
+        email: 'email',
+      };
+      const dpPatch = { updated_at: new Date().toISOString() };
+      let changed = false;
+      for (const [key, col] of Object.entries(dpMap)) {
+        if (!(key in changes)) continue;
+        let value = changes[key] == null ? '' : String(changes[key]).trim();
+        if (key === 'name' && !value) continue;
+        dpPatch[col] = value === '' ? null : value;
+        changed = true;
+      }
+      if (changed) {
+        await db.from('donor_profiles').update(dpPatch).eq('id', profile.id);
+        updatedProfile = true;
+      }
+    }
+
+    return res.json({
+      updated_receipts: receiptIds.length,
+      updated_profile: updatedProfile,
+      apply_to: applyTo,
+    });
+  } catch (error) {
+    return res.status(500).json({ message: error.message });
+  }
+};
+
 export const getDonorsList = async (req, res) => {
   try {
     const { search, page = '1', limit = '50', ngo, missing_station, agent, station } = req.query;
@@ -4215,7 +4775,7 @@ export const getDonorsList = async (req, res) => {
     if (donorIds.length > 0) {
       const { data: assignments } = await db
         .from('fro_assignments')
-        .select('id, donor_id, fro_worker_id, station, ngo_id')
+        .select('id, donor_id, fro_worker_id, station, ngo_id, status')
         .in('donor_id', donorIds)
         .or('status.is.null,status.neq.reassigned');
 
@@ -4256,7 +4816,7 @@ export const getDonorsList = async (req, res) => {
         if (name) donorAssignmentMap[a.donor_id].push(`${name} (${a.station || '?'})`);
 
         if (!donorAssignmentList[a.donor_id]) donorAssignmentList[a.donor_id] = [];
-        donorAssignmentList[a.donor_id].push({ id: a.id, ngo_id: a.ngo_id, ngo: ngoMap[a.ngo_id] || '', worker_id: a.fro_worker_id, name, station: a.station || '' });
+        donorAssignmentList[a.donor_id].push({ id: a.id, ngo_id: a.ngo_id, ngo: ngoMap[a.ngo_id] || '', worker_id: a.fro_worker_id, name, station: a.station || '', status: a.status || '' });
       }
 
       for (const d of data || []) {
@@ -4812,12 +5372,20 @@ export const getDonorDetail = async (req, res) => {
 
 // Permanently remove a donor and operational FRO data as one transaction.
 // Financial receipts remain in place but are detached from the deleted profile.
-// Mark a donor DND from Master Data: every live assignment is released
-// (status -> reassigned, history kept) and a donor_dnd registry row is written,
-// so the donor moves to the DND tab instead of disappearing.
+//
+// Mark a donor DND from Master Data for one NGO (or every NGO when no ngo_id is
+// sent). The assignment row is KEPT and moved to status='dnd' — the same state
+// the FRO disposition flow writes — so the DND stays visible as an assignment in
+// Master Data and in the DND tab. Only the selected NGO is touched; the donor's
+// assignments in other NGOs keep working.
 export const markDonorDnd = async (req, res) => {
   try {
     const { id: donorId } = req.params;
+    const requestedNgoId = String(req.body?.ngo_id || '').trim();
+    const note = typeof req.body?.note === 'string' && req.body.note.trim()
+      ? req.body.note.trim().slice(0, 500)
+      : 'Marked DND from Master Data';
+
     const { data: donor, error: donorErr } = await db
       .from('donor_profiles')
       .select('id, name, mobile_number, ngo')
@@ -4828,49 +5396,73 @@ export const markDonorDnd = async (req, res) => {
 
     const { data: assignments, error: assignmentErr } = await db
       .from('fro_assignments')
-      .select('id, ngo_id, station, fro_worker_id')
+      .select('id, ngo_id, station, fro_worker_id, status')
       .eq('donor_id', donorId)
       .or('status.is.null,status.neq.reassigned');
     if (assignmentErr) throw assignmentErr;
 
-    const live = assignments || [];
-    const ngoIds = [...new Set(live.map(a => a.ngo_id).filter(Boolean))];
-    if (ngoIds.length === 0 && donor.ngo) {
-      const { data: ngoRow } = await db.from('ngos').select('id').ilike('name', donor.ngo).maybeSingle();
-      if (ngoRow?.id) ngoIds.push(ngoRow.id);
+    const live = (assignments || []).filter(a => a.id && a.ngo_id);
+    if (live.length === 0) {
+      return res.status(400).json({ message: 'This donor has no active NGO assignment to mark DND.' });
     }
 
-    const assignmentIds = live.map(a => a.id).filter(Boolean);
+    let targets = live;
+    if (requestedNgoId) {
+      targets = live.filter(a => String(a.ngo_id) === requestedNgoId);
+      if (targets.length === 0) {
+        return res.status(404).json({ message: 'This donor is not assigned in the selected NGO.' });
+      }
+    }
+
+    const assignmentIds = [...new Set(targets.map(a => a.id).filter(Boolean))];
     if (assignmentIds.length > 0) {
-      const { error: releaseErr } = await db
+      const { error: dndErr } = await db
         .from('fro_assignments')
-        .update({ status: 'reassigned' })
+        .update({ status: 'dnd' })
         .in('id', assignmentIds);
-      if (releaseErr) throw releaseErr;
+      if (dndErr) throw dndErr;
     }
 
+    const targetNgos = [...new Set(targets.map(a => a.ngo_id).filter(Boolean))];
     let marked = 0;
-    for (const ngoId of ngoIds) {
+    for (const ngoId of targetNgos) {
+      const target = targets.find(a => String(a.ngo_id) === String(ngoId));
       const { rows, error } = await db._pool.query(
         `INSERT INTO public.donor_dnd (donor_id, ngo_id, station, reason, note, marked_by, source)
          VALUES ($1, $2, $3, 'dnd', $4, $5, 'accounts')
          ON CONFLICT (donor_id, ngo_id) WHERE released_at IS NULL
-         DO UPDATE SET marked_at = now(), note = COALESCE(EXCLUDED.note, donor_dnd.note)
+         DO UPDATE SET marked_at = now(),
+                       station = COALESCE(EXCLUDED.station, donor_dnd.station),
+                       note = COALESCE(EXCLUDED.note, donor_dnd.note)
          RETURNING id`,
-        [donorId, ngoId, live.find(a => a.ngo_id === ngoId)?.station || null, 'Marked DND from Master Data', req.user?.id || null],
+        [donorId, ngoId, target?.station || null, note, req.user?.id || null],
       );
       if (error) throw new Error(error.message);
       if (rows && rows.length) marked += 1;
     }
 
-    // The donor no longer belongs to a live station/NGO in Master Data.
-    const { error: clearErr } = await db
-      .from('donor_profiles')
-      .update({ ngo: null, station: null })
-      .eq('id', donorId);
-    if (clearErr) throw clearErr;
+    // A DND'd donor must never be handed out again by the FRO queue for that
+    // NGO. Scope the delete to the same worker + donor + NGO so assignments in
+    // other NGOs (possibly the same worker) are untouched.
+    for (const a of targets) {
+      if (!a.fro_worker_id) continue;
+      try {
+        await db._pool.query(
+          `DELETE FROM work_queue
+            WHERE worker_id = $1 AND donor_id = $2 AND ngo_id = $3`,
+          [a.fro_worker_id, donorId, a.ngo_id],
+        );
+      } catch (queueErr) {
+        console.warn('DND work_queue removal skipped:', queueErr.message);
+      }
+    }
 
-    return res.json({ dnd: true, assignments_released: assignmentIds.length, marked });
+    return res.json({
+      dnd: true,
+      ngo_ids: targetNgos,
+      assignments_marked: assignmentIds.length,
+      marked,
+    });
   } catch (error) {
     return res.status(500).json({ message: `Could not mark DND: ${error.message}` });
   }
@@ -5680,6 +6272,18 @@ export const updateReceipt = async (req, res) => {
       receiptPatch.amount = Math.round(parsed * 100) / 100;
     }
 
+    // Never blank the donor name from an edit form; the field is empty simply
+    // because the user did not touch it.
+    if ('donor_name' in receiptPatch && !String(receiptPatch.donor_name || '').trim()) {
+      delete receiptPatch.donor_name;
+    }
+
+    // The identity as it existed before this edit. Sibling propagation and the
+    // master-profile update are both matched against these values, not the new
+    // ones, so renaming one identity cannot touch the other.
+    const oldNameNorm = normalizePersonName(receipt.donor_name);
+    const oldPanNorm = normalizePan(receipt.pan_number);
+
     const oldAmount = Number(receipt.amount || 0);
     const newAmount = 'amount' in receiptPatch ? Number(receiptPatch.amount || 0) : oldAmount;
     const amountDelta = newAmount - oldAmount;
@@ -5897,63 +6501,84 @@ export const updateReceipt = async (req, res) => {
 
     // Update donor_profiles
     // Unlinked receipt being edited: attach the profile that owns this mobile
-    // number (exact 10-digit match) so the rename lands on the master record.
+    // number (exact 10-digit match) so the edit stays attached to the donor.
     let linkDonorId = receipt.donor_id || null;
+    let linkedProfile = null;
+    if (linkDonorId) {
+      try {
+        const { data } = await db
+          .from('donor_profiles')
+          .select('id, name, pan_number')
+          .eq('id', linkDonorId)
+          .maybeSingle();
+        linkedProfile = data || null;
+      } catch (err) {
+        console.error('Failed to load donor profile for receipt edit:', err.message);
+      }
+    }
     if (!linkDonorId) {
       const rawMob = String(receiptPatch.donor_mobile ?? receipt.donor_mobile ?? '').replace(/\D/g, '');
       if (rawMob.length >= 10) {
         const { data: profByMobile } = await db
-          .from('donor_profiles').select('id').eq('mobile_number', rawMob.slice(-10)).maybeSingle();
+          .from('donor_profiles').select('id, name, pan_number').eq('mobile_number', rawMob.slice(-10)).maybeSingle();
         if (profByMobile) {
           linkDonorId = profByMobile.id;
+          linkedProfile = profByMobile;
           await db.from('receipts').update({ donor_id: linkDonorId }).eq('id', receiptId);
         }
       }
     }
     if (linkDonorId) {
       try {
-        const dpPatch = { updated_at: new Date().toISOString() };
-        // Never blank the master name: an emptied field on the modal must not
-        // null out donor_profiles.name.
-        if ('donor_name' in receiptPatch && String(receiptPatch.donor_name || '').trim() === '') {
-          delete receiptPatch.donor_name;
-        }
-        const dpMap = {
-          donor_name: 'name', donor_mobile: 'mobile_number', pan_number: 'pan_number',
-          address: 'address_1', address_2: 'address_2', email: 'email',
-          mobile_2: 'mobile_2', station: 'station',
-        };
-        for (const [rField, dpField] of Object.entries(dpMap)) {
-          if (rField in receiptPatch) dpPatch[dpField] = receiptPatch[rField];
-        }
-        if (Object.keys(dpPatch).length > 1) {
-          await db.from('donor_profiles').update(dpPatch).eq('id', linkDonorId);
+        // Only the primary identity may rewrite the master profile. Editing a
+        // spouse's receipt (different name/PAN) must leave the master intact.
+        const editIsPrimary = !linkedProfile
+          || sameIdentityAsMaster(receipt.donor_name, receipt.pan_number, linkedProfile?.name, linkedProfile?.pan_number);
+        if (editIsPrimary) {
+          const dpPatch = { updated_at: new Date().toISOString() };
+          const dpMap = {
+            donor_name: 'name', donor_mobile: 'mobile_number', pan_number: 'pan_number',
+            address: 'address_1', address_2: 'address_2', email: 'email',
+            mobile_2: 'mobile_2', station: 'station',
+          };
+          for (const [rField, dpField] of Object.entries(dpMap)) {
+            if (rField in receiptPatch) dpPatch[dpField] = receiptPatch[rField];
+          }
+          if (Object.keys(dpPatch).length > 1) {
+            await db.from('donor_profiles').update(dpPatch).eq('id', linkDonorId);
+          }
         }
       } catch (err) {
         console.error('Failed to update donor profile on receipt edit:', err.message);
       }
     }
 
-    // One number = one address/PAN. Saving these on one receipt must not leave
-    // the donor's other receipts showing a different or blank value, otherwise
-    // the Excel export and the PDF receipts disagree row to row. The donor
-    // profile above is already updated; this carries the same values across the
-    // sibling receipts of this mobile number. Blank edits are ignored so a
-    // cleared field never wipes every receipt, and nothing propagates when the
-    // mobile itself was changed — those siblings belong to a different number.
+    // Same identity, same details. Saving a receipt must keep its siblings
+    // (the receipts filed under the SAME original name + PAN) consistent, but
+    // must never touch another identity sharing this mobile number. The donor
+    // profile above is only rewritten when this receipt was the primary
+    // identity. Blank edits are ignored so a cleared field never wipes every
+    // receipt, and nothing propagates when the mobile itself was changed.
     const oldMobileKey = mobileKey10(receipt.donor_mobile);
     const newMobileKey = mobileKey10(receiptPatch.donor_mobile ?? receipt.donor_mobile);
-    const propagateKey = oldMobileKey === newMobileKey ? newMobileKey : '';
-    const propagateFields = ['address', 'address_2', 'pan_number', 'email']
+    const propagateKey = oldMobileKey === newMobileKey ? oldMobileKey : '';
+    const propagateFields = ['donor_name', 'address', 'address_2', 'pan_number', 'email']
       .filter(f => f in receiptPatch && String(receiptPatch[f] ?? '').trim() !== '');
     if (propagateKey.length === 10 && propagateFields.length > 0) {
       try {
         const setSql = propagateFields.map((f, i) => `${f} = $${i + 1}`).join(', ');
+        const params = [...propagateFields.map(f => receiptPatch[f]), receiptId, propagateKey, oldNameNorm, oldPanNorm];
+        const idIdx = propagateFields.length + 1;
+        const mobileIdx = propagateFields.length + 2;
+        const nameIdx = propagateFields.length + 3;
+        const panIdx = propagateFields.length + 4;
         await db._pool.query(
           `UPDATE receipts SET ${setSql}
-            WHERE id <> $${propagateFields.length + 1}
-              AND right(regexp_replace(donor_mobile, '[^0-9]', '', 'g'), 10) = $${propagateFields.length + 2}`,
-          [...propagateFields.map(f => receiptPatch[f]), receiptId, propagateKey]
+            WHERE id <> $${idIdx}
+              AND right(regexp_replace(coalesce(donor_mobile::text, ''), '[^0-9]', '', 'g'), 10) = $${mobileIdx}
+              AND lower(regexp_replace(trim(coalesce(donor_name, '')), '\\s+', ' ', 'g')) = $${nameIdx}
+              AND ${panKeySql('pan_number')} = $${panIdx}`,
+          params
         );
       } catch (err) {
         console.error('Failed to propagate donor fields to sibling receipts:', err.message);

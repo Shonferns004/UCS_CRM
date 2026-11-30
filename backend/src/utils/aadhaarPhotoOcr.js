@@ -5,7 +5,12 @@ import FormData from 'form-data';
 // redirects to gemini-3.8-flash), so we always try the configured model first,
 // then rotate through the known-good defaults, skipping models the API reports
 // as "no longer available".
-const DEFAULT_MODELS = ['gemini-3.8-flash', 'gemini-2.5-flash', 'gemini-1.5-flash'];
+// The big flash models are not provisioned for every API key: on a free key
+// gemini-3.8-flash / 3.6-flash can sit for 30s+ without replying, and the 2.5
+// models are retired for new users. The lite models answer a card photo in
+// ~2s and read the address rows correctly, so they go first. A hard timeout
+// per attempt keeps a slow model from blocking the whole scan.
+const DEFAULT_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'];
 const GEMINI_MODELS = (() => {
   const chain = [];
   if (process.env.GEMINI_MODEL) chain.push(process.env.GEMINI_MODEL);
@@ -13,6 +18,7 @@ const GEMINI_MODELS = (() => {
   return chain;
 })();
 const GEMINI_MODEL = GEMINI_MODELS[0];
+const GEMINI_TIMEOUT_MS = Number(process.env.GEMINI_TIMEOUT_MS || 10000);
 
 // Regex heuristics used only when vision OCR is unavailable. The front side of
 // an Aadhaar card is fairly regular: name near the top, DOB / Gender lines, an
@@ -273,16 +279,68 @@ function buildPrompt(side) {
   ].join(' ');
 }
 
+// Lite models follow the "no labels / no S/O" rule most of the time but not
+// always, so strip them defensively before the address reaches the app.
+const ADDRESS_LABEL_RE =
+  /^(?:Address|House\s*(?:No|Number)?|Flat\s*(?:No|Number)?|Building|Street|Road|Lane|Landmark|Area|Locality|Post\s*Office|P\.?O\.?|VTC|Sub[\s-]*District|District|Dist\.?|State|P\s*I?\s*N(?:\s*Code)?)\s*[:\-]\s*/i;
+
+function cleanAiAddressLine(raw) {
+  let s = String(raw ?? '').replace(/\s+/g, ' ').trim();
+  if (!s) return '';
+  s = s.replace(ADDRESS_LABEL_RE, '');
+  // Drop the relative name; keep whatever address follows it on the line.
+  s = s.replace(/^(?:S\/O|D\/O|W\/O|C\/O)\s*[:\-]?\s*([^,]{0,60})(?:,\s*|$)/i, '');
+  s = s.replace(/^(?:S\/O|D\/O|W\/O|C\/O)\b.*$/i, '');
+  return s.replace(/^[,\s]+|[,\s]+$/g, '');
+}
+
+function stripAddressLabels(value) {
+  return String(value)
+    .replace(
+      /(?:^|,)\s*(?:Address|House\s*(?:No|Number)?|Flat\s*(?:No|Number)?|Building|Street|Landmark|Post\s*Office|P\.?O\.?|VTC|Sub[\s-]*District|District|Dist\.?|State|P\s*I?\s*N(?:\s*Code)?)\s*[:\-]\s*/gi,
+      (m) => (m.trim().startsWith(',') ? ', ' : ''),
+    )
+    .replace(/\s*,\s*,+/g, ', ')
+    .replace(/^[,\s]+|[,\s]+$/g, '');
+}
+
 // The model is asked for address lines (more reliable than one long string);
 // join them here so every caller keeps receiving address_line_1.
-function normalizeAiAddress(parsed) {
+export function normalizeAiAddress(parsed) {
   if (!parsed || typeof parsed !== 'object') return parsed;
-  const lines = parsed.address_lines;
-  if (Array.isArray(lines)) {
-    const parts = lines
-      .map((l) => String(l ?? '').replace(/\s+/g, ' ').trim())
-      .filter(Boolean);
-    if (parts.length) parsed.address_line_1 = parts.join(', ');
+
+  const rawLines = Array.isArray(parsed.address_lines)
+    ? parsed.address_lines
+    : (typeof parsed.address_line_1 === 'string' ? [parsed.address_line_1] : []);
+  const parts = rawLines.map(cleanAiAddressLine).filter(Boolean);
+
+  // The lite models sometimes omit the labelled rows from address_lines, so
+  // append them to keep the saved line a complete postal address.
+  for (const key of ['vtc', 'district', 'state', 'pincode']) {
+    const v = parsed[key] == null
+      ? ''
+      : String(parsed[key]).replace(/\s+/g, ' ').trim();
+    if (v && !parts.some((p) => p.toLowerCase() === v.toLowerCase())) {
+      parts.push(v);
+    }
+  }
+
+  if (parts.length) {
+    const joined = stripAddressLabels(parts.join(', '));
+    // Dedupe after label stripping so "District: Pune" + the district row does
+    // not produce "Pune, Pune".
+    const seen = new Set();
+    parsed.address_line_1 = joined
+      .split(',')
+      .map((p) => p.trim())
+      .filter(Boolean)
+      .filter((p) => {
+        const k = p.toLowerCase();
+        if (seen.has(k)) return false;
+        seen.add(k);
+        return true;
+      })
+      .join(', ');
   }
   delete parsed.address_lines;
   return parsed;
@@ -301,7 +359,7 @@ async function extractWithGemini(base64, prompt) {
 
   let lastError = null;
   for (const model of GEMINI_MODELS) {
-    for (let attempt = 0; attempt < 3; attempt++) {
+    for (let attempt = 0; attempt < 2; attempt++) {
       let res;
       try {
         const endpoint =
@@ -309,6 +367,9 @@ async function extractWithGemini(base64, prompt) {
         res = await fetch(endpoint, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
+          // A model that never answers must not stall the scan: the lite
+          // models reply in ~2s, so 10s is already generous.
+          signal: AbortSignal.timeout(GEMINI_TIMEOUT_MS),
           body: JSON.stringify({
             contents: [
               {
@@ -324,7 +385,7 @@ async function extractWithGemini(base64, prompt) {
         });
       } catch (e) {
         lastError = e;
-        break; // network failure — try the next model
+        break; // timeout / network — try the next model
       }
 
       if (res.ok) {
@@ -334,28 +395,37 @@ async function extractWithGemini(base64, prompt) {
           .join('')
           .trim();
         if (text) {
-          return normalizeAiAddress(
-            JSON.parse(text.replace(/```json|```/g, '').trim()),
-          );
+          try {
+            const parsed = normalizeAiAddress(
+              JSON.parse(text.replace(/```json|```/g, '').trim()),
+            );
+            console.log(`[aadhaar OCR] gemini model=${model}`);
+            return parsed;
+          } catch (e) {
+            lastError = new Error(`Gemini returned unreadable JSON: ${e.message}`);
+            break; // try the next model
+          }
         }
-        return null;
+        lastError = new Error(`Gemini model ${model} returned no text`);
+        break;
       }
 
       const body = await res.text();
-      const msg = `Gemini HTTP ${res.status}: ${body.slice(0, 300)}`;
+      const msg = `Gemini ${model} HTTP ${res.status}: ${body.slice(0, 200)}`;
       if (/no longer available|does not exist/i.test(msg)) {
         lastError = new Error(msg);
         break; // model retired — try the next model
       }
       if (res.status === 503 || res.status === 429) {
-        if (attempt < 2) {
-          await sleep(600 * (attempt + 1));
-          continue; // transient overload — retry same model
+        if (attempt === 0) {
+          await sleep(400);
+          continue; // transient overload — one quick retry
         }
         lastError = new Error(msg);
-        break; // still overloaded — try the next model
+        break;
       }
-      throw new Error(msg);
+      lastError = new Error(msg);
+      break;
     }
   }
   throw lastError ?? new Error('no Gemini model available');

@@ -943,11 +943,30 @@ export function Sessions() {
         teams: assignTeams,
       });
       await reloadAssignments();
+
+      // Keep a team-prefixed session name in step with the assigned team: UCS4-771
+      // moved to UCS1 becomes UCS1-771. Only the TEAM-123 shape is touched, and a
+      // rename failure never undoes the assignment.
+      let savedName = assignTarget.name;
+      const firstTeam = assignTeams[0];
+      const match = String(assignTarget.name || '').match(/^([A-Za-z]+\d+)-(\d{3})$/);
+      if (firstTeam && match && match[1].toUpperCase() !== firstTeam.toUpperCase()) {
+        savedName = `${firstTeam.toUpperCase()}-${match[2]}`;
+        try {
+          const renamed = await sessionApi.updateDetails(assignTarget.id, { name: savedName });
+          rowWrites.current += 1;
+          updateSessions(current => replaceSession(current, renamed));
+          await invalidateSessionQueries(queryClient, queryKeys.sessions);
+        } catch {
+          savedName = assignTarget.name;
+        }
+      }
+
       toast.success(
         'Assignments saved',
         assignTeams.length
-          ? `${assignTarget.name}: ${assignTeams.length} team${assignTeams.length === 1 ? '' : 's'}`
-          : `${assignTarget.name}: access removed for this NGO`,
+          ? `${savedName}: ${assignTeams.length} team${assignTeams.length === 1 ? '' : 's'}`
+          : `${savedName}: access removed for this NGO`,
       );
       setAssignTarget(null);
     } catch (err) {

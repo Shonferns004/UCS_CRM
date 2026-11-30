@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { authenticateRole } from '../middleware/authMiddleware.js';
 import {
   listStacks, createStack, updateStack, deleteStack,
-  addMembers, removeMembers, assignFroToStack, getStackMembers, getMyStacks,
+  addMembers, splitMembersAcrossStacks, removeMembers, assignFroToStack, getStackMembers, getMyStacks,
   getStackFroHistory, getStackSettings, updateStackSettings,
 } from '../controllers/stackController.js';
 
@@ -16,6 +16,7 @@ router.post('/ngo-admin/stacks', authenticateRole('admin', 'super_admin'), creat
 router.put('/ngo-admin/stacks/:id', authenticateRole('admin', 'super_admin'), updateStack);
 router.delete('/ngo-admin/stacks/:id', authenticateRole('admin', 'super_admin'), deleteStack);
 router.post('/ngo-admin/stacks/:id/members', authenticateRole('admin', 'super_admin'), addMembers);
+router.post('/ngo-admin/stacks/split-members', authenticateRole('admin', 'super_admin'), splitMembersAcrossStacks);
 router.delete('/ngo-admin/stacks/:id/members', authenticateRole('admin', 'super_admin'), removeMembers);
 router.post('/ngo-admin/stacks/:id/assign-fro', authenticateRole('admin', 'super_admin'), assignFroToStack);
 router.get('/ngo-admin/stacks/:id/members', authenticateRole('admin', 'super_admin'), getStackMembers);

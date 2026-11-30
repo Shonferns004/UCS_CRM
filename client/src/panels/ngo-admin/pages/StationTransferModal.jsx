@@ -13,6 +13,19 @@ const FILTERS = [
   { key: 'below', label: 'Below Low (₹0–250)' },
 ];
 
+const FREQUENCY_OPTIONS = [
+  { key: 'all', label: 'All frequencies' },
+  { key: 'one_time', label: 'One-Time Donor' },
+  { key: 'monthly', label: 'Monthly (1 Month)' },
+  { key: 'two_month', label: '2 Month Donor' },
+  { key: 'quarterly', label: 'Quarterly (3 Months)' },
+  { key: 'half_yearly', label: 'Half-Yearly (6 Months)' },
+  { key: 'yearly', label: 'Yearly (12 Months)' },
+  { key: 'more_than_yearly', label: 'More Than Yearly' },
+  { key: 'no_donation', label: 'No Donation' },
+  { key: 'not_available', label: 'Not Available' },
+];
+
 const ngoIdOf = (n) => n?.ngo_id ?? n?.id ?? null;
 const ngoNameOf = (n, allNgos) => (
   n?.ngo_name || n?.name || allNgos.find(a => String(a.id) === String(ngoIdOf(n)))?.name || 'NGO'
@@ -49,6 +62,7 @@ export default function StationTransferModal({ stations = [], allNgos = [], onCl
   const [targetQuery, setTargetQuery] = useState('');
   const [filter, setFilter] = useState('all');
   const [bsctFilter, setBsctFilter] = useState('all');
+  const [frequency, setFrequency] = useState('all');
   const [preview, setPreview] = useState(null);
   const [loading, setLoading] = useState(false);
   const [moving, setMoving] = useState(false);
@@ -82,6 +96,7 @@ export default function StationTransferModal({ stations = [], allNgos = [], onCl
     setTargetQuery('');
     setFilter('all');
     setBsctFilter('all');
+    setFrequency('all');
   }, [ngoId]);
 
   useEffect(() => {
@@ -96,6 +111,7 @@ export default function StationTransferModal({ stations = [], allNgos = [], onCl
     const params = new URLSearchParams({
       ngo_id: ngoId,
       filter,
+      frequency,
       source_stations: sources.join(','),
       target_stations: targets.join(','),
     });
@@ -105,7 +121,7 @@ export default function StationTransferModal({ stations = [], allNgos = [], onCl
       .catch(e => { if (!cancelled) { setPreview(null); toast(e?.message || 'Preview failed', 'error'); } })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [ngoId, sources.join(','), targets.join(','), filter, bsctFilter, crossNgo]);
+  }, [ngoId, sources.join(','), targets.join(','), filter, bsctFilter, frequency, crossNgo]);
 
   const counts = preview?.counts || {};
   const bsctCounts = preview?.bsct_counts || {};
@@ -128,6 +144,7 @@ export default function StationTransferModal({ stations = [], allNgos = [], onCl
         target_stations: targets,
         filter,
         bsct_filter: crossNgo ? bsctFilter : 'all',
+        frequency,
       });
       toast(r.message || 'Leads transferred', 'success');
       onDone?.();
@@ -193,6 +210,16 @@ export default function StationTransferModal({ stations = [], allNgos = [], onCl
             </select>
           </label>
 
+          <label className="field">
+            Donation frequency
+            <select value={frequency} onChange={e => setFrequency(e.target.value)} disabled={sources.length === 0}>
+              {FREQUENCY_OPTIONS.map(f => <option key={f.key} value={f.key}>{f.label}</option>)}
+            </select>
+            <span style={{ fontSize: 10.5, color: 'var(--ink-soft)' }}>
+              Monthly = average gap between donations is about 1 month (2+ receipts).
+            </span>
+          </label>
+
           {crossNgo && (
             <label className="field">
               BSCT category (this donor's BSCT value)
@@ -234,6 +261,11 @@ export default function StationTransferModal({ stations = [], allNgos = [], onCl
             {loading ? 'Checking leads…' : preview ? (
               <>
                 <div><strong>{Number(eligible).toLocaleString('en-IN')}</strong> lead(s) will move from <strong>{sources.length}</strong> source station(s) to <strong>{targets.length}</strong> target station(s).</div>
+                {frequency !== 'all' && (
+                  <div style={{ color: 'var(--sage)', marginTop: 2 }}>
+                    Frequency: <strong>{FREQUENCY_OPTIONS.find(f => f.key === frequency)?.label || frequency}</strong>
+                  </div>
+                )}
                 {matched > eligible && (
                   <div style={{ color: '#b45309', marginTop: 2 }}>{skipped.toLocaleString('en-IN')} already active on the selected target(s) — skipped to avoid duplicates.</div>
                 )}

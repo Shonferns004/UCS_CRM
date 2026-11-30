@@ -68,14 +68,19 @@ const AssignmentBlock = ({ list, isOpen, onToggle }) => {
       <div className="assign-pills">
         {visible.map((a, i) => {
           const station = a.station && String(a.station).trim() ? String(a.station).trim() : ''
+          const isDnd = String(a.status || '').toLowerCase() === 'dnd'
+          // A DND is about the NGO, not about a missing agent. Show just
+          // "NGO · DND" instead of "Unassigned agent · DND".
+          const label = isDnd ? (a.ngo || a.ngo_name || a.name || 'DND') : (a.name || '—')
           return (
             <span
               key={a.id ?? `${a.name}|${a.station}|${i}`}
-              className={`assign-pill${station ? '' : ' missing'}`}
-              title={`${a.name || '—'}${station ? ` · ${station}` : ' · no station'}`}
+              className={`assign-pill${!isDnd && !station ? ' missing' : ''}${isDnd ? ' dnd' : ''}`}
+              title={isDnd ? `${label} · DND` : `${a.name || '—'}${station ? ` · ${station}` : ' · no station'}`}
             >
-              <span className="assign-pill-name">{a.name || '—'}</span>
-              {station && <span className="assign-pill-station">· {station}</span>}
+              <span className="assign-pill-name">{label}</span>
+              {!isDnd && station && <span className="assign-pill-station">· {station}</span>}
+              {isDnd && <span className="assign-pill-dnd">· DND</span>}
             </span>
           )
         })}
@@ -105,6 +110,169 @@ const inputStyle = { width: '100%', padding: '7px 9px', borderRadius: 6, border:
 
 const filterSelectStyle = (has) => ({ padding: '7px 10px', borderRadius: 8, border: `1px solid ${has ? 'var(--sage)' : 'var(--line)'}`, fontSize: 12.5, background: has ? 'var(--sage-soft, #E8EDE1)' : '#fff', color: 'var(--ink)', minWidth: 150, maxWidth: 190, fontFamily: 'inherit' })
 
+// DND chooser: a donor can be assigned in several NGOs. Marking DND must name
+// the NGO it applies to, otherwise the other NGOs lose a perfectly good lead.
+function MarkDndModal({ donor, assignments, onClose, onSaved }) {
+  const options = useMemo(() => {
+    const map = new Map()
+    for (const a of assignments || []) {
+      if (!a?.ngo_id) continue
+      const key = String(a.ngo_id)
+      if (!map.has(key)) {
+        map.set(key, {
+          ngo_id: a.ngo_id,
+          ngo_name: a.ngo_name || 'NGO',
+          stations: [],
+          agents: [],
+          statuses: [],
+        })
+      }
+      const o = map.get(key)
+      if (a.station && !o.stations.includes(a.station)) o.stations.push(a.station)
+      if (a.worker_name && !o.agents.includes(a.worker_name)) o.agents.push(a.worker_name)
+      if (a.status && !o.statuses.includes(a.status)) o.statuses.push(a.status)
+    }
+    return [...map.values()]
+  }, [assignments])
+
+  const [selected, setSelected] = useState(() => {
+    const firstLive = options.find(o => !o.statuses.every(s => String(s).toLowerCase() === 'dnd'))
+    return String((firstLive || options[0])?.ngo_id || '')
+  })
+  const [note, setNote] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+
+  const submit = async () => {
+    if (!selected || busy) return
+    setBusy(true)
+    setErr('')
+    try {
+      await apiPost(`/accounts/donors/${donor.id}/dnd`, {
+        ngo_id: selected === '__all__' ? '' : selected,
+        note,
+      })
+      onSaved?.()
+    } catch (e) {
+      setErr(e.message || 'Could not mark DND')
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="modal-overlay" onClick={e => { e.stopPropagation(); onClose() }} style={{ zIndex: 320 }}>
+      <div className="modal" style={{ maxWidth: 520, width: '94%' }} onClick={e => e.stopPropagation()}>
+        <div className="modal-head" style={{ justifyContent: 'space-between' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <div style={{ width: 34, height: 34, borderRadius: 9, background: '#fef2f2', color: '#b91c1c', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              <ShieldOff size={17} />
+            </div>
+            <div>
+              <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--ink)' }}>Mark donor DND</div>
+              <div style={{ fontSize: 11.5, color: 'var(--ink-soft)', marginTop: 1 }}>
+                {donor.name || donor.mobile_number || 'Donor'} · choose the NGO this DND applies to
+              </div>
+            </div>
+          </div>
+          <button onClick={onClose} className="btn btn-icon" title="Close"><X size={16} /></button>
+        </div>
+
+        <div className="modal-body" style={{ padding: 18, maxHeight: '64vh', overflowY: 'auto' }}>
+          {options.length === 0 ? (
+            <div style={{ fontSize: 12.5, color: 'var(--ink-soft)', padding: '18px 0', textAlign: 'center' }}>
+              This donor has no active NGO assignment to mark DND.
+            </div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {options.map(o => {
+                const key = String(o.ngo_id)
+                const active = selected === key
+                const alreadyDnd = o.statuses.length > 0 && o.statuses.every(s => String(s).toLowerCase() === 'dnd')
+                return (
+                  <label
+                    key={key}
+                    style={{
+                      display: 'flex', alignItems: 'flex-start', gap: 10, cursor: 'pointer',
+                      border: `1px solid ${active ? 'var(--sage)' : 'var(--line)'}`,
+                      background: active ? 'var(--sage-soft, #E8EDE1)' : '#fff',
+                      borderRadius: 9, padding: '10px 12px',
+                    }}
+                  >
+                    <input type="radio" name="dnd-ngo" value={key} checked={active} onChange={() => setSelected(key)} style={{ marginTop: 3 }} />
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
+                        <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--ink)' }}>{o.ngo_name}</span>
+                        {alreadyDnd && (
+                          <span style={{ fontSize: 9.5, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '.04em', color: '#b91c1c', background: '#fee2e2', borderRadius: 999, padding: '2px 7px' }}>
+                            Already DND
+                          </span>
+                        )}
+                      </div>
+                      <div style={{ fontSize: 11.5, color: 'var(--ink-soft)', marginTop: 2 }}>
+                        {o.stations.length > 0 ? o.stations.join(', ') : 'No station'}
+                        {' · '}
+                        {o.agents.length > 0 ? o.agents.join(', ') : 'No agent'}
+                      </div>
+                    </div>
+                  </label>
+                )
+              })}
+
+              {options.length > 1 && (
+                <label
+                  style={{
+                    display: 'flex', alignItems: 'flex-start', gap: 10, cursor: 'pointer',
+                    border: `1px dashed ${selected === '__all__' ? '#fca5a5' : '#fecaca'}`,
+                    background: selected === '__all__' ? '#fef2f2' : '#fff7ed',
+                    borderRadius: 9, padding: '10px 12px',
+                  }}
+                >
+                  <input type="radio" name="dnd-ngo" value="__all__" checked={selected === '__all__'} onChange={() => setSelected('__all__')} style={{ marginTop: 3 }} />
+                  <div>
+                    <div style={{ fontSize: 13, fontWeight: 700, color: '#b91c1c' }}>All NGOs ({options.length})</div>
+                    <div style={{ fontSize: 11, color: '#9a3412', marginTop: 2 }}>
+                      Warning: donor ko har NGO me DND mark kar dega.
+                    </div>
+                  </div>
+                </label>
+              )}
+
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 4 }}>
+                <span style={{ fontSize: 10, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '.04em', color: 'var(--ink-soft)' }}>Note (optional)</span>
+                <textarea
+                  rows={2}
+                  value={note}
+                  onChange={e => setNote(e.target.value)}
+                  placeholder="e.g. Donor ne call par DND bola"
+                  style={{ ...inputStyle, resize: 'vertical', minHeight: 52 }}
+                />
+              </label>
+
+              {err && (
+                <div style={{ fontSize: 12, color: '#b91c1c', background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 7, padding: '8px 10px' }}>
+                  <AlertCircle size={13} style={{ verticalAlign: 'middle', marginRight: 5 }} />{err}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        <div style={{ padding: '12px 18px', borderTop: '1px solid var(--line)', display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+          <button className="btn btn-sm" onClick={onClose} disabled={busy}>Cancel</button>
+          <button
+            className="btn btn-sm"
+            onClick={submit}
+            disabled={busy || !selected || options.length === 0}
+            style={{ color: '#fff', background: '#b91c1c', borderColor: '#b91c1c' }}
+          >
+            {busy ? 'Marking…' : 'Mark DND'}
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 function DonorDetail({ donorId, onClose, onChanged, ngoOptions }) {
   const { user } = useUcs()
   const canManage = ['accounts', 'admin', 'super_admin'].includes(user?.role) || ['accounts', 'admin'].includes(user?.department)
@@ -120,7 +288,7 @@ function DonorDetail({ donorId, onClose, onChanged, ngoOptions }) {
   const [editingAssignmentId, setEditingAssignmentId] = useState(null)
   const [assignmentBusy, setAssignmentBusy] = useState(false)
   const [assignmentErr, setAssignmentErr] = useState('')
-  const [dndBusy, setDndBusy] = useState(false)
+  const [dndOpen, setDndOpen] = useState(false)
 
   useEffect(() => {
     document.body.style.overflow = 'hidden'
@@ -325,21 +493,6 @@ function DonorDetail({ donorId, onClose, onChanged, ngoOptions }) {
     }
   }
 
-  const markDnd = async () => {
-    const name = data?.donor?.name || data?.donor?.mobile_number || 'this donor'
-    if (!window.confirm(`Mark ${name} as DND?\n\nEvery agent assignment will be released and the donor will move to the DND tab.`)) return
-    setDndBusy(true)
-    setAssignmentErr('')
-    try {
-      await apiPost(`/accounts/donors/${donorId}/dnd`, {})
-      if (onChanged) onChanged()
-      onClose()
-    } catch (e) {
-      setAssignmentErr(e.message)
-      setDndBusy(false)
-    }
-  }
-
   const deleteDonor = async () => {
     const name = data?.donor?.name || data?.donor?.mobile_number || 'this donor'
     if (!window.confirm(`Permanently delete ${name}? This removes the donor profile, FRO assignments, call logs, and schedules. Financial receipts will be kept but detached. This cannot be undone.`)) return
@@ -464,12 +617,12 @@ function DonorDetail({ donorId, onClose, onChanged, ngoOptions }) {
                   <button
                     type="button"
                     className="btn btn-sm"
-                    onClick={markDnd}
-                    disabled={assignmentBusy || dndBusy}
-                    title="Release every assignment and mark this donor DND"
+                    onClick={() => { setAssignmentErr(''); setDndOpen(true) }}
+                    disabled={assignmentBusy || (data.assignments || []).length === 0}
+                    title="Choose the NGO this donor should be marked DND in"
                     style={{ color: '#b91c1c', borderColor: '#fecaca', display: 'inline-flex', alignItems: 'center', gap: 5 }}
                   >
-                    <ShieldOff size={13} /> {dndBusy ? 'Marking…' : 'Mark DND'}
+                    <ShieldOff size={13} /> Mark DND
                   </button>
                   <button className="btn btn-sm" onClick={() => { setEditingAssignmentId(null); setAssignmentForm({ ngo_id: ngoOptions[0]?.id || '', worker_id: '', station: '' }); setAssignmentErr('') }} disabled={assignmentBusy}>Add agent</button>
                 </div>
@@ -478,17 +631,22 @@ function DonorDetail({ donorId, onClose, onChanged, ngoOptions }) {
                 <div style={{ fontSize: 12, color: 'var(--ink-soft)', padding: '8px 0' }}>No active agent assigned.</div>
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
-                  {data.assignments.map(a => (
+                  {data.assignments.map(a => {
+                    const isDnd = String(a.status || '').toLowerCase() === 'dnd'
+                    return (
                     <div key={a.id} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 10px', border: '1px solid var(--line)', borderRadius: 7, background: '#fff' }}>
                       <UserCog size={14} style={{ color: 'var(--sage)', flexShrink: 0 }} />
                       <div style={{ flex: 1, minWidth: 0, fontSize: 12 }}>
-                        <strong>{a.worker_name || 'Unassigned'}</strong>
-                        <div style={{ color: 'var(--ink-soft)', marginTop: 2 }}>{a.ngo_name || 'NGO'} · {a.station || 'No station'}{a.status ? ` · ${a.status.replace(/_/g, ' ')}` : ''}</div>
+                        <strong>{isDnd ? (a.ngo_name || 'NGO') : (a.worker_name || 'Unassigned')}</strong>
+                        <div style={{ color: 'var(--ink-soft)', marginTop: 2 }}>
+                          {isDnd ? 'DND' : `${a.ngo_name || 'NGO'} · ${a.station || 'No station'}${a.status ? ` · ${a.status.replace(/_/g, ' ')}` : ''}`}
+                        </div>
                       </div>
                       <button className="btn btn-sm" onClick={() => startAssignmentEdit(a)} disabled={assignmentBusy}>Replace</button>
                       <button className="btn btn-sm" onClick={() => removeAssignment(a)} disabled={assignmentBusy} title="Remove assignment" style={{ color: '#b91c1c' }}><Trash2 size={13} /></button>
                     </div>
-                  ))}
+                    )
+                  })}
                 </div>
               )}
               {(editingAssignmentId || assignmentForm.worker_id || assignmentForm.ngo_id) && (
@@ -568,6 +726,19 @@ function DonorDetail({ donorId, onClose, onChanged, ngoOptions }) {
           <span style={{ fontSize: 15, fontWeight: 700, color: 'var(--sage)' }}>{currency(data.totalAmount)} <span style={{ fontSize: 11, fontWeight: 400, color: 'var(--ink-soft)' }}>({data.receiptCount})</span></span>
         </div>
       </div>
+
+      {dndOpen && (
+        <MarkDndModal
+          donor={d}
+          assignments={data.assignments || []}
+          onClose={() => setDndOpen(false)}
+          onSaved={() => {
+            setDndOpen(false)
+            loadDetail(donorId)
+            if (onChanged) onChanged()
+          }}
+        />
+      )}
     </div>
   )
 }
@@ -592,8 +763,14 @@ const parseAssignments = (d, ngoFilter = '', agent = '', showBlankStation = fals
   // Data (the row renders empty -> `if (assignments.length === 0) return null`),
   // so a number with no station could not be found or repaired from here. The
   // pill is painted with `.missing` so the gap is obvious.
-  list = list.filter(a => a.name && String(a.name).trim() !== '')
-  if (!showBlankStation) list = list.filter(a => a.station && String(a.station).trim() !== '')
+  // A DND row is meaningful even when it has no agent; everything else still
+  // needs an agent name to be a real assignment.
+  list = list.filter(a => (a.name && String(a.name).trim() !== '')
+    || String(a.status || '').toLowerCase() === 'dnd')
+  if (!showBlankStation) {
+    list = list.filter(a => String(a.status || '').toLowerCase() === 'dnd'
+      || (a.station && String(a.station).trim() !== ''))
+  }
 
   if (agent) list = list.filter(a => a.name && String(a.name).trim().toLowerCase() === String(agent).trim().toLowerCase())
   if (ngoFilter && list.some(a => a.ngo)) list = list.filter(a => a.ngo && a.ngo.toLowerCase().includes(ngoFilter.toLowerCase()))
@@ -613,15 +790,32 @@ const hasBlankStationEntry = (d) =>
 // only entries the row rendered empty and the donor disappeared from search.
 // Donors with no assignment list at all are still left to the page's own
 // unassigned/New Data surfaces.
+const dedupeDnd = (list) => {
+  const seen = new Set()
+  return list.filter(a => {
+    if (String(a.status || '').toLowerCase() !== 'dnd') return true
+    const key = String(a.ngo || a.ngo_id || a.name || 'dnd').toLowerCase()
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+}
+
 const displayAssignments = (d, ngoFilter, agentFilter) => {
   if (d.isNewData) return [{ name: 'Unassigned (New Data)', station: '' }]
   const parsed = parseAssignments(d, ngoFilter, agentFilter, true)
-  if (parsed.length > 0) return parsed
+  if (parsed.length > 0) return dedupeDnd(parsed)
   const fallback = (Array.isArray(d.assignment_list) ? d.assignment_list : [])
-    .map(a => ({ id: a.id, name: a.name || 'Unassigned agent', station: a.station || '' }))
+    .map(a => ({
+      id: a.id,
+      name: a.name || 'Unassigned agent',
+      station: a.station || '',
+      ngo: a.ngo || '',
+      status: a.status || '',
+    }))
   // A donor with no live assignment must still render (and stay searchable):
   // show it as unassigned instead of dropping the whole row.
-  return fallback.length > 0 ? fallback : [{ name: 'Unassigned', station: '' }]
+  return fallback.length > 0 ? dedupeDnd(fallback) : [{ name: 'Unassigned', station: '' }]
 }
 
 // Mini modal to manage an orphaned donor's agent-assignments: set the missing
@@ -1372,6 +1566,8 @@ export default function Donors() {
         .assign-pill-name { font-weight: 700; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
         .assign-pill-station { color: #7c8aa0; overflow: hidden; text-overflow: ellipsis; min-width: 0; font-weight: 600; }
         .assign-pill.missing { background: #fff7ed; color: #9a3412; border-color: #fdba74; }
+        .assign-pill.dnd { background: #fef2f2; color: #b91c1c; border-color: #fecaca; }
+        .assign-pill-dnd { color: #b91c1c; font-weight: 800; letter-spacing: .02em; }
         .assign-expand { position: absolute; right: 0; top: 50%; transform: translateY(-50%); display: flex; align-items: center; justify-content: center; background: none; border: none; color: var(--ink-soft); padding: 2px 4px; border-radius: 6px; cursor: pointer; }
         .assign-expand:hover { background: var(--sage-soft, #E8EDE1); color: var(--sage); }
         .assign-label { font-size: 9.5px; font-weight: 700; letter-spacing: .6px; text-transform: uppercase; color: var(--ink-soft); margin-bottom: 4px; }

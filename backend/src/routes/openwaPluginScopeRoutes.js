@@ -3,6 +3,9 @@ import crypto from 'crypto';
 import db from '../config/db.js';
 import { authenticateRole } from '../middleware/authMiddleware.js';
 import { effectiveStationRows } from '../services/whatsappTeams.js';
+import { isWithinOfficeHours, normalizeAiSettings } from '../services/aiOfficeHours.js';
+import { alertNewNumber } from '../services/aiNewNumberAlerts.js';
+import { injectPluginRuntimeConfig, pluginGuardKey } from '../services/openwaPluginConfig.js';
 
 // Per-person plugin scope.
 //
@@ -13,28 +16,6 @@ import { effectiveStationRows } from '../services/whatsappTeams.js';
 const router = Router();
 const requireAdmin = authenticateRole('master', 'super_admin', 'accounts', 'admin');
 const PAIR = '\u0000';
-
-function gatewayConfig() {
-  return {
-    baseUrl: String(process.env.OPENWA_GATEWAY_URL || process.env.OPENWA_URL || '').replace(/\/+$/, ''),
-    apiKey: String(process.env.OPENWA_GATEWAY_API_KEY || process.env.OPENWA_API_KEY || ''),
-  };
-}
-
-/** Stable key for the plugin -> CRM guard call, derived from the CRM's own secret. */
-function guardKey() {
-  return crypto
-    .createHash('sha256')
-    .update(`${process.env.JWT_SECRET || ''}:openwa-plugin-guard`)
-    .digest('hex');
-}
-
-function guardUrl() {
-  return (
-    String(process.env.OPENWA_PLUGIN_GUARD_URL || '').trim() ||
-    `http://127.0.0.1:${process.env.PORT || 5000}/api/openwa-plugin-scope/check`
-  );
-}
 
 function sameSecret(left, right) {
   const a = Buffer.from(String(left || ''));
@@ -75,49 +56,17 @@ async function chatStation(numberId, chatId) {
   return alias[0] || null;
 }
 
-/**
- * Write the guard URL/key into the AI responder's config so the plugin knows where to
- * ask. Runs on every scope save; the plugin reads them on its next message. A gateway
- * that is down leaves the scope saved and reports the failure to the caller.
- */
-async function injectGuardConfig() {
-  const { baseUrl, apiKey } = gatewayConfig();
-  if (!baseUrl) return { ok: false, message: 'OpenWA gateway is not configured' };
-  const headers = {
-    Accept: 'application/json',
-    'Content-Type': 'application/json',
-    ...(apiKey ? { 'X-API-Key': apiKey } : {}),
-  };
-  try {
-    const pluginResponse = await fetch(`${baseUrl}/api/plugins/ai-responder`, {
-      headers,
-      signal: AbortSignal.timeout(5000),
-    });
-    if (!pluginResponse.ok) return { ok: false, message: `Gateway answered ${pluginResponse.status}` };
-    const plugin = await pluginResponse.json();
-    const config = {
-      ...(plugin?.config || {}),
-      scopeGuardUrl: guardUrl(),
-      scopeGuardKey: guardKey(),
-    };
-    const saveResponse = await fetch(`${baseUrl}/api/plugins/ai-responder/config`, {
-      method: 'PUT',
-      headers,
-      body: JSON.stringify({ config }),
-      signal: AbortSignal.timeout(8000),
-    });
-    return saveResponse.ok
-      ? { ok: true }
-      : { ok: false, message: `Gateway answered ${saveResponse.status}` };
-  } catch (error) {
-    return { ok: false, message: error?.message || 'Gateway unreachable' };
-  }
-}
-
 // POST /check — called by the plugin for each incoming message. Authenticated with the
 // derived shared key, not a CRM login: the caller is the gateway process.
+//
+// Decision order:
+//   1. New number (no station yet)      -> answer, and raise the admin alert.
+//   2. Known chat owned by an unlisted person -> never answer.
+//   3. Listed person, "always reply"    -> answer, even in office hours.
+//   4. Listed person, outside office hours -> answer.
+//   5. Listed person, inside office hours  -> stay silent; humans are on duty.
 router.post('/check', async (req, res) => {
-  if (!sameSecret(req.headers['x-ai-guard-key'], guardKey())) {
+  if (!sameSecret(req.headers['x-ai-guard-key'], pluginGuardKey())) {
     return res.status(401).json({ allow: false });
   }
   const pluginId = String(req.body?.pluginId || 'ai-responder');
@@ -127,24 +76,39 @@ router.post('/check', async (req, res) => {
 
   try {
     const { rows: scope } = await db._pool.query(
-      'SELECT ngo_id, station FROM whatsapp_plugin_scopes WHERE plugin_id = $1 AND session_id = $2',
+      'SELECT ngo_id, station, always_reply FROM whatsapp_plugin_scopes WHERE plugin_id = $1 AND session_id = $2',
       [pluginId, sessionId],
     );
     // No saved scope means the plugin answers every chat on the number.
-    if (scope.length === 0) return res.json({ allow: true });
+    if (scope.length === 0) return res.json({ allow: true, reason: 'unscoped' });
 
     const numberId = await numberIdForSession(sessionId);
-    if (!numberId) return res.json({ allow: false });
+    if (!numberId) return res.json({ allow: false, reason: 'no-number' });
     const chat = await chatStation(numberId, chatId);
-    // A scoped number answers only chats already owned by an allowed station. A lead
-    // (no station yet) is not one of the chosen people, so it stays unanswered.
-    if (!chat?.station) return res.json({ allow: false });
-    const allow = scope.some(
+
+    // A chat with no station is a brand-new number: the AI always answers it, and the
+    // admins get one dashboard/bell alert for that chat today.
+    if (!chat?.station) {
+      void alertNewNumber({ sessionId, chatId });
+      return res.json({ allow: true, reason: 'new-number' });
+    }
+
+    const match = scope.find(
       (row) =>
         row.station === chat.station &&
         (!row.ngo_id || !chat.ngo_id || String(row.ngo_id) === String(chat.ngo_id)),
     );
-    return res.json({ allow });
+    if (!match) return res.json({ allow: false, reason: 'not-selected' });
+    if (match.always_reply) return res.json({ allow: true, reason: 'always-reply' });
+
+    const { rows: settingsRows } = await db._pool.query(
+      'SELECT * FROM whatsapp_ai_office_hours WHERE id = 1 LIMIT 1',
+    );
+    const settings = normalizeAiSettings(settingsRows[0] || {});
+    if (isWithinOfficeHours(settings)) {
+      return res.json({ allow: false, reason: 'office-hours' });
+    }
+    return res.json({ allow: true, reason: 'after-hours' });
   } catch (error) {
     return res.status(500).json({ allow: false, message: error?.message });
   }
@@ -171,7 +135,7 @@ router.get('/:pluginId/:sessionId', requireAdmin, async (req, res) => {
           LEFT JOIN crm_agents a ON a.id = f.crm_agent_id
       `),
       db._pool.query(
-        'SELECT ngo_id, station FROM whatsapp_plugin_scopes WHERE plugin_id = $1 AND session_id = $2',
+        'SELECT ngo_id, station, always_reply FROM whatsapp_plugin_scopes WHERE plugin_id = $1 AND session_id = $2',
         [pluginId, sessionId],
       ),
     ]);
@@ -204,7 +168,11 @@ router.get('/:pluginId/:sessionId', requireAdmin, async (req, res) => {
 
     return res.json({
       stations,
-      selected: scope.map((row) => ({ ngoId: row.ngo_id, station: row.station })),
+      selected: scope.map((row) => ({
+        ngoId: row.ngo_id,
+        station: row.station,
+        alwaysReply: row.always_reply === true,
+      })),
       configured: scope.length > 0,
     });
   } catch (error) {
@@ -224,7 +192,11 @@ router.put('/:pluginId/:sessionId', requireAdmin, async (req, res) => {
     const station = String(row?.station || '').trim();
     const ngoId = String(row?.ngoId || '').trim() || null;
     if (!station) continue;
-    wanted.set(`${ngoId || ''}${PAIR}${station}`, { ngoId, station });
+    wanted.set(`${ngoId || ''}${PAIR}${station}`, {
+      ngoId,
+      station,
+      alwaysReply: row?.alwaysReply === true,
+    });
   }
 
   try {
@@ -254,13 +226,14 @@ router.put('/:pluginId/:sessionId', requireAdmin, async (req, res) => {
           session_id: sessionId,
           ngo_id: row.ngoId,
           station: row.station,
+          always_reply: row.alwaysReply === true,
         })),
       );
     }
 
     let guard = null;
     if (pluginId === 'ai-responder') {
-      guard = await injectGuardConfig();
+      guard = await injectPluginRuntimeConfig();
     }
 
     return res.json({

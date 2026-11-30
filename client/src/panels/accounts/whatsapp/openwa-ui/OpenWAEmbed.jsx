@@ -93,6 +93,7 @@ export default function OpenWAEmbed({ page = 'chats', onNavigate, fro = false, l
                   <Dashboard
                     onViewSession={() => onNavigate?.('sessions')}
                     onViewLogs={() => onNavigate?.('logs')}
+                    onViewLeads={() => onNavigate?.('leads')}
                   />
                 ) : page === 'sessions' ? (
                   <Sessions />

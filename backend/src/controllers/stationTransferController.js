@@ -4,6 +4,60 @@ import { getUserNgoIds, bustStationCache } from './ngoAdminController.js';
 import { invalidateFroCaches } from './froController.js';
 
 const FILTERS = new Set(['all', 'premium', 'high', 'medium', 'low', 'below']);
+const FREQUENCY_FILTERS = new Set([
+  'all', 'one_time', 'monthly', 'two_month', 'quarterly',
+  'half_yearly', 'yearly', 'more_than_yearly', 'no_donation', 'not_available',
+]);
+const FREQUENCY_LABELS = {
+  one_time: 'One-Time Donor',
+  monthly: '1 Month Donor',
+  two_month: '2 Month Donor',
+  quarterly: 'Quarterly Donor (3 Months)',
+  half_yearly: 'Half-Yearly Donor (6 Months)',
+  yearly: 'Yearly Donor (12 Months)',
+  more_than_yearly: 'More Than Yearly',
+  no_donation: 'No Donation',
+  not_available: 'Not Available',
+};
+const FREQUENCY_KEYS = Object.fromEntries(
+  Object.entries(FREQUENCY_LABELS).map(([key, label]) => [label, key]),
+);
+
+const frequencyLabel = (count, firstDate, lastDate) => {
+  const n = Number(count) || 0;
+  if (n === 0) return 'No Donation';
+  if (n === 1) return 'One-Time Donor';
+  const first = firstDate ? new Date(firstDate) : null;
+  const last = lastDate ? new Date(lastDate) : null;
+  if (!first || !last || Number.isNaN(first.getTime()) || Number.isNaN(last.getTime()) || last < first) {
+    return 'Not Available';
+  }
+  const gapMonths = (last - first) / 86400000 / 30.4375 / (n - 1);
+  const rounded = Math.max(1, Math.round(gapMonths));
+  if (rounded >= 13) return 'More Than Yearly';
+  if (rounded === 3) return 'Quarterly Donor (3 Months)';
+  if (rounded === 6) return 'Half-Yearly Donor (6 Months)';
+  if (rounded === 12) return 'Yearly Donor (12 Months)';
+  return `${rounded} Month Donor`;
+};
+
+const decorateFrequency = (rows) => rows.map(r => ({
+  ...r,
+  frequency_label: frequencyLabel(r.cnt, r.first_date, r.last_date),
+}));
+
+const applyFrequency = (rows, frequency) => (
+  frequency === 'all' ? rows : rows.filter(r => r.frequency_label === FREQUENCY_LABELS[frequency])
+);
+
+const frequencyCounts = (rows) => {
+  const counts = { all: rows.length };
+  for (const r of rows) {
+    const key = FREQUENCY_KEYS[r.frequency_label] || 'not_available';
+    counts[key] = (counts[key] || 0) + 1;
+  }
+  return counts;
+};
 const parseList = (v) => [...new Set(
   String(Array.isArray(v) ? v.join(',') : v ?? '')
     .split(',').map(s => s.trim()).filter(Boolean),
@@ -37,7 +91,9 @@ const STATION_LEADS_SQL = `
   rec AS (
     SELECT r.donor_id,
            count(*)::int AS cnt,
-           sum(r.amount)::numeric AS total
+           sum(r.amount)::numeric AS total,
+           min(r.receipt_date) AS first_date,
+           max(r.receipt_date) AS last_date
       FROM receipts r
      WHERE r.project_id = $3
        AND r.donor_id IS NOT NULL
@@ -60,6 +116,9 @@ const STATION_LEADS_SQL = `
   ),
   cat AS (
     SELECT s.*,
+           COALESCE(rec.cnt, 0) AS cnt,
+           rec.first_date,
+           rec.last_date,
            CASE
              WHEN COALESCE(rec.cnt, 0) = 0 OR COALESCE(rec.total, 0) <= 0 THEN 'below'
              WHEN rec.total / rec.cnt >= 5000 THEN 'premium'
@@ -91,7 +150,7 @@ const STATION_LEADS_SQL = `
       LEFT JOIN rec ON rec.donor_id = s.donor_id
       LEFT JOIN bsct_rec ON bsct_rec.donor_id = s.donor_id
   )
-  SELECT c.assignment_id, c.donor_id, c.status, c.fro_worker_id, c.category, c.bsct_category, c.at_target,
+  SELECT c.assignment_id, c.donor_id, c.status, c.fro_worker_id, c.cnt, c.first_date, c.last_date, c.category, c.bsct_category, c.at_target,
          d.name, d.mobile_number
     FROM cat c
     JOIN donor_profiles d ON d.id = c.donor_id
@@ -110,7 +169,9 @@ const MULTI_STATION_LEADS_SQL = `
   rec AS (
     SELECT r.donor_id,
            count(*)::int AS cnt,
-           sum(r.amount)::numeric AS total
+           sum(r.amount)::numeric AS total,
+           min(r.receipt_date) AS first_date,
+           max(r.receipt_date) AS last_date
       FROM receipts r
      WHERE r.project_id = $5
        AND r.donor_id IS NOT NULL
@@ -133,6 +194,9 @@ const MULTI_STATION_LEADS_SQL = `
   ),
   cat AS (
     SELECT s.*,
+           COALESCE(rec.cnt, 0) AS cnt,
+           rec.first_date,
+           rec.last_date,
            CASE
              WHEN COALESCE(rec.cnt, 0) = 0 OR COALESCE(rec.total, 0) <= 0 THEN 'below'
              WHEN rec.total / rec.cnt >= 5000 THEN 'premium'
@@ -164,7 +228,7 @@ const MULTI_STATION_LEADS_SQL = `
       LEFT JOIN rec ON rec.donor_id = s.donor_id
       LEFT JOIN bsct_rec ON bsct_rec.donor_id = s.donor_id
   )
-  SELECT c.assignment_id, c.donor_id, c.status, c.fro_worker_id, c.source_station,
+  SELECT c.assignment_id, c.donor_id, c.status, c.fro_worker_id, c.cnt, c.first_date, c.last_date, c.source_station,
          c.category, c.bsct_category, c.at_target,
          d.name, d.mobile_number
     FROM cat c
@@ -195,13 +259,18 @@ export const previewStationTransfer = async (req, res) => {
     const target = targetList.join(', ') || null;
     const filter = String(req.query.filter || 'all').toLowerCase();
     const bsctFilter = String(req.query.bsct_filter || 'all').toLowerCase();
+    const frequency = String(req.query.frequency || 'all').toLowerCase();
     if (!station) return res.status(400).json({ message: 'Station required' });
     if (targetList.includes(station)) return res.status(400).json({ message: 'Target must differ from source' });
+    if (!FILTERS.has(filter) || !FILTERS.has(bsctFilter) || !FREQUENCY_FILTERS.has(frequency)) {
+      return res.status(400).json({ message: 'Invalid filter' });
+    }
 
-    const { rows } = await db._pool.query(STATION_LEADS_SQL, [
+    const { rows: rawRows } = await db._pool.query(STATION_LEADS_SQL, [
       station, ngo.id, String(ngo.code).toLowerCase(),
       targetList.length ? targetList : null,
     ]);
+    const rows = applyFrequency(decorateFrequency(rawRows), frequency);
     const { rows: targetFroRows } = await db._pool.query(
       `select station, fro_worker_id from fro_station_assignments
         where station = ANY($1::text[]) and ngo_id=$2`,
@@ -234,6 +303,8 @@ export const previewStationTransfer = async (req, res) => {
       target_fros: targetFros,
       filter,
       bsct_filter: bsctFilter,
+      frequency,
+      frequency_counts: frequencyCounts(rows),
       cross_ngo: crossNgo,
       counts,
       bsct_counts: bsctCounts,
@@ -263,9 +334,11 @@ export const transferStationLeads = async (req, res) => {
     )].filter(t => t !== source);
     const filter = String(req.body?.filter || 'all').toLowerCase();
     const bsctFilter = String(req.body?.bsct_filter || 'all').toLowerCase();
+    const frequency = String(req.body?.frequency || 'all').toLowerCase();
     if (!source || targetList.length === 0) return res.status(400).json({ message: 'Source and at least one target station required' });
     if (!FILTERS.has(filter)) return res.status(400).json({ message: 'Invalid filter' });
     if (!FILTERS.has(bsctFilter)) return res.status(400).json({ message: 'Invalid BSCT filter' });
+    if (!FREQUENCY_FILTERS.has(frequency)) return res.status(400).json({ message: 'Invalid frequency filter' });
 
     const assignedBy = await resolveUserUuid(req.user);
     const { rows: targetFros } = await db._pool.query(
@@ -286,10 +359,11 @@ export const transferStationLeads = async (req, res) => {
         FOR UPDATE`,
       [source, ngo.id],
     );
-    const { rows: allRows } = await client.query(
+    const { rows: rawRows } = await client.query(
       STATION_LEADS_SQL,
       [source, ngo.id, String(ngo.code).toLowerCase(), targetList],
     );
+    const allRows = applyFrequency(decorateFrequency(rawRows), frequency);
     const matched = filter === 'all' ? allRows : allRows.filter(r => r.category === filter);
     const crossNgo = String(ngo.code).toUpperCase() !== 'BSCT';
     const bsctMatched = crossNgo && bsctFilter !== 'all'
@@ -334,9 +408,9 @@ export const transferStationLeads = async (req, res) => {
     const transferId = crypto.randomUUID();
     await client.query(
       `INSERT INTO station_lead_transfers
-         (id, ngo_id, source_station, target_station, filter_key, bsct_filter_key, donor_count, status, created_by)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,'active',$8)`,
-      [transferId, ngo.id, source, targetLabel, filter, crossNgo ? bsctFilter : 'all', rows.length, assignedBy],
+         (id, ngo_id, source_station, target_station, filter_key, bsct_filter_key, frequency_filter_key, donor_count, status, created_by)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'active',$9)`,
+      [transferId, ngo.id, source, targetLabel, filter, crossNgo ? bsctFilter : 'all', frequency, rows.length, assignedBy],
     );
 
     const distribution = [];
@@ -395,6 +469,7 @@ export const transferStationLeads = async (req, res) => {
       distribution,
       filter,
       bsct_filter: crossNgo ? bsctFilter : 'all',
+      frequency,
     });
   } catch (e) {
     await client.query('ROLLBACK').catch(() => {});
@@ -550,10 +625,15 @@ export const previewMultiStationTransfer = async (req, res) => {
     const targets = parseList(req.query.target_stations).filter(t => !sources.includes(t));
     const filter = String(req.query.filter || 'all').toLowerCase();
     const bsctFilter = String(req.query.bsct_filter || 'all').toLowerCase();
+    const frequency = String(req.query.frequency || 'all').toLowerCase();
+    if (!FILTERS.has(filter) || !FILTERS.has(bsctFilter) || !FREQUENCY_FILTERS.has(frequency)) {
+      return res.status(400).json({ message: 'Invalid filter' });
+    }
 
-    const { rows } = await db._pool.query(MULTI_STATION_LEADS_SQL, [
+    const { rows: rawRows } = await db._pool.query(MULTI_STATION_LEADS_SQL, [
       sources, ngo.id, ngo.id, targets.length ? targets : null, String(ngo.code).toLowerCase(),
     ]);
+    const rows = applyFrequency(decorateFrequency(rawRows), frequency);
     const { rows: targetFroRows } = await db._pool.query(
       `select station, fro_worker_id from fro_station_assignments
         where station = ANY($1::text[]) and ngo_id=$2`,
@@ -583,6 +663,8 @@ export const previewMultiStationTransfer = async (req, res) => {
       ngo_code: ngo.code,
       filter,
       bsct_filter: bsctFilter,
+      frequency,
+      frequency_counts: frequencyCounts(rows),
       cross_ngo: crossNgo,
       counts,
       bsct_counts: bsctCounts,
@@ -606,10 +688,12 @@ export const transferMultiStationLeads = async (req, res) => {
     const targets = parseList(req.body?.target_stations).filter(t => !sources.includes(t));
     const filter = String(req.body?.filter || 'all').toLowerCase();
     const bsctFilter = String(req.body?.bsct_filter || 'all').toLowerCase();
+    const frequency = String(req.body?.frequency || 'all').toLowerCase();
     if (sources.length === 0) return res.status(400).json({ message: 'Select at least one source station' });
     if (targets.length === 0) return res.status(400).json({ message: 'Select at least one target station' });
     if (!FILTERS.has(filter)) return res.status(400).json({ message: 'Invalid filter' });
     if (!FILTERS.has(bsctFilter)) return res.status(400).json({ message: 'Invalid BSCT filter' });
+    if (!FREQUENCY_FILTERS.has(frequency)) return res.status(400).json({ message: 'Invalid frequency filter' });
 
     const assignedBy = await resolveUserUuid(req.user);
     const { rows: targetFros } = await db._pool.query(
@@ -627,9 +711,10 @@ export const transferMultiStationLeads = async (req, res) => {
         FOR UPDATE`,
       [sources, ngo.id],
     );
-    const { rows: allRows } = await client.query(MULTI_STATION_LEADS_SQL, [
+    const { rows: rawRows } = await client.query(MULTI_STATION_LEADS_SQL, [
       sources, ngo.id, ngo.id, targets, String(ngo.code).toLowerCase(),
     ]);
+    const allRows = applyFrequency(decorateFrequency(rawRows), frequency);
     const matched = filter === 'all' ? allRows : allRows.filter(r => r.category === filter);
     const crossNgo = String(ngo.code).toUpperCase() !== 'BSCT';
     const bsctMatched = crossNgo && bsctFilter !== 'all'
@@ -663,9 +748,9 @@ export const transferMultiStationLeads = async (req, res) => {
     const transferId = crypto.randomUUID();
     await client.query(
       `INSERT INTO station_lead_transfers
-         (id, ngo_id, source_station, target_station, filter_key, bsct_filter_key, donor_count, status, created_by)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,'active',$8)`,
-      [transferId, ngo.id, sources.join(', '), targets.join(', '), filter, crossNgo ? bsctFilter : 'all', rows.length, assignedBy],
+         (id, ngo_id, source_station, target_station, filter_key, bsct_filter_key, frequency_filter_key, donor_count, status, created_by)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'active',$9)`,
+      [transferId, ngo.id, sources.join(', '), targets.join(', '), filter, crossNgo ? bsctFilter : 'all', frequency, rows.length, assignedBy],
     );
 
     const distribution = [];
@@ -721,6 +806,7 @@ export const transferMultiStationLeads = async (req, res) => {
       distribution,
       filter,
       bsct_filter: crossNgo ? bsctFilter : 'all',
+      frequency,
     });
   } catch (e) {
     await client.query('ROLLBACK').catch(() => {});

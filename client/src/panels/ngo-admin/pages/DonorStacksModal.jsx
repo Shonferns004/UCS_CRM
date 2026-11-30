@@ -125,6 +125,19 @@ function sortStacks(list) {
   });
 }
 
+const DONATION_CATEGORY_META = {
+  premium: { label: 'Premium', range: '₹5,000+', color: '#7c3aed', bg: '#f5f3ff', border: '#ddd6fe' },
+  high: { label: 'High Value', range: '₹2,000–4,999', color: '#2563eb', bg: '#eff6ff', border: '#bfdbfe' },
+  medium: { label: 'Medium', range: '₹500–1,999', color: '#15803d', bg: '#f0fdf4', border: '#bbf7d0' },
+  low: { label: 'Low Value', range: '₹251–499', color: '#b45309', bg: '#fffbeb', border: '#fde68a' },
+  below: { label: 'Below Low', range: '₹0–250', color: '#64748b', bg: '#f8fafc', border: '#e2e8f0' },
+};
+const DONATION_CATEGORY_ORDER = ['premium', 'high', 'medium', 'low', 'below'];
+const donorCategory = (donor) => donor?.value_category || 'below';
+const donorIdOf = (donor) => donor?.donor_id || donor?.id;
+const money = (value) => Number(value || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 });
+const isStackGrant = (grant) => String(grant?.reason_note || '').trim().startsWith('Stack:');
+
 function formatHistoryDate(value) {
   if (!value) return '—';
   const d = new Date(value);
@@ -148,6 +161,8 @@ export default function DonorStacksModal({ target, froWorkers = [], onClose, onG
   const [selectedStackId, setSelectedStackId] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [listFilter, setListFilter] = useState('all'); // all | pending | dispositioned
+  const [categoryFilters, setCategoryFilters] = useState([]);
+  const [splitStackIds, setSplitStackIds] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -216,6 +231,10 @@ export default function DonorStacksModal({ target, froWorkers = [], onClose, onG
   useEffect(() => { if (station) loadAll(); }, [station, ngoId]);
   useEffect(() => { if (!ngoId) setError('No NGO linked to this station. Select an NGO first.'); }, [ngoId]);
 
+  useEffect(() => {
+    setSplitStackIds(prev => prev.filter(id => stacks.some(st => String(st.id) === String(id))));
+  }, [stacks]);
+
   // Load this station's stack switch. Defaults to OFF until the read answers.
   useEffect(() => {
     let alive = true;
@@ -249,22 +268,45 @@ export default function DonorStacksModal({ target, froWorkers = [], onClose, onG
       : 'Stack assignments are OFF — donors stay with the FRO they are assigned to.');
   };
 
-  const currentDonors = donors.filter(d => {
-    const isStacked = !!stackedDonorMap[d.donor_id || d.id];
-    const isPending = d.status === 'pending' || d.status === null || d.status === '';
-    if (listFilter === 'unstacked' && isStacked) return false;
-    if (listFilter === 'dispositioned' && (isPending || isStacked)) return false;
-    if (!searchQuery.trim()) return true;
-    const q = searchQuery.toLowerCase();
-    return (d.name || d.donor_name || '').toLowerCase().includes(q) || (d.mobile_number || d.donor_mobile || '').includes(q);
-  });
+  const baseFilteredDonors = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return donors.filter(d => {
+      const isStacked = !!stackedDonorMap[donorIdOf(d)];
+      const isPending = d.status === 'pending' || d.status === null || d.status === '';
+      if (listFilter === 'unstacked' && isStacked) return false;
+      if (listFilter === 'dispositioned' && (isPending || isStacked)) return false;
+      if (!q) return true;
+      return (d.name || d.donor_name || '').toLowerCase().includes(q)
+        || (d.mobile_number || d.donor_mobile || '').includes(q);
+    });
+  }, [donors, stackedDonorMap, listFilter, searchQuery]);
+
+  const currentDonors = useMemo(
+    () => baseFilteredDonors.filter(d => categoryFilters.length === 0 || categoryFilters.includes(donorCategory(d))),
+    [baseFilteredDonors, categoryFilters],
+  );
+
+  const categoryCounts = useMemo(() => {
+    const counts = Object.fromEntries(DONATION_CATEGORY_ORDER.map(key => [key, 0]));
+    for (const donor of baseFilteredDonors) {
+      if (stackedDonorMap[donorIdOf(donor)]) continue;
+      const key = donorCategory(donor);
+      if (counts[key] != null) counts[key] += 1;
+    }
+    return counts;
+  }, [baseFilteredDonors, stackedDonorMap]);
+
+  const matchingDonors = currentDonors.filter(d => !stackedDonorMap[donorIdOf(d)]);
+  const selectedStack = stacks.find(st => String(st.id) === String(selectedStackId));
+  const splitTargetStacks = orderedStacks.filter(st => splitStackIds.some(id => String(id) === String(st.id)));
 
   const inStacks = stacks.reduce((s, st) => s + (st.member_count || 0), 0);
   const total = donors.length;
   const remaining = total - inStacks;
+  const manualTempGrants = tempGrants.filter(g => !isStackGrant(g));
 
   const toggleSelect = (donor) => {
-    const id = donor.donor_id || donor.id;
+    const id = donorIdOf(donor);
     setSelected(prev => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id); else next.add(id);
@@ -273,61 +315,128 @@ export default function DonorStacksModal({ target, froWorkers = [], onClose, onG
   };
 
   const toggleAll = () => {
-    if (selected.size === currentDonors.length) setSelected(new Set());
-    else setSelected(new Set(currentDonors.map(d => d.donor_id || d.id)));
+    const ids = matchingDonors.map(donorIdOf);
+    const allSelected = ids.length > 0 && ids.every(id => selected.has(id));
+    setSelected(allSelected ? new Set() : new Set(ids));
+  };
+
+  const toggleCategory = (key) => {
+    setCategoryFilters(prev => prev.includes(key) ? prev.filter(k => k !== key) : [...prev, key]);
+    setSelected(new Set());
+  };
+
+  const toggleSplitStack = (stackId) => {
+    setSplitStackIds(prev => prev.some(id => String(id) === String(stackId))
+      ? prev.filter(id => String(id) !== String(stackId))
+      : [...prev, stackId]);
+  };
+
+  const addDonorsToStack = async (donorIds, stackId, { animate = false } = {}) => {
+    const ids = [...new Set((donorIds || []).map(Number).filter(Number.isInteger))];
+    if (ids.length === 0) { setError('Select at least one donor'); return false; }
+    const stack = stacks.find(st => String(st.id) === String(stackId));
+    if (!stack) { setError('Select a stack first (or create one via "+ New empty stack")'); return false; }
+
+    if (animate) {
+      const rows = [...document.querySelectorAll('#donorList .donor-row')].filter(r => r.querySelector('input')?.checked);
+      rows.forEach(r => r.classList.add('removing'));
+      const targetEl = document.querySelector(`[data-stack-id="${stackId}"]`);
+      if (targetEl) {
+        rows.forEach(r => {
+          const rect = r.getBoundingClientRect();
+          const tok = document.createElement('div');
+          tok.className = 'flying-card';
+          tok.textContent = r.querySelector('.name')?.textContent || '';
+          tok.style.left = rect.left + 'px';
+          tok.style.top = rect.top + 'px';
+          tok.style.opacity = '1';
+          document.body.appendChild(tok);
+          const srect = targetEl.getBoundingClientRect();
+          requestAnimationFrame(() => {
+            tok.style.left = (srect.left + srect.width / 2 - 40) + 'px';
+            tok.style.top = (srect.top + srect.height / 2 - 10) + 'px';
+            tok.style.opacity = '0.3';
+            tok.style.transform = 'scale(0.6)';
+          });
+          setTimeout(() => tok.remove(), 600);
+        });
+      }
+    }
+
+    setBusy(true);
+    setError(null);
+    setStacks(prev => prev.map(st => String(st.id) === String(stackId)
+      ? { ...st, member_count: (st.member_count || 0) + ids.length }
+      : st));
+    try {
+      const result = await apiPost(`/ngo-admin/stacks/${stackId}/members`, { donor_ids: ids });
+      const added = Number(result?.added ?? ids.length);
+      const skipped = Number(result?.skipped ?? (ids.length - added));
+      setCountMsg(added > 0
+        ? `Added ${added} donor${added === 1 ? '' : 's'} to ${stack.name}${skipped > 0 ? ` · ${skipped} already stacked` : ''}`
+        : (ids.length === 1
+          ? 'No new donors added — the selected donor is already stacked.'
+          : `No new donors added — all ${ids.length} selected donors are already stacked.`));
+      await loadAll();
+      setSelected(prev => new Set([...prev].filter(id => !ids.includes(id))));
+      return true;
+    } catch (e) {
+      console.error('addToStack failed:', e);
+      setError(e?.message || 'Failed to add donors to stack');
+      await loadAll().catch(() => {});
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const addMatchingToStack = async () => {
+    if (!selectedStackId) { setError('Select a stack first'); return; }
+    if (matchingDonors.length === 0) { setError('No unstacked donors match the current filters'); return; }
+    const label = categoryFilters.length > 0
+      ? categoryFilters.map(key => DONATION_CATEGORY_META[key]?.label).filter(Boolean).join(' + ')
+      : 'All categories';
+    const ok = window.confirm(`Add ${matchingDonors.length} unstacked donor${matchingDonors.length === 1 ? '' : 's'} (${label}) to ${selectedStack?.name || 'the selected stack'}?`);
+    if (!ok) return;
+    await addDonorsToStack(matchingDonors.map(donorIdOf), selectedStackId);
+  };
+
+  const splitMatchingAcrossStacks = async () => {
+    if (splitTargetStacks.length < 2) { setError('Create at least two stacks to split donors'); return; }
+    if (matchingDonors.length === 0) { setError('No unstacked donors match the current filters'); return; }
+    const categoryLabel = categoryFilters.length > 0
+      ? categoryFilters.map(key => DONATION_CATEGORY_META[key]?.label).filter(Boolean).join(' + ')
+      : 'All categories';
+    const stackLabel = splitTargetStacks.map(st => st.name).join(', ');
+    const ok = window.confirm(`Split ${matchingDonors.length} unstacked donor${matchingDonors.length === 1 ? '' : 's'} (${categoryLabel}) evenly across ${stackLabel}?`);
+    if (!ok) return;
+
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await apiPost('/ngo-admin/stacks/split-members', {
+        stack_ids: splitTargetStacks.map(st => st.id),
+        donor_ids: matchingDonors.map(donorIdOf),
+      });
+      const parts = (result?.distribution || [])
+        .map(row => `${row.name}: ${Number(row.count || 0).toLocaleString('en-IN')}`)
+        .join(' · ');
+      const skipped = Number(result?.skipped || 0);
+      setCountMsg(`Split ${Number(result?.added || 0).toLocaleString('en-IN')} donors${skipped > 0 ? ` · ${skipped} already stacked` : ''}${parts ? ` · ${parts}` : ''}`);
+      await loadAll();
+      setSelected(new Set());
+    } catch (e) {
+      console.error('splitMatchingAcrossStacks failed:', e);
+      setError(e?.message || 'Failed to split donors across stacks');
+      await loadAll().catch(() => {});
+    } finally {
+      setBusy(false);
+    }
   };
 
   const addToStack = async () => {
-    if (selected.size === 0) { setError('Select at least one donor'); return; }
-    const n = selected.size;
-    const rows = [...document.querySelectorAll('#donorList .donor-row')].filter(r => r.querySelector('input')?.checked);
-    rows.forEach(r => r.classList.add('removing'));
-    const stackSelect = document.getElementById('stackSelect');
-    const targetStackId = stackSelect?.value || (stacks.length > 0 ? stacks[0].id : null);
-    const targetEl = targetStackId ? document.querySelector(`[data-stack-id="${targetStackId}"]`) : document.querySelector('.stack');
-    if (targetEl) {
-      rows.forEach(r => {
-        const rect = r.getBoundingClientRect();
-        const tok = document.createElement('div');
-        tok.className = 'flying-card';
-        tok.textContent = r.querySelector('.name')?.textContent || '';
-        tok.style.left = rect.left + 'px';
-        tok.style.top = rect.top + 'px';
-        tok.style.opacity = '1';
-        document.body.appendChild(tok);
-        const srect = targetEl.getBoundingClientRect();
-        requestAnimationFrame(() => {
-          tok.style.left = (srect.left + srect.width/2 - 40) + 'px';
-          tok.style.top = (srect.top + srect.height/2 - 10) + 'px';
-          tok.style.opacity = '0.3';
-          tok.style.transform = 'scale(0.6)';
-        });
-        setTimeout(() => tok.remove(), 600);
-      });
-    }
-    let stackId = selectedStackId;
-    // Optimistic: bump stack count immediately
-    if (stackId) {
-      setStacks(prev => prev.map(st => st.id === stackId ? { ...st, member_count: (st.member_count || 0) + n } : st));
-    }
-    setBusy(true);
-    try {
-      if (!stackId) {
-        setError('Select a stack first (or create one via "+ New empty stack" in Stacks tab)');
-        setBusy(false);
-        return;
-      }
-      await apiPost(`/ngo-admin/stacks/${stackId}/members`, { donor_ids: [...selected] });
-      setCountMsg(`Added ${n} donors to stack`);
-      // Pulse the target stack box (visual feedback).
-      if (targetEl) { targetEl.classList.add('zuup'); setTimeout(() => targetEl.classList.remove('zuup'), 500); }
-
-      // Wait for flying-card animation to finish, then refresh data via React state
-      // (no DOM manipulation — React handles count bar + stack counts).
-      await loadAll();
-      setSelected(new Set());
-    } catch (e) { console.error('addToStack failed:', e); setError(e?.message || 'Failed'); }
-    finally { setBusy(false); }
+    if (!selectedStackId) { setError('Select a stack first (or create one via "+ New empty stack")'); return; }
+    await addDonorsToStack([...selected], selectedStackId, { animate: true });
   };
 
   const removeStack = async (stackId) => {
@@ -504,38 +613,108 @@ export default function DonorStacksModal({ target, froWorkers = [], onClose, onG
                 </select>
                 {stacksEnabled && (
                   <>
-                    <button onClick={toggleAll} style={{ padding:'6px 10px', borderRadius:6, border:'1px solid #e5e7eb', background:'#fff', fontSize:11, cursor:'pointer' }}>
-                      {selected.size === currentDonors.length ? 'Deselect all' : 'Select all'}
+                    <button onClick={toggleAll} disabled={matchingDonors.length === 0} style={{ padding:'6px 10px', borderRadius:6, border:'1px solid #e5e7eb', background:'#fff', fontSize:11, cursor: matchingDonors.length === 0 ? 'not-allowed' : 'pointer' }}>
+                      {matchingDonors.length > 0 && matchingDonors.every(d => selected.has(donorIdOf(d))) ? 'Deselect all' : 'Select all'}
                     </button>
-                    <select value={selectedStackId} onChange={e => setSelectedStackId(e.target.value)} style={{ padding:'6px 10px', borderRadius:6, border:'1px solid #e5e7eb', fontSize:11 }}>
+                    <select id="stackSelect" value={selectedStackId} onChange={e => setSelectedStackId(e.target.value)} style={{ padding:'6px 10px', borderRadius:6, border:'1px solid #e5e7eb', fontSize:11 }}>
                       <option value="">Select stack…</option>
                       {orderedStacks.map(st => <option key={st.id} value={st.id}>{st.name} ({st.member_count || 0})</option>)}
                     </select>
                   </>
                 )}
                 </div>
+
+                {stacksEnabled && (
+                  <div style={{ marginBottom:10, padding:'9px 10px', border:'1px solid #e5e7eb', borderRadius:8, background:'#f8fafc' }}>
+                    <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', gap:8, marginBottom:7 }}>
+                      <div style={{ fontSize:11, fontWeight:700, color:'#334155' }}>Donor category</div>
+                      {categoryFilters.length > 0 && (
+                        <button type="button" onClick={() => { setCategoryFilters([]); setSelected(new Set()); }} style={{ border:'none', background:'transparent', color:'#2563eb', fontSize:10.5, cursor:'pointer', padding:0 }}>Clear categories</button>
+                      )}
+                    </div>
+                    <div style={{ display:'flex', flexWrap:'wrap', gap:6 }}>
+                      {DONATION_CATEGORY_ORDER.map(key => {
+                        const meta = DONATION_CATEGORY_META[key];
+                        const active = categoryFilters.includes(key);
+                        return (
+                          <button key={key} type="button" onClick={() => toggleCategory(key)} aria-pressed={active}
+                            title={`${meta.label}: average donation ${meta.range}`}
+                            style={{ padding:'4px 8px', borderRadius:999, border:`1px solid ${active ? meta.color : meta.border}`, background:active ? meta.bg : '#fff', color:active ? meta.color : '#475569', fontSize:10.5, fontWeight:active ? 700 : 600, cursor:'pointer' }}>
+                            {meta.label} ({categoryCounts[key] || 0})
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div style={{ display:'flex', alignItems:'center', justifyContent:'space-between', gap:8, marginTop:9 }}>
+                      <span style={{ fontSize:10.5, color:'#64748b' }}>
+                        {matchingDonors.length} unstacked match{matchingDonors.length === 1 ? '' : 'es'}
+                        {categoryFilters.length > 1 ? ' · multiple categories selected' : ''}
+                        {!selectedStackId ? ' · choose a stack to add' : ' · one stack per donor'}
+                      </span>
+                      <button type="button" onClick={addMatchingToStack} disabled={busy || !selectedStackId || matchingDonors.length === 0}
+                        style={{ padding:'6px 10px', borderRadius:6, border:`1px solid ${busy || !selectedStackId || matchingDonors.length === 0 ? '#cbd5e1' : '#2563eb'}`, background:busy || !selectedStackId || matchingDonors.length === 0 ? '#e2e8f0' : '#2563eb', color:busy || !selectedStackId || matchingDonors.length === 0 ? '#475569' : '#fff', fontSize:11, fontWeight:600, cursor:busy || !selectedStackId || matchingDonors.length === 0 ? 'not-allowed' : 'pointer', whiteSpace:'nowrap' }}>
+                        {busy ? 'Adding…' : `Add ${matchingDonors.length} matching`}
+                      </button>
+                    </div>
+                    {orderedStacks.length >= 2 && (
+                      <div style={{ display:'flex', alignItems:'center', gap:6, flexWrap:'wrap', marginTop:8, paddingTop:8, borderTop:'1px dashed #dbe3ec' }}>
+                        <span style={{ fontSize:10.5, color:'#475569' }}>
+                          Tick 2+ stacks on the right to split evenly
+                        </span>
+                        <button type="button" onClick={() => setSplitStackIds(orderedStacks.map(st => st.id))} disabled={busy}
+                          style={{ border:'none', background:'transparent', color:'#0f766e', fontSize:10.5, fontWeight:600, cursor:busy ? 'not-allowed' : 'pointer', padding:0 }}>
+                          Select all
+                        </button>
+                        {splitTargetStacks.length > 0 && (
+                          <button type="button" onClick={() => setSplitStackIds([])} disabled={busy}
+                            style={{ border:'none', background:'transparent', color:'#64748b', fontSize:10.5, cursor:busy ? 'not-allowed' : 'pointer', padding:0 }}>
+                            Clear
+                          </button>
+                        )}
+                        <button type="button" onClick={splitMatchingAcrossStacks} disabled={busy || matchingDonors.length === 0 || splitTargetStacks.length < 2}
+                          title={splitTargetStacks.map(st => st.name).join(' + ')}
+                          style={{ padding:'6px 10px', borderRadius:6, border:`1px solid ${busy || matchingDonors.length === 0 || splitTargetStacks.length < 2 ? '#cbd5e1' : '#0f766e'}`, background:busy || matchingDonors.length === 0 || splitTargetStacks.length < 2 ? '#e2e8f0' : '#0f766e', color:busy || matchingDonors.length === 0 || splitTargetStacks.length < 2 ? '#475569' : '#fff', fontSize:11, fontWeight:600, cursor:busy || matchingDonors.length === 0 || splitTargetStacks.length < 2 ? 'not-allowed' : 'pointer', whiteSpace:'nowrap' }}>
+                          Split {matchingDonors.length} into {splitTargetStacks.length || 0} stacks
+                        </button>
+                        {splitTargetStacks.length > 0 && (
+                          <span style={{ fontSize:10, color:'#64748b', minWidth:0, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>
+                            {splitTargetStacks.map(st => st.name).join(' + ')}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 <div id="donorList" style={{ border:'1px solid #e5e7eb', borderRadius:8, maxHeight:420, overflow:'auto' }}>
                   {currentDonors.length === 0 ? (
-                    <div style={{ padding:24, textAlign:'center', color:'#64748b' }}>No donors</div>
+                    <div style={{ padding:24, textAlign:'center', color:'#64748b' }}>
+                      {categoryFilters.length > 0 || searchQuery.trim() || listFilter !== 'all'
+                        ? 'No donors match these filters.'
+                        : 'No donors are assigned to this station.'}
+                    </div>
                   ) : currentDonors.map(d => {
-                    const stackedIn = stacksEnabled ? stackedDonorMap[d.donor_id || d.id] : null;
+                    const id = donorIdOf(d);
+                    const stackedIn = stacksEnabled ? stackedDonorMap[id] : null;
+                    const category = DONATION_CATEGORY_META[donorCategory(d)] || DONATION_CATEGORY_META.below;
                     return (
-                    <div key={d.id} className="donor-row" style={{ display:'flex', alignItems:'center', gap:10, padding:'8px 12px', borderBottom:'1px solid #f1f5f9', fontSize:12.5, opacity: stackedIn ? 0.45 : 1, background: stackedIn ? '#f1f5f9' : 'transparent' }}>
+                    <div key={d.id} className="donor-row" style={{ display:'flex', alignItems:'center', gap:10, padding:'8px 12px', borderBottom:'1px solid #f1f5f9', fontSize:12.5, opacity: stackedIn ? 0.55 : 1, background: stackedIn ? '#f1f5f9' : 'transparent' }}>
                       {stacksEnabled && (
-                        <input type="checkbox" disabled={!!stackedIn} checked={selected.has(d.donor_id || d.id)} onChange={() => toggleSelect(d)} />
+                        <input type="checkbox" disabled={!!stackedIn} checked={selected.has(id)} onChange={() => toggleSelect(d)} />
                       )}
-                      <span style={{ flex:1, fontWeight:500, opacity: stackedIn ? 0.5 : 1 }}>{d.name || d.donor_name}</span>
-                      <span style={{ color:'#64748b', fontSize:11 }}>{d.station} · {d.status}</span>
-                      {stackedIn && <span style={{ fontSize:10, padding:'1px 6px', borderRadius:4, background:'#bbf7d0', color:'#166534', fontWeight:600 }}>in {stackedIn}</span>}
-                      <span style={{ fontSize:10, padding:'1px 6px', borderRadius:4, background: d.batch_type === 'high_tier' ? '#fef3c7' : '#e2e8f0', color: d.batch_type === 'high_tier' ? '#92400e' : '#334155' }}>
-                        {d.batch_type || 'normal'}
+                      <span className="name" style={{ flex:1, minWidth:0, fontWeight:500, opacity: stackedIn ? 0.5 : 1, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap' }}>{d.name || d.donor_name}</span>
+                      <span style={{ color:'#64748b', fontSize:11, whiteSpace:'nowrap' }}>{d.station} · {d.status}</span>
+                      <span title={`${category.label} · average donation ₹${money(d.avg_donation)}`} style={{ fontSize:10, padding:'1px 6px', borderRadius:4, background:category.bg, color:category.color, border:`1px solid ${category.border}`, fontWeight:700, whiteSpace:'nowrap' }}>
+                        {category.label}
                       </span>
+                      {stackedIn && <span style={{ fontSize:10, padding:'1px 6px', borderRadius:4, background:'#bbf7d0', color:'#166534', fontWeight:600, whiteSpace:'nowrap' }}>in {stackedIn}</span>}
+                      {d.batch_type === 'high_tier' && <span style={{ fontSize:10, padding:'1px 6px', borderRadius:4, background:'#fef3c7', color:'#92400e', whiteSpace:'nowrap' }}>HT</span>}
                     </div>
                     );
                   })}
                 </div>
                 <div style={{ fontSize:11, color:'#64748b', marginTop:6 }}>
-                  Showing {currentDonors.length} donors (all)
+                  Showing {currentDonors.length} of {total} donors
                 </div>
                 {/* Move button removed — functionality moved to middle arrow. */}
               </div>
@@ -561,6 +740,17 @@ export default function DonorStacksModal({ target, froWorkers = [], onClose, onG
                       <div key={st.id} data-stack-id={st.id} onClick={() => { setActiveStackId(st.id); setSelectedStackId(st.id); }}
                         className={`stack-row${active ? ' active' : ''}`}
                         style={{ display:'flex', alignItems:'center', gap:8, padding:'7px 9px', border: active ? '1px solid #86efac' : '1px solid #e5e7eb', borderRadius:8, background: active ? '#f0fdf4' : '#fff', cursor:'pointer', boxShadow: active ? '0 0 0 3px rgba(22,163,74,.10)' : undefined }}>
+                        {orderedStacks.length >= 2 && (
+                          <input
+                            type="checkbox"
+                            checked={splitStackIds.some(id => String(id) === String(st.id))}
+                            onClick={e => e.stopPropagation()}
+                            onChange={() => toggleSplitStack(st.id)}
+                            aria-label={`Include ${st.name} in even split`}
+                            title="Tick to include this stack in an even split"
+                            style={{ width:14, height:14, accentColor:'#0f766e', flexShrink:0 }}
+                          />
+                        )}
                         <div style={{ fontWeight:700, fontSize:12, color:'#0f172a', minWidth:58, whiteSpace:'nowrap' }}>{st.name}</div>
                         <div title={`${st.member_count || 0} donors in this stack`} style={{ fontSize:14, fontWeight:800, color:'#2563eb', minWidth:34, textAlign:'center', padding:'2px 5px', borderRadius:6, background: active ? '#fff' : '#f8fafc', border:'1px solid #eef2f7' }}>{st.member_count || 0}</div>
                         <SearchableSelect
@@ -596,7 +786,9 @@ export default function DonorStacksModal({ target, froWorkers = [], onClose, onG
                       // Optimistic update — don't wait for slow loadAll
                       const newStack = res?.stack || { id: res?.id, ngo_id: ngoId, station, name: `Stack ${nextNum}`, stack_type: 'normal', fro_worker_id: null, member_count: 0 };
                       setStacks(prev => sortStacks([...prev, newStack]));
-                      setCountMsg(`Created empty stack "Stack ${nextNum}"`);
+                      setSelectedStackId(newStack.id);
+                      setActiveStackId(newStack.id);
+                      setCountMsg(`Created empty stack "${newStack.name || `Stack ${nextNum}`}"`);
                     } catch (e) { console.error('create stack failed:', e); setError(e?.message || 'Failed to create stack'); }
                     finally { setBusy(false); }
                   }} className="new-stack-tile" style={{ display:'flex', alignItems:'center', justifyContent:'center', padding:10, border:'2px dashed #cbd5e1', borderRadius:8, background:'#f8fafc', color:'#64748b', fontSize:11.5, fontWeight:600, cursor:'pointer', minHeight:38 }}>
@@ -604,11 +796,11 @@ export default function DonorStacksModal({ target, froWorkers = [], onClose, onG
                   </div>
 
                   {/* Temp Access Grants (revoke from here) */}
-                  {tempGrants.length > 0 && (
+                  {manualTempGrants.length > 0 && (
                     <div style={{ marginTop:10, padding:'10px 12px', background:'#f8fafc', border:'1px solid #e5e7eb', borderRadius:8 }}>
-                      <div style={{ fontSize:11, fontWeight:700, color:'#64748b', marginBottom:6 }}>Temp Access Grants on {station} ({tempGrants.filter(g => g.status === 'ACTIVE' || g.status === 'SCHEDULED').length})</div>
+                      <div style={{ fontSize:11, fontWeight:700, color:'#64748b', marginBottom:6 }}>Temp Access Grants on {station} ({manualTempGrants.filter(g => g.status === 'ACTIVE' || g.status === 'SCHEDULED').length})</div>
                       <div style={{ display:'flex', flexWrap:'wrap', gap:6 }}>
-                        {tempGrants.filter(g => g.status === 'ACTIVE' || g.status === 'SCHEDULED').map(g => (
+                        {manualTempGrants.filter(g => g.status === 'ACTIVE' || g.status === 'SCHEDULED').map(g => (
                           <span key={g.id} style={{ display:'inline-flex', alignItems:'center', gap:4, padding:'3px 8px', borderRadius:6, background:'#eff6ff', border:'1px solid #bfdbfe', fontSize:10.5, fontWeight:600, color:'#1d4ed8' }}>
                             {g.working_fro_name || 'FRO'} · {g.scope_type === 'STATION_HIGH_TIER' ? 'HT' : g.scope_type === 'STATION_NORMAL' ? 'Normal' : 'All'}
                             {g.allowed_count ? ` · ${g.allowed_count}` : ''}
