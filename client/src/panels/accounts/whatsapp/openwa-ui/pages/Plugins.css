@@ -1991,3 +1991,25 @@
   color: var(--text-muted);
   cursor: pointer;
 }
+
+/* NGO selector for a library file, and the list filter. */
+.config-modal .ai-library-form select,
+.config-modal .ai-library-filter select {
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-white);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 13px;
+}
+
+.config-modal .ai-library-filter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 0 2px;
+  font-size: 12px;
+  color: var(--text-muted);
+}

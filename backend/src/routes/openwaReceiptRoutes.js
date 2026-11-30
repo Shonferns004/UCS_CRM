@@ -2,7 +2,7 @@ import { Router } from 'express';
 import crypto from 'crypto';
 import db from '../config/db.js';
 import { pluginGuardKey } from '../services/openwaPluginConfig.js';
-import { buildReceiptPdf, receiptFileName, formatAmount } from '../services/receiptPdf.js';
+import { buildReceiptPdfKit, receiptFileName, formatAmount } from '../services/receiptPdf.js';
 
 // Receipt-on-request for the AI responder. The plugin asks with the chat's own id; the
 // CRM resolves the phone from the chat registry and returns up to two PDFs (latest, or
@@ -47,8 +47,12 @@ async function chatPhone(numberId, chatId) {
       LIMIT 1`,
     [numberId, chatId],
   );
-  const direct = last10(rows[0]?.chat_phone || rows[0]?.chat_key);
+  const direct = last10(rows[0]?.chat_phone);
   if (/^\d{10}$/.test(direct)) return direct;
+  // A `chat_key` can be a WhatsApp LID (15 digits). Only a real phone-length key
+  // may be used as a phone; the LID mapping below is the correct fallback.
+  const keyDigits = String(rows[0]?.chat_key || '').replace(/[^0-9]/g, '');
+  if (/^\d{10,13}$/.test(keyDigits)) return last10(keyDigits);
 
   const { rows: alias } = await db._pool.query(
     'SELECT chat_key FROM whatsapp_chat_aliases WHERE number_id = $1 AND chat_id = $2 LIMIT 1',
@@ -95,10 +99,8 @@ router.post('/lookup', async (req, res) => {
   try {
     const numberId = await numberIdForSession(sessionId);
     const chatPhoneValue = await chatPhone(numberId, chatId);
-    // A number the customer typed is honoured only when it is this chat's own number or
-    // the number the message arrived on. Anything else falls back to the chat's phone,
-    // so a chat cannot pull someone else's receipts.
     const requested = last10(req.body?.phone);
+    const typedPhone = /^\d{10}$/.test(requested) ? requested : null;
     let sessionPhone = null;
     if (numberId) {
       const { rows: own } = await db._pool.query(
@@ -107,11 +109,17 @@ router.post('/lookup', async (req, res) => {
       );
       sessionPhone = last10(own[0]?.phone);
     }
-    const phone =
-      requested && (requested === chatPhoneValue || requested === sessionPhone)
-        ? requested
-        : chatPhoneValue;
-    if (!phone) {
+    // Search the number the donor typed first, then the chat's own number, then the
+    // number the message arrived on. The chat/LID mapping can be stale (a recycled or
+    // re-assigned WhatsApp account), and it must not hide a receipt for the number the
+    // donor has just given us.
+    const candidates = [];
+    for (const candidate of [typedPhone, chatPhoneValue, sessionPhone]) {
+      if (/^\d{10}$/.test(String(candidate || '')) && !candidates.includes(candidate)) {
+        candidates.push(candidate);
+      }
+    }
+    if (candidates.length === 0) {
       return res.json({
         found: false,
         message: 'I could not match this number to a donation receipt. Please share the mobile number used for the donation.',
@@ -124,19 +132,26 @@ router.post('/lookup', async (req, res) => {
       .query("DELETE FROM whatsapp_receipt_files WHERE created_at < now() - interval '24 hours'")
       .catch(() => undefined);
 
-    const { rows } = await db._pool.query(
-      `SELECT id, receipt_no, receipt_date, amount, donor_name, donor_mobile, address, address_2,
-              pan_number, email, mode, purpose, payment_id, account_of, bank_payer_name, station,
-              agent_name, project_id, voided_at
-         FROM receipts
-        WHERE right(regexp_replace(COALESCE(donor_mobile, ''), '[^0-9]', '', 'g'), 10) = $1
-          AND ($2::date IS NULL OR receipt_date = $2::date)
-        ORDER BY receipt_date DESC NULLS LAST, id DESC
-        LIMIT 2`,
-      [phone, wantedDate],
-    );
+    let usable = [];
+    for (const candidate of candidates) {
+      const { rows } = await db._pool.query(
+        `SELECT id, receipt_no, receipt_date, amount, donor_name, donor_mobile, address, address_2,
+                pan_number, email, mode, purpose, payment_id, account_of, bank_payer_name, station,
+                agent_name, project_id, voided_at
+           FROM receipts
+          WHERE right(regexp_replace(COALESCE(donor_mobile, ''), '[^0-9]', '', 'g'), 10) = $1
+            AND ($2::date IS NULL OR receipt_date = $2::date)
+          ORDER BY receipt_date DESC NULLS LAST, id DESC
+          LIMIT 2`,
+        [candidate, wantedDate],
+      );
+      const found = rows.filter((row) => !row.voided_at && row.receipt_no);
+      if (found.length > 0) {
+        usable = found;
+        break;
+      }
+    }
 
-    const usable = rows.filter((row) => !row.voided_at && row.receipt_no);
     if (usable.length === 0) {
       const { rows: latest } = await db._pool.query(
         `SELECT receipt_date
@@ -145,7 +160,7 @@ router.post('/lookup', async (req, res) => {
             AND voided_at IS NULL AND receipt_no IS NOT NULL
           ORDER BY receipt_date DESC NULLS LAST, id DESC
           LIMIT 1`,
-        [phone],
+        [candidates[0]],
       );
       const latestDate = latest[0]?.receipt_date
         ? String(latest[0].receipt_date).slice(0, 10).split('-').reverse().join('/')
@@ -164,7 +179,11 @@ router.post('/lookup', async (req, res) => {
       const token = crypto.randomBytes(24).toString('hex');
       let pdf;
       try {
-        pdf = await buildReceiptPdf(receipt);
+        // Render with pdfkit directly. The browser template needs Chrome and a built
+        // client, which the WhatsApp server may not have; a slow browser render also
+        // exceeds the plugin's 20-second lookup timeout. The pdfkit receipt carries the
+        // same fields and statutory text and is returned in milliseconds.
+        pdf = await buildReceiptPdfKit(receipt);
       } catch {
         return res.json({
           found: false,
