@@ -78,6 +78,35 @@ function parseDate(value) {
   return /^\d{4}-\d{2}-\d{2}$/.test(text) ? text : null;
 }
 
+/**
+ * The NGO project keys (bsct / aflf / mann) this WhatsApp number serves. A number
+ * assigned only to BSCT must never return another NGO's receipt for the same donor.
+ * An unmapped number returns [] and keeps the old unscoped behaviour.
+ */
+async function numberProjectKeys(numberId) {
+  if (!numberId) return [];
+  const { rows } = await db._pool.query(
+    `SELECT DISTINCT ngo_id FROM whatsapp_number_teams WHERE number_id = $1
+     UNION
+     SELECT DISTINCT ngo_id FROM whatsapp_number_stations WHERE number_id = $1`,
+    [numberId],
+  );
+  const ids = rows.map((row) => row.ngo_id).filter(Boolean);
+  if (ids.length === 0) return [];
+  const { rows: ngos } = await db._pool.query(
+    'SELECT code, name FROM ngos WHERE id = ANY($1::uuid[])',
+    [ids],
+  );
+  const keys = new Set();
+  for (const ngo of ngos) {
+    const code = String(ngo.code || '').trim().toLowerCase();
+    const name = String(ngo.name || '').trim().toLowerCase();
+    if (code) keys.add(code);
+    if (name) keys.add(name);
+  }
+  return [...keys];
+}
+
 function captionFor(receipt) {
   const date = String(receipt.receipt_date || '').slice(0, 10).split('-').reverse().join('/');
   return `Receipt ${receipt.receipt_no || ''} · Rs.${formatAmount(receipt.amount)} · ${date}`;
@@ -108,6 +137,7 @@ router.post('/lookup', async (req, res) => {
 
   try {
     const numberId = await numberIdForSession(sessionId);
+    const allowedProjects = await numberProjectKeys(numberId);
     const chatPhoneValue = await chatPhone(numberId, chatId);
     const requested = last10(req.body?.phone);
     const typedPhone = /^\d{10}$/.test(requested) ? requested : null;
@@ -151,9 +181,10 @@ router.post('/lookup', async (req, res) => {
            FROM receipts
           WHERE right(regexp_replace(COALESCE(donor_mobile, ''), '[^0-9]', '', 'g'), 10) = $1
             AND ($2::date IS NULL OR receipt_date = $2::date)
+            AND ($3::text[] = '{}' OR lower(COALESCE(project_id, '')) = ANY($3::text[]))
           ORDER BY receipt_date DESC NULLS LAST, id DESC
           LIMIT 2`,
-        [candidate, wantedDate],
+        [candidate, wantedDate, allowedProjects],
       );
       const found = rows.filter((row) => !row.voided_at && row.receipt_no);
       if (found.length > 0) {
@@ -167,10 +198,11 @@ router.post('/lookup', async (req, res) => {
         `SELECT receipt_date
            FROM receipts
           WHERE right(regexp_replace(COALESCE(donor_mobile, ''), '[^0-9]', '', 'g'), 10) = $1
+            AND ($2::text[] = '{}' OR lower(COALESCE(project_id, '')) = ANY($2::text[]))
             AND voided_at IS NULL AND receipt_no IS NOT NULL
           ORDER BY receipt_date DESC NULLS LAST, id DESC
           LIMIT 1`,
-        [candidates[0]],
+        [candidates[0], allowedProjects],
       );
       const latestDate = latest[0]?.receipt_date
         ? String(latest[0].receipt_date).slice(0, 10).split('-').reverse().join('/')
@@ -237,6 +269,7 @@ router.post('/lookup', async (req, res) => {
         date: String(receipt.receipt_date || '').slice(0, 10) || null,
         amount: receipt.amount,
         caption: captionFor(receipt),
+        projectId: receipt.project_id,
         renderer,
         ...(browserError ? { browserError: browserError.slice(0, 160) } : {}),
       });
