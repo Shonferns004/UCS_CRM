@@ -282,11 +282,11 @@ async function receiptPrintBaseUrl() {
   return (await printServerPromise) || 'http://127.0.0.1:5173';
 }
 
-export async function buildReceiptPdfViaBrowser(receipt) {
+export async function buildReceiptPdfViaBrowser(receipt, options = {}) {
   const browser = await getBrowser();
   const page = await browser.newPage();
   try {
-    const clientUrl = await receiptPrintBaseUrl();
+    const clientUrl = options.clientUrl || (await receiptPrintBaseUrl());
     const payload = Buffer.from(
       JSON.stringify({
         template: templateFor(receipt.project_id),

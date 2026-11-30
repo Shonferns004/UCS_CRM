@@ -185,21 +185,35 @@ router.post('/lookup', async (req, res) => {
     }
 
     const items = [];
+    // A built `client/dist` can lag behind the running frontend and miss /receipt-print.
+    // The WhatsApp receipt uses the live frontend so it matches the Accounts panel; if
+    // that frontend is down the pdfkit fallback below still produces a PDF.
+    const receiptClientUrl =
+      process.env.OPENWA_RECEIPT_CLIENT_URL || 'http://127.0.0.1:5173';
+    let browserUsable = true;
     for (const receipt of usable) {
       const token = crypto.randomBytes(24).toString('hex');
-      let pdf;
+      let pdf = null;
       let renderer = 'browser';
       let browserError = null;
-      try {
-        // Same template the Accounts panel downloads: render the client's
-        // /receipt-print page in headless Chrome, bounded by the plugin's timeout.
-        pdf = await withTimeout(buildReceiptPdfViaBrowser(receipt), 12000);
-      } catch (error) {
-        browserError = error instanceof Error ? error.message : String(error);
-        console.warn(
-          `[openwaReceipt] browser template failed for ${receipt.receipt_no || receipt.id}; using pdfkit:`,
-          browserError,
-        );
+      if (browserUsable) {
+        try {
+          // Same template the Accounts panel downloads: render the live client's
+          // /receipt-print page in headless Chrome, bounded by the plugin's timeout.
+          pdf = await withTimeout(
+            buildReceiptPdfViaBrowser(receipt, { clientUrl: receiptClientUrl }),
+            8000,
+          );
+        } catch (error) {
+          browserUsable = false;
+          browserError = error instanceof Error ? error.message : String(error);
+          console.warn(
+            `[openwaReceipt] browser template failed for ${receipt.receipt_no || receipt.id}; using pdfkit:`,
+            browserError,
+          );
+        }
+      }
+      if (!pdf) {
         try {
           pdf = await buildReceiptPdfKit(receipt);
           renderer = 'pdfkit';
