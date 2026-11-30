@@ -801,6 +801,7 @@ export default function AddressImport() {
   const [filterProject, setFilterProject] = useState('')
   const [projectOptions, setProjectOptions] = useState([])
   const [listLoading, setListLoading] = useState(true)
+  const [listError, setListError] = useState('')
   const [listReload, setListReload] = useState(0)
   const [page, setPage] = useState(1)
   const [loadingMore, setLoadingMore] = useState(false)
@@ -828,11 +829,14 @@ export default function AddressImport() {
       const data = Array.isArray(res?.data) ? res.data : []
       setDonorRows(prev => (append ? [...prev, ...data] : data))
       setDonorTotal(Number(res?.total) || 0)
+      setListError('')
       setPage(pg)
       if (Array.isArray(res?.projects)) setProjectOptions(res.projects)
     } catch (err) {
       if (seq !== loadSeq.current) return
+      console.error('Could not load donor data:', err)
       if (!append) { setDonorRows([]); setDonorTotal(0) }
+      setListError(err?.message || 'Could not load donors')
     } finally {
       if (seq === loadSeq.current) { setListLoading(false); setLoadingMore(false) }
     }
@@ -1173,7 +1177,14 @@ export default function AddressImport() {
                 ))
               ) : donorRows.length === 0 ? (
                 <tr><td colSpan={9} style={{ textAlign: 'center', fontSize: 12, color: 'var(--ink-soft)', padding: 24 }}>
-                  {search || filterProject || fromDate || toDate ? 'No donors match your search / filters.' : 'No donors found.'}
+                  {listError ? (
+                    <div style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}>
+                      <span style={{ color: '#b91c1c' }}>Donors load nahi ho paaye: {listError}</span>
+                      <button className="btn btn-sm" onClick={() => setListReload(c => c + 1)}>Retry</button>
+                    </div>
+                  ) : search || filterProject || fromDate || toDate
+                    ? 'No donors match your search / filters.'
+                    : 'No donors found.'}
                 </td></tr>
               ) : donorRows.map(d => (
                 <tr
