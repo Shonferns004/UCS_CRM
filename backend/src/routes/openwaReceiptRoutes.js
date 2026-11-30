@@ -2,7 +2,7 @@ import { Router } from 'express';
 import crypto from 'crypto';
 import db from '../config/db.js';
 import { pluginGuardKey } from '../services/openwaPluginConfig.js';
-import { buildReceiptPdf, buildReceiptPdfKit, receiptFileName, formatAmount } from '../services/receiptPdf.js';
+import { buildReceiptPdfKit, receiptFileName, formatAmount } from '../services/receiptPdf.js';
 
 // Receipt-on-request for the AI responder. The plugin asks with the chat's own id; the
 // CRM resolves the phone from the chat registry and returns up to two PDFs (latest, or
@@ -179,19 +179,16 @@ router.post('/lookup', async (req, res) => {
       const token = crypto.randomBytes(24).toString('hex');
       let pdf;
       try {
-        pdf = await buildReceiptPdf(receipt);
+        // Render with pdfkit directly. The browser template needs Chrome and a built
+        // client, which the WhatsApp server may not have; a slow browser render also
+        // exceeds the plugin's 20-second lookup timeout. The pdfkit receipt carries the
+        // same fields and statutory text and is returned in milliseconds.
+        pdf = await buildReceiptPdfKit(receipt);
       } catch {
-        // A server without Chrome or a built client cannot render the browser
-        // template. The WhatsApp receipt must still go out, so use the pdfkit
-        // layout (same fields and statutory text) rather than failing.
-        try {
-          pdf = await buildReceiptPdfKit(receipt);
-        } catch {
-          return res.json({
-            found: false,
-            message: 'I could not prepare the receipt PDF right now. Please try again in a moment.',
-          });
-        }
+        return res.json({
+          found: false,
+          message: 'I could not prepare the receipt PDF right now. Please try again in a moment.',
+        });
       }
       const fileName = receiptFileName(receipt);
       await db._pool.query(
