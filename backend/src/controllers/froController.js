@@ -67,7 +67,7 @@ import { commitIdleOnExit, stampLapsedIdle } from '../services/froIdleCommit.js'
 import { rollCountersForNewDay, writeDailySnapshot, ledgerIdleForDate } from '../services/froCounterDay.js';
 import { getDayName, calculateAKI, getMonthsEmployed, getAKISlabs } from '../utils/incentive.js';
 import { cached, cacheGet, cacheSet, cacheDelPrefix } from '../utils/ttlCache.js';
-import { getActiveGrantPairs, canWorkAssignment, getActiveGrants } from '../services/temporaryAccessService.js';
+import { getActiveGrantPairs, canWorkAssignment, getActiveGrants, getAllowedAssignmentIds } from '../services/temporaryAccessService.js';
 import {
   getLoanSets,
   isLoanedOut,
@@ -204,6 +204,7 @@ export function invalidateFroCaches(workerId) {
 }
 
 import { istDayBounds, istDateString, istMonthBounds, istMonthKey, istParts } from '../utils/ist.js';
+import { CARRY_OVER_DISPOSITIONS, isCarryOverDisposition, isHistoryVisible, isScheduledContactVisible } from '../utils/froResetPolicy.js';
 import { reconcileQueue, getNextQueueRow, markShown, markDisposed, countQueueRows, cycleKey, getActiveQueueRows, clearActiveRowsNotIn, classifyDisposition, removeFromQueue } from '../models/workQueueModel.js';
 import { splitWorkerContext } from '../utils/workAs.js';
 import { buildTeamCollection, getWorkerTeamKey, resolvePeriodRange, PERIODS, PERIOD_LABELS } from '../services/teamCollectionService.js';
@@ -668,6 +669,7 @@ async function getMyStationScope(workerId, restrictPairs = null) {
   // on every call (a cached row can never outlive expires_at) and fails closed
   // when the lookup errors.
   let tempStationScopes = {};  // station -> scope_type for temp stations
+  const tempSlices = new Map(); // "ngoId|station" -> Set(fro_assignments.id)
   try {
     const tempGrants = await getActiveGrants(workerId);
     if (tempGrants.length > 0) {
@@ -677,6 +679,12 @@ async function getMyStationScope(workerId, restrictPairs = null) {
         if (!seen.has(key)) {
           seen.add(key);
           scope.push({ station: p.station, ngo_id: p.ngo_id, via_temporary_access: true });
+        }
+        // Stack grants carry an explicit assignment-id slice. Every donor
+        // surface must apply it, not just My Leads.
+        if (p.allowed_count != null || (Array.isArray(p.allowed_assignment_ids) && p.allowed_assignment_ids.length > 0)) {
+          const ids = await getAllowedAssignmentIds(p);
+          tempSlices.set(key, new Set((ids || []).map(Number)));
         }
         // Track the scope for tier filtering (even if station already in scope).
         tempStationScopes[p.station] = p.scope_type || 'STATION_ALL';
@@ -711,7 +719,7 @@ async function getMyStationScope(workerId, restrictPairs = null) {
 
   const stationNames = scope.map(s => s.station);
   const allowedNgoIds = [...new Set(scope.map(s => s.ngo_id).filter(Boolean))];
-  return { scope, stationNames, allowedNgoIds, tempStationScopes };
+  return { scope, stationNames, allowedNgoIds, tempStationScopes, tempSlices };
 }
 
 // Follow Ups / Callbacks / Promises / Overdue are STATION-scoped: a worker sees
@@ -817,6 +825,18 @@ function filterByScope(rows, scope, getPair) {
   const pairs = new Set(scope.filter(s => s.station && s.ngo_id).map(s => `${s.station}|${s.ngo_id}`));
   if (pairs.size === 0) return rows || [];
   return (rows || []).filter(r => pairs.has(getPair(r)));
+}
+
+// Stack/temporary grants can restrict a station to an explicit set of
+// assignment ids. My Leads already applies this; every other station-scoped
+// surface must use the same predicate or a stack FRO sees the whole station.
+function filterByTempSlice(rows, tempSlices, getPair, getAssignmentId) {
+  if (!tempSlices || tempSlices.size === 0) return rows || [];
+  return (rows || []).filter(row => {
+    const allowed = tempSlices.get(getPair(row));
+    if (!allowed) return true;
+    return allowed.has(Number(getAssignmentId(row)));
+  });
 }
 
 // Follow-up lists are attributed to the OWNER of the assignment
@@ -1605,6 +1625,8 @@ export const getDonorSplitList = async (req, res) => {
   try {
     const workerId = req.user.id;
     const status = ['active', 'inactive', 'total'].includes(req.query.status) ? req.query.status : 'active';
+    const { scope: myScope, stationNames, tempSlices } = await getMyStationScope(workerId, froActPairs(req));
+    const tempSliceKey = (row) => `${row.ngo_id || ''}|${String(row.station || '').trim()}`;
     const windowParam = String(req.query.window);
     const isAllWindow = windowParam === 'all';
     const windowN = ['all', '1', '2', '3', '6', '8', '12'].includes(windowParam)
@@ -1612,17 +1634,17 @@ export const getDonorSplitList = async (req, res) => {
       : 12;
     const limit = Math.min(Number(req.query.limit) || 500, 1000);
 
-    const { scope: myScope, stationNames } = await getMyStationScope(workerId, froActPairs(req));
     if (stationNames.length === 0) return res.json({ donors: [], total: 0, status, window: windowN });
 
-    const { data: assignedRows } = await withStationNgoPairs(
+    const { data: rawAssignedRows } = await withStationNgoPairs(
       db
         .from('fro_assignments')
-        .select('donor_id')
+        .select('id, donor_id, station, ngo_id')
         .in('station', stationNames)
         .or('status.is.null,status.neq.reassigned'),
       myScope
     );
+    const assignedRows = filterByTempSlice(rawAssignedRows, tempSlices, tempSliceKey, a => a.id);
     const assignedIds = [...new Set((assignedRows || []).map(a => a.donor_id).filter(Boolean))];
 
     // Same last-donation source as the dashboard count.
@@ -5498,6 +5520,11 @@ const FRO_FOLLOWUP_DETAILS = [
 async function fetchWipedFollowUps({ monthKey, stationNames, myScope, user }) {
   if (!monthKey || !stationNames || stationNames.length === 0) return [];
   try {
+    // A recovered contact survives the month boundary only when it is still
+    // current (scheduled in this month) or when the lead itself is a Promise to
+    // Pay / Follow Up. Old callback/scheduled rows are intentionally not brought
+    // back: the monthly reset closes them.
+    const monthStart = istMonthBounds(new Date()).start;
     const { rows } = await db._pool.query(
       `WITH candidates AS (
          SELECT DISTINCT ON (a.assignment_id)
@@ -5519,6 +5546,7 @@ async function fetchWipedFollowUps({ monthKey, stationNames, myScope, user }) {
          LEFT JOIN public.ngos n ON n.id = fa.ngo_id
         WHERE c.disposition_detail = ANY($2::text[])
           AND fa.station = ANY($3::text[])
+          AND (c.scheduled_at >= $4 OR c.disposition_detail = ANY($5::text[]))
           AND (fa.status IS NULL OR fa.status <> 'reassigned')
           AND NOT EXISTS (
             SELECT 1 FROM public.fro_donor_logs_archive a2
@@ -5539,7 +5567,7 @@ async function fetchWipedFollowUps({ monthKey, stationNames, myScope, user }) {
                AND l.created_at > c.created_at
           )
         LIMIT 2000`,
-      [monthKey, FRO_FOLLOWUP_DETAILS, stationNames]
+      [monthKey, FRO_FOLLOWUP_DETAILS, stationNames, monthStart, CARRY_OVER_DISPOSITIONS]
     );
 
     const scoped = filterByScope(rows || [], myScope, r => `${r.station}|${r.ngo_id}`);
@@ -5567,13 +5595,13 @@ async function fetchWipedFollowUps({ monthKey, stationNames, myScope, user }) {
 export const getFroScheduled = async (req, res) => {
   try {
     const workerId = req.user.id;
-    const { scope: myScope, stationNames, allowedNgoIds } = await getMyStationScope(workerId, froActPairs(req));
+    const { scope: myScope, stationNames, allowedNgoIds, tempSlices } = await getMyStationScope(workerId, froActPairs(req));
     if (stationNames.length === 0) return res.json([]);
 
     const { data: contacts, error } = await withStationNgoPairs(
       db
         .from('fro_scheduled_contacts')
-        .select('*, fro_assignments!inner(id, donor_id, ngo_id, station, fro_worker_id, batch_type, ngos(name))')
+        .select('*, fro_assignments!inner(id, donor_id, ngo_id, station, fro_worker_id, batch_type, status, ngos(name))')
         .eq('is_completed', false)
         .in('fro_assignments.station', stationNames)
         .order('scheduled_at', { ascending: true }),
@@ -5590,7 +5618,7 @@ export const getFroScheduled = async (req, res) => {
     if (loanedInIds.length > 0) {
       const { data: lc, error: lcErr } = await db
         .from('fro_scheduled_contacts')
-        .select('*, fro_assignments!inner(id, donor_id, ngo_id, station, fro_worker_id, batch_type, ngos(name))')
+        .select('*, fro_assignments!inner(id, donor_id, ngo_id, station, fro_worker_id, batch_type, status, ngos(name))')
         .eq('is_completed', false)
         .in('assignment_id', loanedInIds)
         .order('scheduled_at', { ascending: true });
@@ -5604,12 +5632,22 @@ export const getFroScheduled = async (req, res) => {
     const contactById = new Map();
     for (const c of ownerContacts) contactById.set(c.id, c);
     for (const c of loanedContacts) contactById.set(c.id, c);
-    const scopedContacts = [...contactById.values()];
+    const scopedContacts = filterByTempSlice(
+      [...contactById.values()],
+      tempSlices,
+      c => `${c.fro_assignments?.ngo_id || ''}|${String(c.fro_assignments?.station || '').trim()}`,
+      c => c.fro_assignments?.id,
+    );
 
     const keepContact = await buildFollowUpOwnerFilter(scopedContacts.map(c => c.fro_assignments).filter(Boolean), req.user);
-    // Follow-ups are promises, not month-scoped work: an October follow-up must
-    // still be visible in November. Do NOT filter by current-month activity.
-    const personalContacts = (scopedContacts || []).filter(c => keepContact(c.fro_assignments));
+    // Current-month schedules always show. A previous-month contact survives only
+    // when the assignment is a Promise to Pay / Follow Up; old callback and
+    // scheduled contacts are closed by the reset and must not linger in the tab.
+    const monthStart = istMonthBounds(new Date()).start;
+    const personalContacts = (scopedContacts || []).filter((c) => {
+      if (!keepContact(c.fro_assignments)) return false;
+      return isScheduledContactVisible(c.fro_assignments?.status, c.scheduled_at, monthStart);
+    });
 
     // Restore open follow-ups whose live schedule/date was wiped by the old
     // rollover (see fetchWipedFollowUps). They come back as synthetic contacts so
@@ -5620,22 +5658,25 @@ export const getFroScheduled = async (req, res) => {
       myScope,
       user: req.user,
     });
-    const recoveredContacts = recovered.map(r => ({
-      scheduled_at: r.scheduled_at,
-      notes: 'Follow-up restored after the monthly reset',
-      fro_assignments: {
-        id: r.assignment_id,
-        donor_id: r.donor_id,
-        ngo_id: r.ngo_id,
-        station: r.station,
-        fro_worker_id: r.fro_worker_id,
-        batch_type: r.batch_type,
-        status: r.status,
-        next_follow_up: r.next_follow_up,
-        ngos: { name: r.ngo_name },
-      },
-      recovered: true,
-    }));
+    const recoveredContacts = recovered
+      .filter(r => isScheduledContactVisible(r.disposition_detail, r.scheduled_at, monthStart)
+        || isCarryOverDisposition(r.status))
+      .map(r => ({
+        scheduled_at: r.scheduled_at,
+        notes: 'Follow-up restored after the monthly reset',
+        fro_assignments: {
+          id: r.assignment_id,
+          donor_id: r.donor_id,
+          ngo_id: r.ngo_id,
+          station: r.station,
+          fro_worker_id: r.fro_worker_id,
+          batch_type: r.batch_type,
+          status: r.status,
+          next_follow_up: r.next_follow_up,
+          ngos: { name: r.ngo_name },
+        },
+        recovered: true,
+      }));
     const allContacts = [
       ...(personalContacts || []).filter(c => !loanSets.outIds.has(Number(c.fro_assignments?.id))),
       ...recoveredContacts.filter(c => !loanSets.outIds.has(Number(c.fro_assignments?.id))),
@@ -5691,7 +5732,7 @@ export const getFroScheduled = async (req, res) => {
 export const getFroCallbacks = async (req, res) => {
   try {
     const workerId = req.user.id;
-    const { scope: myScope, stationNames, allowedNgoIds } = await getMyStationScope(workerId, froActPairs(req));
+    const { scope: myScope, stationNames, allowedNgoIds, tempSlices } = await getMyStationScope(workerId, froActPairs(req));
     if (stationNames.length === 0) return res.json([]);
 
     const { data: assignments, error } = await withStationNgoPairs(
@@ -5725,7 +5766,12 @@ export const getFroCallbacks = async (req, res) => {
       if (!loanSets.outIds.has(Number(a.id))) mergedById.set(a.id, a);
     }
     for (const a of loanedAssignments) mergedById.set(a.id, a);
-    const allAssignments = [...mergedById.values()];
+    const allAssignments = filterByTempSlice(
+      [...mergedById.values()],
+      tempSlices,
+      a => `${a.ngo_id || ''}|${String(a.station || '').trim()}`,
+      a => a.id,
+    );
 
     const keep = await buildFollowUpOwnerFilter(allAssignments, req.user);
     const personalAssignments = allAssignments.filter(a => keep(a));
@@ -5790,7 +5836,7 @@ export const getFroCallbacks = async (req, res) => {
 export const getFroPromises = async (req, res) => {
   try {
     const workerId = req.user.id;
-    const { scope: myScope, stationNames, allowedNgoIds } = await getMyStationScope(workerId, froActPairs(req));
+    const { scope: myScope, stationNames, allowedNgoIds, tempSlices } = await getMyStationScope(workerId, froActPairs(req));
     if (stationNames.length === 0) return res.json([]);
 
     const { data: assignments, error } = await withStationNgoPairs(
@@ -5823,7 +5869,12 @@ export const getFroPromises = async (req, res) => {
       if (!loanSets.outIds.has(Number(a.id))) mergedById.set(a.id, a);
     }
     for (const a of loanedPromises) mergedById.set(a.id, a);
-    const allAssignments = [...mergedById.values()];
+    const allAssignments = filterByTempSlice(
+      [...mergedById.values()],
+      tempSlices,
+      a => `${a.ngo_id || ''}|${String(a.station || '').trim()}`,
+      a => a.id,
+    );
 
     const keep = await buildFollowUpOwnerFilter(allAssignments, req.user);
     const personalAssignments = allAssignments.filter(a => keep(a));
@@ -5906,7 +5957,7 @@ const FRO_OVERDUE_OPEN_STATUSES = [
 export const getFroOverdue = async (req, res) => {
   try {
     const workerId = req.user.id;
-    const { scope: myScope, stationNames, allowedNgoIds } = await getMyStationScope(workerId, froActPairs(req));
+    const { scope: myScope, stationNames, allowedNgoIds, tempSlices } = await getMyStationScope(workerId, froActPairs(req));
     if (stationNames.length === 0) return res.json([]);
 
     const today = istDateString(new Date());
@@ -5967,14 +6018,24 @@ export const getFroOverdue = async (req, res) => {
       loanedSchedules = ls || [];
     }
 
-    const allDateOverdue = [
-      ...(dateOverdue || []).filter(a => !loanSets.outIds.has(Number(a.id))),
-      ...loanedDateOverdue,
-    ];
-    const allSchedules = [
-      ...(schedules || []).filter(s => !loanSets.outIds.has(Number(s.fro_assignments?.id))),
-      ...loanedSchedules,
-    ];
+    const allDateOverdue = filterByTempSlice(
+      [
+        ...(dateOverdue || []).filter(a => !loanSets.outIds.has(Number(a.id))),
+        ...loanedDateOverdue,
+      ],
+      tempSlices,
+      a => `${a.ngo_id || ''}|${String(a.station || '').trim()}`,
+      a => a.id,
+    );
+    const allSchedules = filterByTempSlice(
+      [
+        ...(schedules || []).filter(s => !loanSets.outIds.has(Number(s.fro_assignments?.id))),
+        ...loanedSchedules,
+      ],
+      tempSlices,
+      s => `${s.fro_assignments?.ngo_id || ''}|${String(s.fro_assignments?.station || '').trim()}`,
+      s => s.fro_assignments?.id,
+    );
 
     const freshScheduleAt = new Map();
     const passedScheduleAt = new Map();
@@ -6223,6 +6284,10 @@ export const getMyHistory = async (req, res) => {
         .map((r) => `${r.station}|${r.ngo_id}`),
     );
     if (historyScopePairs.size === 0) return res.json([]);
+    // Month boundary: this timeline shows the current month in full and, from
+    // older months, only Promise to Pay / Follow Up. Callback, DND and every
+    // other prior-month disposition was reset by the rollover.
+    const monthStart = istMonthBounds(new Date()).start;
     // History is attributed to the OWNER of the assignment: a "work as" session
     // writes logs on the impersonated FRO's assignment, so those actions appear
     // in the owner's history (and never come back to the real operator's own
@@ -6327,6 +6392,12 @@ export const getMyHistory = async (req, res) => {
       }
     } catch (e) { console.warn('[history] live-scope filter skipped:', e?.message); }
 
+    // Month boundary: previous-month callbacks, DND, lead_done, etc. were reset
+    // and must not linger here. Only Promise to Pay / Follow Up carry over; the
+    // current month is shown in full.
+    visibleLogs = visibleLogs.filter(l =>
+      isHistoryVisible(l.disposition_detail, l.created_at, monthStart));
+
     const donorIds = [...new Set(visibleLogs.map(l => l.donor_id).filter(Boolean))];
     const { data: donors } = donorIds.length > 0
       ? await db.from('donor_profiles').select('id, name, mobile_number').in('id', donorIds)
@@ -6402,7 +6473,7 @@ export const getMyDataRequests = async (req, res) => {
 export const getFollowUps = async (req, res) => {
   try {
     const workerId = req.user.id;
-    const { scope: myScope, stationNames, allowedNgoIds } = await getMyStationScope(workerId, froActPairs(req));
+    const { scope: myScope, stationNames, allowedNgoIds, tempSlices } = await getMyStationScope(workerId, froActPairs(req));
     if (stationNames.length === 0) return res.json([]);
 
     const { start: todayStart, end: todayEnd } = istDayBounds();
@@ -6445,7 +6516,12 @@ export const getFollowUps = async (req, res) => {
     const contactById = new Map();
     for (const c of ownerContacts) contactById.set(c.id, c);
     for (const c of loanedContacts) contactById.set(c.id, c);
-    const scopedContacts = [...contactById.values()];
+    const scopedContacts = filterByTempSlice(
+      [...contactById.values()],
+      tempSlices,
+      c => `${c.fro_assignments?.ngo_id || ''}|${String(c.fro_assignments?.station || '').trim()}`,
+      c => c.fro_assignments?.id,
+    );
 
     const keepContact = await buildFollowUpOwnerFilter(scopedContacts.map(c => c.fro_assignments).filter(Boolean), req.user);
     // A follow-up survives the month boundary (see froMonthlyRollover) — never
@@ -6633,7 +6709,7 @@ export const getMyAllotmentSummary = async (req, res) => {
 export const getLeadStats = async (req, res) => {
   try {
     const workerId = req.user.id;
-    const { scope: myScope, stationNames, allowedNgoIds } = await getMyStationScope(workerId, froActPairs(req));
+    const { scope: myScope, stationNames, allowedNgoIds, tempSlices } = await getMyStationScope(workerId, froActPairs(req));
     if (stationNames.length === 0) return res.json({ new_donors: 0, new_amount: 0, existing_donors: 0, existing_amount: 0 });
 
     const month = req.query.month || istMonthKey();
@@ -6654,7 +6730,12 @@ export const getLeadStats = async (req, res) => {
 
     if (error) throw error;
 
-    const scopedLogs = filterByScope(logs, myScope, l => `${l.fro_assignments?.station}|${l.fro_assignments?.ngo_id}`);
+    const scopedLogs = filterByTempSlice(
+      filterByScope(logs, myScope, l => `${l.fro_assignments?.station}|${l.fro_assignments?.ngo_id}`),
+      tempSlices,
+      l => `${l.fro_assignments?.ngo_id || ''}|${String(l.fro_assignments?.station || '').trim()}`,
+      l => l.fro_assignments?.id,
+    );
 
     const donorIds = [...new Set((scopedLogs || []).map(l => l.donor_id).filter(Boolean))];
     const { data: existingDonations } = donorIds.length > 0
@@ -6694,7 +6775,7 @@ export const getLeadStats = async (req, res) => {
 export const getMonthlyDonors = async (req, res) => {
   try {
     const workerId = req.user.id;
-    const { scope: myScope, stationNames, allowedNgoIds } = await getMyStationScope(workerId, froActPairs(req));
+    const { scope: myScope, stationNames, allowedNgoIds, tempSlices } = await getMyStationScope(workerId, froActPairs(req));
     if (stationNames.length === 0) return res.json([]);
 
     const month = req.query.month || istMonthKey();
@@ -6703,7 +6784,7 @@ export const getMonthlyDonors = async (req, res) => {
     const monthEndDate = new Date(new Date(monthStart).getFullYear(), new Date(monthStart).getMonth() + 1, 0);
     const monthEnd = monthEndDate.toISOString().slice(0, 10) + 'T23:59:59.999Z';
 
-    const { data: assignments, error } = await withStationNgoPairs(
+    const { data: rawAssignments, error } = await withStationNgoPairs(
       db
         .from('fro_assignments')
         .select('*, donor_profiles!inner(id, name, mobile_number, amount, total_amount, donation_count, city), ngos(name)')
@@ -6713,6 +6794,12 @@ export const getMonthlyDonors = async (req, res) => {
     );
 
     if (error) throw error;
+    const assignments = filterByTempSlice(
+      rawAssignments,
+      tempSlices,
+      a => `${a.ngo_id || ''}|${String(a.station || '').trim()}`,
+      a => a.id,
+    );
     if (!assignments || assignments.length === 0) return res.json([]);
 
     const projectSet = [...new Set(assignments.map(a => (a.ngos?.name ? a.ngos.name.toLowerCase() : null)).filter(Boolean))];
@@ -8656,10 +8743,13 @@ export const getMyDisposedLeads = async (req, res) => {
     // that are still pending), not just the handful with a disposition log.
     const fullRoster = req.query.full_roster === 'true' && !!stationFilter;
     // Scope-wide history: every donor in the stations this FRO currently holds,
-    // not only the donors this FRO personally dispositioned. Used by History and
-    // by the empty-queue fallback, where "Old data is finished" must still show
-    // the station's full book (BOD-2 = 621 donors, not the 40 personal calls).
+    // not only the donors this FRO personally dispositioned. Used by History.
+    // The full station roster is a separate flag (fullRoster), only for the
+    // empty-queue Old-tab fallback.
     const scopeWide = req.query.scope_wide === 'true' || stationWide || fullRoster;
+    // Start of the current IST month. History shows every disposition made in
+    // this window; before it, only Promise to Pay / Follow Up survive.
+    const monthStart = istMonthBounds(new Date()).start;
 
     const { scope: myScopeRaw } = await getMyStationScope(workerId, froActPairs(req));
     const myScope = myScopeRaw || [];
@@ -8700,7 +8790,10 @@ export const getMyDisposedLeads = async (req, res) => {
         logParams.push(workerId);
         logWhere = 'fa.fro_worker_id = $1';
       }
-      // Live (current month) logs first.
+      // Live (current month) logs first. Newest-first + LIMIT: the per-donor map
+      // below keeps the FIRST in-scope row per donor, so it must be the latest
+      // disposition. (ASC + LIMIT selected the OLDEST 10k archive rows, which is
+      // how a donor's history showed an ancient disposition instead of today's.)
       try {
         const { rows } = await db._pool.query(
           `SELECT l.donor_id, l.assignment_id, l.disposition_detail, l.disposition_category, l.created_at,
@@ -8709,7 +8802,7 @@ export const getMyDisposedLeads = async (req, res) => {
              ${logFrom}
              LEFT JOIN ngos n ON n.id = fa.ngo_id
             WHERE ${logWhere} AND l.action = 'disposition'
-           ORDER BY l.created_at ASC
+           ORDER BY l.created_at DESC
            LIMIT 10000`,
           logParams
         );
@@ -8727,7 +8820,7 @@ export const getMyDisposedLeads = async (req, res) => {
              ${logFrom.replace('l.assignment_id', 'a.assignment_id')}
              LEFT JOIN ngos n ON n.id = fa.ngo_id
             WHERE ${logWhere} AND a.action = 'disposition'
-           ORDER BY a.created_at ASC
+           ORDER BY a.created_at DESC
            LIMIT 10000`,
           logParams
         );
@@ -8737,11 +8830,15 @@ export const getMyDisposedLeads = async (req, res) => {
         console.warn('[getMyDisposedLeads] archive read skipped:', e?.message || String(e));
       }
 
-      // Scope-wide history must also cover donors whose work was imported or
-      // closed without a disposition log — and pending rows, because the whole
-      // station book is what the FRO asked to see. Only reassigned rows are left
-      // out (they are another agent's live work).
-      if (scopeWide) {
+      // Full station roster: only when the FRO's whole queue is exhausted (the
+      // Old-tab fallback). The History tab itself must show actual disposition
+      // logs, not every donor in the station. A roster row is kept when:
+      //   • it was actually worked this month, or
+      //   • it is a Promise to Pay / Follow Up (carries across months), or
+      //   • it is a genuine never-worked pending row (no rollover marker).
+      // Rows reset at this month's boundary are excluded: they are pending work
+      // in My Leads now, not a disposition from last month.
+      if (fullRoster) {
         try {
           let extraParams;
           let extraFrom;
@@ -8761,14 +8858,23 @@ export const getMyDisposedLeads = async (req, res) => {
                 ON sc.station = fa.station AND sc.ngo_id = fa.ngo_id::text`;
             extraWhere = 'true';
           }
+          extraParams.push(monthStart, CARRY_OVER_DISPOSITIONS);
+          const monthStartIdx = extraParams.length - 1;
+          const carryIdx = extraParams.length;
+          const workedAt = 'COALESCE(fa.last_contacted_at, fa.updated_at, fa.assigned_at)';
           const { rows } = await db._pool.query(
             `SELECT fa.donor_id, fa.id AS assignment_id, fa.status, fa.station, fa.ngo_id,
                     n.name AS ngo_name, fa.batch_type, fa.is_new,
-                    COALESCE(fa.updated_at, fa.assigned_at) AS worked_at
+                    ${workedAt} AS worked_at
                ${extraFrom}
                LEFT JOIN ngos n ON n.id = fa.ngo_id
               WHERE ${extraWhere}
-                AND (fa.status IS NULL OR fa.status <> 'reassigned')`,
+                AND (fa.status IS NULL OR fa.status <> 'reassigned')
+                AND (
+                  ${workedAt} >= $${monthStartIdx}
+                  OR fa.status = ANY($${carryIdx}::text[])
+                  OR (COALESCE(fa.status, 'pending') = 'pending' AND fa.rollover_at IS NULL)
+                )`,
             extraParams
           );
           const logged = new Set((disposedLogs || []).map(l => `${l.donor_id}|${l.assignment_id}`));
@@ -8786,10 +8892,11 @@ export const getMyDisposedLeads = async (req, res) => {
               ngo_name: a.ngo_name,
               batch_type: a.batch_type,
               is_new: a.is_new,
+              _roster: true,
             });
           }
         } catch (e) {
-          console.warn('[getMyDisposedLeads] scope roster skipped:', e?.message || String(e));
+          console.warn('[getMyDisposedLeads] full roster skipped:', e?.message || String(e));
         }
       }
       // Newest-first: the per-donor map below keeps the FIRST in-scope row, so
@@ -8871,6 +8978,20 @@ export const getMyDisposedLeads = async (req, res) => {
       if (!inSelectedScope(dl)) continue;
       if (scopedDispMap[dl.donor_id]) continue;
       scopedDispMap[dl.donor_id] = dl;
+    }
+
+    // Month boundary: the LATEST disposition decides. A previous-month callback,
+    // DND, refusal or completed call has been reset, so the donor drops out of
+    // History — we must NOT fall back to an older Promise/Follow Up row that
+    // happens to still be in the archive. A previous-month Promise to Pay or
+    // Follow Up stays visible. Roster rows were already narrowed in SQL (they
+    // keep genuine never-worked pending leads for the empty Old tab), so they are
+    // exempt from this second pass.
+    for (const [donorId, disp] of Object.entries(scopedDispMap)) {
+      if (disp._roster) continue;
+      if (!isHistoryVisible(disp.disposition_detail, disp.created_at, monthStart)) {
+        delete scopedDispMap[donorId];
+      }
     }
 
     const result = [];

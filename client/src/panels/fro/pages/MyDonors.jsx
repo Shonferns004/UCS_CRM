@@ -366,11 +366,10 @@ export default function MyDonors({ embedded = false, portalEl = null, onDetailSt
   // an FRO can reconcile "X of Y pending" against the station's donor count
   // instead of wondering where the rest went.
   const [allottedTotal, setAllottedTotal] = useState(0);
-  // History view: fetch disposed leads from ALL months (live + archived).
-  // Default ON: a lead used in October is still "used" in November, so History
-  // must show it even though the monthly rollover archived its call log. The
-  // toggle narrows the book to the current month when the FRO wants that.
-  const [historyAllTime, setHistoryAllTime] = useState(true);
+  // History reads live + archived logs so a previous-month Promise to Pay /
+  // Follow Up can still be shown. The month boundary itself is enforced on the
+  // server: the current month is shown in full, older months only the promise /
+  // follow-up family (callback, DND and everything else reset).
   const [dataTab, setDataTab] = useState('old');
   const [isTempStationView, setIsTempStationView] = useState(false);
   // High Tier tab is shown only to FROs who actually hold high-tier allotment.
@@ -608,9 +607,9 @@ export default function MyDonors({ embedded = false, portalEl = null, onDetailSt
   const [historyLeads, setHistoryLeads] = useState([]);
   const [historyLoading, setHistoryLoading] = useState(false);
   // Leads-tab fallback: when (and only when) the whole pending queue is empty,
-  // the History book is shown in the Leads list. Nothing is reset — the rows
-  // keep their disposition — and they stay oldest-first so the latest disposed
-  // is at the bottom.
+  // the History book is shown in the Leads list. The server applies the month
+  // boundary (current month in full, older months only Promise/Follow Up); the
+  // rows stay oldest-first so the latest disposed is at the bottom.
   const [historyFallbackLeads, setHistoryFallbackLeads] = useState([]);
   const [historyFallbackLoading, setHistoryFallbackLoading] = useState(false);
   // When the current bucket is empty but the sibling bucket still has work,
@@ -1065,7 +1064,7 @@ export default function MyDonors({ embedded = false, portalEl = null, onDetailSt
     if (listView !== 'history' || activeDonor) return;
     let cancelled = false;
     setHistoryLoading(true);
-    const opts = {};
+    const opts = { allMonths: true, scopeWide: true };
     if (selectedStation !== 'all') {
       opts.station = selectedStation;
       // Viewing one station's history means the STATION's history, including
@@ -1074,10 +1073,6 @@ export default function MyDonors({ embedded = false, portalEl = null, onDetailSt
       opts.stationWide = true;
     }
     if (selectedNgo) opts.ngoId = selectedNgo;
-    if (historyAllTime) opts.allMonths = true;
-    // History is the station book, not just this FRO's own calls: BOD-2 holds
-    // 621 donors even if this agent personally dispositioned only 40.
-    if (opts.allMonths) opts.scopeWide = true;
     getMyDisposedLeads(opts).then(r => {
       if (cancelled) return;
       const arr = Array.isArray(r) ? r : r?.data || [];
@@ -1094,7 +1089,7 @@ export default function MyDonors({ embedded = false, portalEl = null, onDetailSt
     }).catch(() => { if (!cancelled) setHistoryLeads([]); })
       .finally(() => { if (!cancelled) setHistoryLoading(false); });
     return () => { cancelled = true; };
-  }, [listView, activeDonor, selectedStation, selectedNgo, historyRefresh, historyAllTime]);
+  }, [listView, activeDonor, selectedStation, selectedNgo, historyRefresh]);
 
   // ─── Leads fallback: History only when the queue is genuinely exhausted ───
   // "if and only if": a manual switch to an empty New/Old tab must NOT trigger
@@ -1165,8 +1160,8 @@ export default function MyDonors({ embedded = false, portalEl = null, onDetailSt
 
       // Per-bucket History rows. When the bucket is exhausted they are the list;
       // when it still has workable leads the Old tab appends them below the queue.
-      // Nothing is reset: the rows keep their disposition and the newest disposed
-      // stays at the bottom.
+      // The server already dropped prior-month non-promise dispositions, so these
+      // rows only contain the current month plus carried Promise/Follow Up.
       const historyOpts = { allMonths: true, scopeWide: true };
       if (filteredOpts.station) {
         historyOpts.station = filteredOpts.station;
@@ -2928,7 +2923,7 @@ export default function MyDonors({ embedded = false, portalEl = null, onDetailSt
             : loading
             ? 'Loading leads…'
             : isHistory
-              ? `Showing ${renderedItems.length} of ${listItems.length} disposed lead(s)${historyAllTime ? ' (all months)' : ''}${searchQuery.trim() ? ' found' : ''}`
+              ? `Showing ${renderedItems.length} of ${listItems.length} disposed lead(s)${searchQuery.trim() ? ' found' : ''}`
               : isOverdueTab
                 ? `Showing ${renderedItems.length} of ${listItems.length} overdue lead(s)${searchQuery.trim() ? ' found' : ''}`
                 : isFollowUps
