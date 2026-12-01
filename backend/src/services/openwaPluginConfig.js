@@ -60,6 +60,7 @@ export async function injectPluginRuntimeConfig(extra = {}) {
     if (!pluginResponse.ok) return { ok: false, message: `Gateway answered ${pluginResponse.status}` };
     const plugin = await pluginResponse.json();
     const key = pluginGuardKey();
+    const aiBase = `${selfBase()}/api/openwa-ai`;
     const config = {
       ...(plugin?.config || {}),
       // The CRM can run the AI responder without the per-person/office-hours gate.
@@ -69,6 +70,10 @@ export async function injectPluginRuntimeConfig(extra = {}) {
       scopeGuardKey: key,
       receiptLookupUrl: pluginReceiptUrl(),
       receiptLookupKey: key,
+      contextUrl: `${aiBase}/context`,
+      contextKey: key,
+      dndUrl: `${aiBase}/dnd`,
+      dndKey: key,
       ...extra,
     };
     const saveResponse = await fetch(`${baseUrl}/api/plugins/ai-responder/config`, {

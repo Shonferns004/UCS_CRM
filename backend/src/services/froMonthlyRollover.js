@@ -1,42 +1,48 @@
 import db from '../config/db.js';
 import { istMonthKey, istMonthStartUtc } from '../utils/ist.js';
+import { COOLDOWN_ASSIGNMENT_STATUSES, PRESERVED_ASSIGNMENT_STATUSES } from '../utils/froResetPolicy.js';
 import { makeNonOverlap } from '../utils/noOverlap.js';
 import cron from 'node-cron';
 
 // ─── Monthly FRO lead rollover ───────────────────────────────────────────────
-// The month boundary must NOT throw away work or promises:
+// The month boundary gives every FRO a fresh calling list: every lead worked
+// before the boundary goes back to 'pending'. Two things are deliberately kept:
 //
-//   • A lead that was already dispositioned (donation done, refusal, wrong
-//     number, completed call, …) keeps its status, so it stays in History and
-//     does NOT reappear in My Leads as a "fresh pending" lead.
-//   • A follow-up keeps everything: the status (follow_up / callback /
-//     scheduled / promise), next_follow_up and its fro_scheduled_contacts row.
-//     An October follow-up therefore still shows up in November (Follow Ups if
-//     it is still ahead, Overdue if its time has passed).
+//   • promises — promise_to_pay / follow_up / scheduled keep their status,
+//     next_follow_up and their open fro_scheduled_contacts row. The FRO's
+//     "Follow Up" disposition is stored as `scheduled`, so it is part of this
+//     family. An October follow-up is still a promise in November, so it stays
+//     in Follow Ups / Overdue.
+//   • DND — a permanent do-not-contact stop. The assignment status is preserved
+//     AND donor_dnd blocks the donor, so a month boundary can never re-open it.
 //
-// This job used to reset every worked status to 'pending' AND clear
-// next_follow_up AND delete the open scheduled contacts. On 2026-11-01 that
+// The 60-day refusal cooldown (not_interested / not_interested_now) is omitted
+// from the bulk reset and runs on its own rolling schedule.
+//
+// THE 2026-11-01 INCIDENT. The old job reset every worked status AND cleared
+// next_follow_up AND deleted the open scheduled contacts. On 2026-11-01 that
 // wiped 116,939 leads back into My Leads and destroyed 1,429 open follow-ups
-// (769 scheduled + 660 callback), which is exactly the "last month's follow-ups
-// vanished" complaint. The status reset is now disabled; the only thing that
-// re-opens a lead is the rolling refusal cooldown below (a deliberate 60-day
-// rule).
+// (769 scheduled + 660 callback). The fix then disabled the reset entirely,
+// which left every prior month's dispositions in place. The reset is now back,
+// but it ONLY rewrites `status` (+ audit stamps). It never touches
+// next_follow_up and never deletes a scheduled contact.
 //
-// What the job still does:
-//   • archives the previous month's non-financial call log (History reads it
-//     through ?all_months=true, so nothing is lost from the FRO's view);
+// What the job does now:
+//   • resets eligible prior-month statuses to 'pending' in 5k batches;
 //   • runs the rolling not_interested cooldown;
+//   • archives the previous month's non-financial call log (History reads it
+//     through ?all_months=true, filtered to Promise/Follow Up after the month);
 //   • records the month in fro_month_rollover_log for audit.
 //
 // Scope note: DND is per (donor, ngo). A donor marked DND at one NGO stays
 // callable at an unrelated NGO; that is the approved behaviour.
-export const ROLLOVER_MODE = 'preserve_statuses';
+export const ROLLOVER_MODE = 'reset_except_promise_followup';
 
 // A refusal resets on its own rolling clock, not on the 1st: this many days after
 // the last refusal call the lead goes back to pending and is callable again. Kept
 // out of the monthly claim so it fires on the exact day it is due, even on a day
 // when the month's bulk reset is already finished.
-export const NOT_INTERESTED_STATUSES = ['not_interested', 'not_interested_now'];
+export const NOT_INTERESTED_STATUSES = COOLDOWN_ASSIGNMENT_STATUSES;
 export const NOT_INTERESTED_COOLDOWN_DAYS = 60;
 
 // Batched because this touches ~100k rows. A single UPDATE of that size on the
@@ -79,13 +85,14 @@ async function claimMonth(monthKey, mode) {
  * Record the outcome. Called with running totals as batches complete so an
  * interrupted run still leaves an auditable trail.
  */
-async function recordProgress(monthKey, { rowsReset, detail, finished }) {
+async function recordProgress(monthKey, { rowsReset, detail, finished, mode = null }) {
   await db._pool.query(
     `UPDATE public.fro_month_rollover_log
         SET rows_reset = $2, detail = $3,
+            mode = COALESCE($5, mode),
             finished_at = CASE WHEN $4 THEN now() ELSE finished_at END
       WHERE month_key = $1`,
-    [monthKey, rowsReset, JSON.stringify(detail || {}), !!finished]
+    [monthKey, rowsReset, JSON.stringify(detail || {}), !!finished, mode]
   );
 }
 
@@ -133,6 +140,64 @@ async function runNotInterestedCooldown() {
     rowsReset += ids.length;
   }
   return rowsReset;
+}
+
+/**
+ * Reset prior-month assignments back to 'pending'.
+ *
+ * Only `status` is rewritten (plus the rollover audit stamps). next_follow_up is
+ * deliberately NOT touched and fro_scheduled_contacts is never deleted here —
+ * doing either is what destroyed 1,429 follow-ups on 2026-11-01.
+ *
+ * Preserved statuses:
+ *   • pending / reassigned — already in the target state / not this FRO's work.
+ *   • dnd                  — permanent stop (donor_dnd also blocks the donor).
+ *   • promise_to_pay / follow_up / scheduled — promises made to a donor. The
+ *     FRO's "Follow Up" is stored as `scheduled`; office/program visits share
+ *     that status.
+ * The refusal statuses are skipped too; runNotInterestedCooldown owns those on a
+ * rolling 60-day clock.
+ *
+ * Idempotent: a reset row becomes 'pending' (preserved), so a re-run cannot
+ * touch it again. Batched by id cursor so a 100k-row month does not hold locks.
+ *
+ * @returns {Promise<{rowsReset:number, detail:object}>}
+ */
+async function resetPriorMonthStatuses(monthStart, monthKey) {
+  let cursor = 0;
+  let rowsReset = 0;
+  const detail = {};
+  for (;;) {
+    const batch = await db._pool.query(
+      `SELECT id, status FROM public.fro_assignments
+        WHERE id > $1
+          AND status <> ALL($2::text[])
+          AND status <> ALL($3::text[])
+          AND COALESCE(last_contacted_at, updated_at, assigned_at, to_timestamp(0)) < $4
+        ORDER BY id
+        LIMIT $5`,
+      [cursor, PRESERVED_ASSIGNMENT_STATUSES, NOT_INTERESTED_STATUSES, monthStart, BATCH_SIZE]
+    );
+    const rows = batch.rows || [];
+    if (rows.length === 0) break;
+    cursor = rows[rows.length - 1].id;
+
+    const ids = rows.map(r => r.id);
+    await db._pool.query(
+      `UPDATE public.fro_assignments
+          SET status = 'pending',
+              rollover_from_status = status, rollover_at = now()
+        WHERE id = ANY($1::int[])`,
+      [ids]
+    );
+    rowsReset += ids.length;
+    for (const r of rows) {
+      const from = String(r.status || 'null');
+      detail[`reset:${from}`] = (detail[`reset:${from}`] || 0) + 1;
+    }
+    await recordProgress(monthKey, { rowsReset, detail, finished: false });
+  }
+  return { rowsReset, detail };
 }
 
 // ─── Prior-month call history ────────────────────────────────────────────────
@@ -229,6 +294,10 @@ async function archivePriorMonthLogs(monthStart, monthKey) {
                           ON ${ARCHIVE_TABLE} (archive_month)`);
   await db._pool.query(`CREATE INDEX IF NOT EXISTS idx_fdl_archive_assignment
                           ON ${ARCHIVE_TABLE} (assignment_id)`);
+  // History reads the archive newest-first (per-donor latest disposition), so
+  // keep the created_at order indexed instead of sorting the whole archive.
+  await db._pool.query(`CREATE INDEX IF NOT EXISTS idx_fdl_archive_created
+                          ON ${ARCHIVE_TABLE} (created_at DESC)`);
 
   // Every predicate term is load-bearing; see the block comment above.
   const archivable = `
@@ -293,8 +362,8 @@ export async function runMonthlyRollover(opts = {}) {
   // lags by days or weeks on ~20k rows; using it alone wrongly reset 5,420 leads
   // that had already been worked in the current month.
   //
-  // Month-start is still used to decide which log rows belong to the previous
-  // month (the archive step below), never to decide which lead statuses reset.
+  // Month-start is both the reset cutoff (work from a previous month is
+  // eligible) and the archive boundary (logs before it belong to the old month).
   const monthStart = opts.monthStart || istMonthStartUtc();
 
   // Refusal cooldown first and unconditional: it is a rolling daily schedule,
@@ -311,27 +380,30 @@ export async function runMonthlyRollover(opts = {}) {
     }
   }
 
-  const detail = { monthStart: monthStart.toISOString(), statusReset: 'disabled' };
-  const rowsReset = 0;
+  const detail = { monthStart: monthStart.toISOString(), statusReset: 'enabled' };
+  let rowsReset = 0;
 
   try {
-    // Statuses are deliberately NOT reset. A month boundary is not a reason to
-    // turn a used lead back into "fresh pending" work, and it is definitely not
-    // a reason to move it out of History. Likewise next_follow_up and
-    // fro_scheduled_contacts are never touched: a follow-up is a promise made to
-    // a donor, so an October follow-up must still be visible in November.
-    await recordProgress(monthKey, { rowsReset, detail, finished: false });
+    await recordProgress(monthKey, { rowsReset, detail, finished: false, mode });
+
+    // Reset first, then archive: History and the lead states must never
+    // disagree mid-run. resetPriorMonthStatuses only rewrites `status` (+audit
+    // stamps); promises and DND are preserved, next_follow_up and scheduled
+    // contacts are untouched.
+    const reset = await resetPriorMonthStatuses(monthStart, monthKey);
+    rowsReset = reset.rowsReset;
+    Object.assign(detail, reset.detail);
 
     const logsArchived = await archivePriorMonthLogs(monthStart, monthKey);
     detail.logsArchived = logsArchived;
 
-    await recordProgress(monthKey, { rowsReset, detail, finished: true });
-    console.log(`FRO monthly rollover ${monthKey} (${mode}): preserved all lead statuses/follow-ups; archived ${logsArchived} prior-month call logs; refusal cooldown reset ${cooldownReset}`);
+    await recordProgress(monthKey, { rowsReset, detail, finished: true, mode });
+    console.log(`FRO monthly rollover ${monthKey} (${mode}): reset ${rowsReset} prior-month leads to pending (promises/DND preserved); archived ${logsArchived} prior-month call logs; refusal cooldown reset ${cooldownReset}`);
     return { monthKey, mode, rowsReset, cooldownReset, logsArchived, detail };
   } catch (err) {
     // Leave the claim in place with partial totals. Clearing it would let a
     // retry re-scan rows the first pass already handled.
-    await recordProgress(monthKey, { rowsReset, detail, finished: false }).catch(() => {});
+    await recordProgress(monthKey, { rowsReset, detail, finished: false, mode }).catch(() => {});
     throw err;
   }
 }
