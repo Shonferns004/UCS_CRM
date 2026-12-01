@@ -2,10 +2,7 @@ import '../../core/lucide_icons.dart';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import '../../core/theme/app_theme.dart';
-import '../../core/theme/app_text_styles.dart';
-import '../../core/constants/indian_locations.dart';
 import '../../core/widgets/app_skeleton.dart';
-import '../../core/widgets/searchable_dropdown.dart';
 import '../../core/widgets/app_snackbar.dart';
 import '../../core/widgets/section_header.dart';
 import '../../services/api_service.dart';
@@ -16,10 +13,16 @@ class OperatorSetupPage extends StatefulWidget {
   final VoidCallback onComplete;
 
   final bool canGoBack;
+
+  /// True when hosted inside a bottom sheet: no AppBar, the sheet header
+  /// provides the close button.
+  final bool embedded;
+
   const OperatorSetupPage({
     super.key,
     required this.onComplete,
     this.canGoBack = false,
+    this.embedded = false,
   });
 
   @override
@@ -32,39 +35,15 @@ class _OperatorSetupPageState extends State<OperatorSetupPage> {
   String? _error;
 
   List<Map<String, dynamic>> _kits = [];
-  List<Map<String, dynamic>> _organizers = [];
 
-  List<Map<String, dynamic>> _states = [];
-  List<String> _cities = [];
+  // Kept only so an existing assignment's location stays on the record. The
+  // setup form no longer shows state/city pickers.
   String? _selectedState;
   String? _selectedCity;
   final TextEditingController _eventController = TextEditingController();
   int? _selectedKitId;
-  int? _selectedOrganizerId;
   String? _selfieBase64;
   String? _selfieUrl;
-  String? _beneficiaryType;
-
-  // Same set as the Add Beneficiary form, so the operator's saved category
-  // lines up with what they later pick on a beneficiary record.
-  static const List<String> _beneficiaryTypes = [
-    'Visually Impaired Individuals',
-    'Persons with Disabilities (PwD)',
-    'Specially Abled Individuals',
-    'Underprivileged Children',
-    'Underprivileged Women',
-    'Senior Citizens',
-    'Orphaned Children',
-    'Slum-Dwelling Families',
-    'Rural and Tribal Communities',
-    'Widows and Single Mothers',
-    'Homeless Individuals',
-    'Needy Families',
-    'Students from Low-Income Families',
-    'Unemployed Youth',
-    'Flood-Affected Families',
-    'Daily Wage Workers',
-  ];
 
   @override
   void initState() {
@@ -90,9 +69,6 @@ class _OperatorSetupPageState extends State<OperatorSetupPage> {
         _kits = ((body['kits'] as List?) ?? [])
             .map((e) => Map<String, dynamic>.from(e))
             .toList();
-        _organizers = ((body['organizers'] as List?) ?? [])
-            .map((e) => Map<String, dynamic>.from(e))
-            .toList();
         _selectedState = body['state']?.toString();
         _selectedCity = body['city']?.toString();
         final event = body['event'] as Map<String, dynamic>?;
@@ -101,16 +77,11 @@ class _OperatorSetupPageState extends State<OperatorSetupPage> {
         _selectedKitId = body['kit_id'] != null
             ? (body['kit_id'] as num).toInt()
             : null;
-        _selectedOrganizerId = body['organizer_id'] != null
-            ? (body['organizer_id'] as num).toInt()
-            : null;
-        _beneficiaryType = body['beneficiary_type']?.toString();
         _selfieUrl =
             body['selfie_url']?.toString() ?? body['selfie']?.toString();
         _selfieBase64 = null;
         _loading = false;
       });
-      _applyOfflineLocations(savedState: _selectedState, savedCity: _selectedCity);
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -118,44 +89,6 @@ class _OperatorSetupPageState extends State<OperatorSetupPage> {
         _loading = false;
       });
     }
-  }
-
-  void _applyOfflineLocations({
-    String? savedState,
-    String? savedCity,
-  }) {
-    final states = <Map<String, dynamic>>[
-      for (final s in indianStates) {'name': s},
-    ];
-
-    String? matchedState;
-    if (savedState != null && savedState.isNotEmpty) {
-      for (final state in states) {
-        if ((state['name'] as String).toLowerCase() ==
-            savedState.toLowerCase()) {
-          matchedState = state['name'] as String;
-          break;
-        }
-      }
-    }
-
-    final cities = citiesForState(matchedState);
-    String? matchedCity;
-    if (savedCity != null && savedCity.isNotEmpty) {
-      for (final c in cities) {
-        if (c.toLowerCase() == savedCity.toLowerCase()) {
-          matchedCity = c;
-          break;
-        }
-      }
-    }
-
-    setState(() {
-      _states = states;
-      _selectedState = matchedState;
-      _cities = List<String>.from(cities);
-      _selectedCity = matchedCity;
-    });
   }
 
   // Camera / Gallery chunne ka menu
@@ -207,13 +140,6 @@ class _OperatorSetupPageState extends State<OperatorSetupPage> {
 
   Future<void> _save() async {
     if (_saving) return;
-    if (_selectedState == null ||
-        _selectedState!.isEmpty ||
-        _selectedCity == null ||
-        _selectedCity!.isEmpty) {
-      setState(() => _error = 'Please select your state and city to continue.');
-      return;
-    }
     setState(() {
       _saving = true;
       _error = null;
@@ -230,12 +156,12 @@ class _OperatorSetupPageState extends State<OperatorSetupPage> {
       await ApiService.post(
         '/operator/self-assign',
         body: {
+          // State/city are no longer asked for here; keep whatever the
+          // operator already had on their assignment.
           'state': _selectedState,
           'city': _selectedCity,
           'event_name': _eventController.text.trim(),
           'kit_id': _selectedKitId,
-          'organizer_id': _selectedOrganizerId,
-          'beneficiary_type': _beneficiaryType,
           'selfie_url': selfieUrl,
         },
       );
@@ -251,85 +177,29 @@ class _OperatorSetupPageState extends State<OperatorSetupPage> {
 
   @override
   Widget build(BuildContext context) {
-    return PopScope(
-      canPop: widget.canGoBack,
-      child: Scaffold(
-        appBar: widget.canGoBack
-            ? AppBar(
-                leading: IconButton(
-                  icon: const Icon(LucideIcons.arrowLeft),
-                  onPressed: () => Navigator.maybePop(context),
-                ),
-              )
-            : null,
-        body: SafeArea(
-          child: _loading
-              ? const SkeletonList()
-              : SingleChildScrollView(
-                  padding: const EdgeInsets.fromLTRB(24, 16, 24, 32),
+    final content = _loading
+        ? const SizedBox(
+            height: 240,
+            child: SkeletonList(
+              rows: 3,
+              padding: EdgeInsets.fromLTRB(24, 16, 24, 16),
+            ),
+          )
+        : Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text('BEING SEVAK', style: AppTextStyles.pageLabel),
-                      const SizedBox(height: 8),
-                      const Text(
-                        'Operator Details',
-                        style: TextStyle(
-                          fontSize: 24,
-                          fontWeight: FontWeight.w700,
-                          color: AppTheme.textPrimary,
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      const Text(
-                        'Please tell us about your location for today before you continue.',
-                        style: TextStyle(
-                          fontSize: 14,
-                          color: AppTheme.textSecondary,
-                        ),
-                      ),
-                      const SizedBox(height: 28),
+                            if (_error != null) ...[
+                              errorHint(context, _error!),
+                              const SizedBox(height: 20),
+                            ],
 
-                      if (_error != null) ...[
-                        errorHint(context, _error!),
-                        const SizedBox(height: 20),
-                      ],
-
-                      const SectionHeader(title: 'Your location today'),
-                      const SizedBox(height: 16),
-
-                      SearchableDropdown(
-                        label: 'State *',
-                        hint: 'Select state',
-                        value: _selectedState,
-                        items: _states
-                            .map((state) => state['name'].toString())
-                            .toList(),
-                        onChanged: (value) {
-                          if (value == null) return;
-                          setState(() {
-                            _selectedState = value;
-                            _selectedCity = null;
-                            _cities = List<String>.from(citiesForState(value));
-                          });
-                        },
-                      ),
-                      const SizedBox(height: 16),
-
-                      SearchableDropdown(
-                        label: 'City *',
-                        hint: _selectedState == null
-                            ? 'Select state first'
-                            : 'Select city',
-                        value: _selectedCity,
-                        items: _cities,
-                        enabled: _selectedState != null,
-                        onChanged: (value) =>
-                            setState(() => _selectedCity = value),
-                      ),
-                      const SizedBox(height: 16),
-
-                      TextFormField(
+                            TextFormField(
                         controller: _eventController,
                         decoration: const InputDecoration(
                           labelText: 'Event',
@@ -359,58 +229,9 @@ class _OperatorSetupPageState extends State<OperatorSetupPage> {
                         isExpanded: true,
                         onChanged: (v) => setState(() => _selectedKitId = v),
                       ),
-                      const SizedBox(height: 16),
-
-                      DropdownButtonFormField<int>(
-                        initialValue: _selectedOrganizerId,
-                        decoration: const InputDecoration(
-                          labelText: 'Organizer',
-                        ),
-                        hint: const Text('Select organizer'),
-                        items: _organizers
-                            .map(
-                              (o) => DropdownMenuItem<int>(
-                                value: o['id'] != null
-                                    ? (o['id'] as num).toInt()
-                                    : null,
-                                child: Text(
-                                  o['name']?.toString() ?? 'Organizer',
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                            )
-                            .toList(),
-                        isExpanded: true,
-                        onChanged: (v) =>
-                            setState(() => _selectedOrganizerId = v),
-                      ),
-                      const SizedBox(height: 16),
-
-                      DropdownButtonFormField<String>(
-                        initialValue: _beneficiaryType,
-                        decoration: const InputDecoration(
-                          labelText: 'Beneficiary Type',
-                        ),
-                        hint: const Text('Select beneficiary type'),
-                        items: _beneficiaryTypes
-                            .map(
-                              (t) => DropdownMenuItem<String>(
-                                value: t,
-                                child: Text(
-                                  t,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                            )
-                            .toList(),
-                        isExpanded: true,
-                        onChanged: (v) =>
-                            setState(() => _beneficiaryType = v),
-                      ),
-
-                      const SizedBox(height: 28),
+                      const SizedBox(height: 18),
                       const SectionHeader(title: 'Your photo'),
-                      const SizedBox(height: 16),
+                      const SizedBox(height: 12),
 
                       Container(
                         padding: const EdgeInsets.all(16),
@@ -482,29 +303,61 @@ class _OperatorSetupPageState extends State<OperatorSetupPage> {
                           ],
                         ),
                       ),
-                      const SizedBox(height: 28),
-
-                      SizedBox(
-                        width: double.infinity,
-                        child: ElevatedButton.icon(
-                          onPressed: _saving ? null : _save,
-                          icon: _saving
-                              ? const SkeletonBox(
-                                  width: 18,
-                                  height: 18,
-                                  borderRadius: 6,
-                                  baseColor: Colors.white24,
-                                  shineColor: Colors.white,
-                                )
-                              : const Icon(LucideIcons.arrowRight, size: 18),
-                          label: Text(
-                            _saving ? 'Saving...' : 'Save & Continue',
-                          ),
-                        ),
-                      ),
                     ],
                   ),
                 ),
+              ),
+              _saveBar(),
+            ],
+          );
+
+    if (widget.embedded) {
+      return PopScope(canPop: widget.canGoBack, child: content);
+    }
+
+    return PopScope(
+      canPop: widget.canGoBack,
+      child: Scaffold(
+        appBar: widget.canGoBack
+            ? AppBar(
+                leading: IconButton(
+                  icon: const Icon(LucideIcons.arrowLeft),
+                  onPressed: () => Navigator.maybePop(context),
+                ),
+              )
+            : null,
+        body: SafeArea(child: SizedBox.expand(child: content)),
+      ),
+    );
+  }
+
+  /// Sticky footer: the save button stays visible while the form scrolls.
+  Widget _saveBar() {
+    return Container(
+      decoration: const BoxDecoration(
+        color: AppTheme.background,
+        border: Border(top: BorderSide(color: AppTheme.divider)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 8, 20, 10),
+          child: SizedBox(
+            width: double.infinity,
+            child: ElevatedButton.icon(
+              onPressed: _saving ? null : _save,
+              icon: _saving
+                  ? const SkeletonBox(
+                      width: 18,
+                      height: 18,
+                      borderRadius: 6,
+                      baseColor: Colors.white24,
+                      shineColor: Colors.white,
+                    )
+                  : const Icon(LucideIcons.arrowRight, size: 18),
+              label: Text(_saving ? 'Saving...' : 'Save & Continue'),
+            ),
+          ),
         ),
       ),
     );

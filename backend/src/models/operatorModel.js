@@ -253,6 +253,17 @@ export const getKitsDashboard = async ({ operatorId, operatorName = null, operat
   const todayStart = new Date();
   todayStart.setHours(0, 0, 0, 0);
 
+  // Registrations captured today (this operator's, when known). created_at is
+  // the column every row has, and it is what the app's date filters use.
+  let registeredTodayQuery = db
+    .from('beneficiaries')
+    .select('id', { count: 'exact', head: true })
+    .gte('created_at', todayStart.toISOString());
+  if (operatorName) {
+    registeredTodayQuery = registeredTodayQuery.eq('created_by', operatorName);
+  }
+  const { count: registeredToday } = await registeredTodayQuery;
+
   let kitGivenQuery = db
     .from('beneficiaries')
     .select('id', { count: 'exact', head: true })
@@ -321,6 +332,7 @@ export const getKitsDashboard = async ({ operatorId, operatorName = null, operat
   return {
     programs,
     total_registered,
+    total_registered_today: registeredToday || 0,
     kit_given_today: kitGivenToday || 0,
     event_name,
     event_id,

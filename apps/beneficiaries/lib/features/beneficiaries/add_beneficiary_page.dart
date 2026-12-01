@@ -1,10 +1,8 @@
 import 'dart:convert';
-import 'dart:io';
 import 'package:dropdown_button2/dropdown_button2.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
-import 'package:image_picker/image_picker.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/lucide_icons.dart';
 import '../../core/constants/indian_locations.dart';
@@ -14,10 +12,12 @@ import '../../core/widgets/searchable_dropdown.dart';
 import '../../core/widgets/app_snackbar.dart';
 import '../../core/widgets/section_header.dart';
 import '../../core/utils/photo_utils.dart';
-import '../../services/aadhaar_ai_ocr.dart';
+import '../../core/widgets/silky_scroll.dart';
 import '../../services/api_service.dart';
+import '../../services/local_registration_store.dart';
+import '../../services/registration_sync_service.dart';
+import 'aadhaar_lens_page.dart';
 import 'camera_capture_page.dart';
-import 'document_capture_page.dart';
 import 'fingerprint_enroll_panel.dart';
 
 enum _DocType { aadhaar, aadhaarBack, udid, disability }
@@ -55,7 +55,11 @@ class _PendingDoc {
 }
 
 class AddBeneficiaryPage extends StatefulWidget {
-  const AddBeneficiaryPage({super.key});
+  /// True when the form is hosted inside a bottom sheet instead of its own
+  /// route: no AppBar, a drag handle, and it closes the sheet on "Done".
+  final bool embedded;
+
+  const AddBeneficiaryPage({super.key, this.embedded = false});
 
   @override
   State<AddBeneficiaryPage> createState() => _AddBeneficiaryPageState();
@@ -75,8 +79,6 @@ class _AddBeneficiaryPageState extends State<AddBeneficiaryPage> {
   final _certNoController = TextEditingController();
 
   bool _ocrBusyProof = false;
-
-  final ImagePicker _picker = ImagePicker();
 
   final List<_PendingDoc> _docs = [
     _PendingDoc(
@@ -117,6 +119,20 @@ class _AddBeneficiaryPageState extends State<AddBeneficiaryPage> {
   bool _ocrBusyFront = false;
   bool _ocrBusyBack = false;
   bool? _isLetter;
+
+  // Templates fetched once when the page opens. Fingerprint scans compare
+  // against this cache instead of downloading the whole biometric DB per scan.
+  List<String> _knownTemplates = const [];
+
+  // Bumped by "Register Next" so the fingerprint panel rebuilds fresh.
+  int _formEpoch = 0;
+
+  // 3-step wizard: 0 = Aadhaar + personal, 1 = disability, 2 = photo + fingers.
+  int _step = 0;
+
+  // Lets the operator save without fingerprints (scanner unavailable, bad
+  // skin condition, or the finger is already registered elsewhere).
+  bool _fingerprintBypassed = false;
 
   static const int requiredFingers = 3;
 
@@ -181,25 +197,54 @@ class _AddBeneficiaryPageState extends State<AddBeneficiaryPage> {
     super.initState();
     _loadNgos();
     _prefillArea();
+    _loadKnownTemplates();
+  }
+
+  /// One background fetch per app session (cached by the sync service).
+  /// Without this the fingerprint panel used to fetch every enrolled template
+  /// on each single scan.
+  Future<void> _loadKnownTemplates() async {
+    final templates = await RegistrationSyncService.cachedTemplates();
+    if (!mounted || templates.isEmpty) return;
+    setState(() => _knownTemplates = templates);
   }
 
   /// City/state default to the operator's own area, chosen on the Operator
   /// Details screen, so a registration only has to change them when the
-  /// beneficiary lives somewhere else.
+  /// beneficiary lives somewhere else. The last known area is cached so this
+  /// still works when the dashboard call fails.
   Future<void> _prefillArea() async {
+    final prefs = await SharedPreferences.getInstance();
+    _applyArea(prefs.getString('cached_operator_area'));
+
     final area = await ApiService.getOperatorArea();
-    if (area == null || !mounted) return;
-    if (area.city.isEmpty && area.state.isEmpty) return;
-    setState(() {
-      if ((_selectedCity == null || _selectedCity!.isEmpty) && area.city.isNotEmpty) {
-        _selectedCity = _matchCity(area.state, area.city);
-        _cityController.text = _selectedCity ?? '';
-      }
-      if ((_selectedState == null || _selectedState!.isEmpty) && area.state.isNotEmpty) {
-        _selectedState = _matchState(area.state);
-        _stateController.text = _selectedState ?? '';
-      }
-    });
+    if (area == null) return;
+    final json = jsonEncode({'city': area.city, 'state': area.state});
+    await prefs.setString('cached_operator_area', json);
+    _applyArea(json);
+  }
+
+  void _applyArea(String? raw) {
+    if (raw == null || raw.isEmpty || !mounted) return;
+    try {
+      final map = jsonDecode(raw);
+      if (map is! Map) return;
+      final city = (map['city'] ?? '').toString().trim();
+      final state = (map['state'] ?? '').toString().trim();
+      if (city.isEmpty && state.isEmpty) return;
+      setState(() {
+        if ((_selectedState == null || _selectedState!.isEmpty) &&
+            state.isNotEmpty) {
+          _selectedState = _matchState(state);
+          _stateController.text = _selectedState ?? '';
+        }
+        if ((_selectedCity == null || _selectedCity!.isEmpty) &&
+            city.isNotEmpty) {
+          _selectedCity = _matchCity(_selectedState, city);
+          _cityController.text = _selectedCity ?? '';
+        }
+      });
+    } catch (_) {}
   }
 
   static String _normPlace(String value) => value
@@ -405,19 +450,41 @@ class _AddBeneficiaryPageState extends State<AddBeneficiaryPage> {
   }
 
   // NGOs for the dropdown. The operator picks which organization the new
-  // member belongs to. Maps each element so a raw List<dynamic> from the
-  // server never trips a List<Map<String, dynamic>> cast.
+  // member belongs to. The last list is cached so the dropdown still works
+  // when the server is slow or unreachable — registration must never block on
+  // it. Maps each element so a raw List<dynamic> from the server never trips a
+  // List<Map<String, dynamic>> cast.
   Future<void> _loadNgos() async {
+    final prefs = await SharedPreferences.getInstance();
+    final cached = prefs.getString('cached_ngo_options');
+    if (cached != null && cached.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(cached);
+        if (decoded is List && decoded.isNotEmpty && mounted) {
+          setState(() {
+            _ngos
+              ..clear()
+              ..addAll(decoded.whereType<Map>().map(
+                    (e) => Map<String, dynamic>.from(e),
+                  ));
+          });
+        }
+      } catch (_) {}
+    }
+
     try {
       final list = await ApiService.getList('/ngos/options');
       if (!mounted) return;
+      final mapped =
+          list.map((e) => Map<String, dynamic>.from(e)).toList();
       setState(() {
         _ngos
           ..clear()
-          ..addAll(list.map((e) => Map<String, dynamic>.from(e)));
+          ..addAll(mapped);
       });
+      await prefs.setString('cached_ngo_options', jsonEncode(mapped));
     } catch (_) {
-      // Dropdown stays empty - operator can still register without an NGO.
+      // Dropdown falls back to the cached list (or stays empty offline).
     }
   }
 
@@ -522,9 +589,6 @@ class _AddBeneficiaryPageState extends State<AddBeneficiaryPage> {
     }
   }
 
-  String _docLabel(_DocType type) =>
-      _docs.firstWhere((d) => d.type == type).label;
-
   _PendingDoc _doc(_DocType t) => _docs.firstWhere((d) => d.type == t);
 
   String? _normalizeGender(String raw) {
@@ -547,218 +611,144 @@ class _AddBeneficiaryPageState extends State<AddBeneficiaryPage> {
   // AADHAAR: CAPTURE + OCR (all on this page)
   // ------------------------------------------------------------
 
-  Future<ImageSource?> _chooseSource() {
-    return showModalBottomSheet<ImageSource>(
-      context: context,
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: const Icon(
-                Icons.camera_alt_outlined,
-                color: AppColors.primaryBlue,
-              ),
-              title: const Text('Camera'),
-              onTap: () => Navigator.pop(ctx, ImageSource.camera),
-            ),
-            ListTile(
-              leading: const Icon(
-                Icons.photo_library_outlined,
-                color: AppColors.primaryBlue,
-              ),
-              title: const Text('Gallery'),
-              onTap: () => Navigator.pop(ctx, ImageSource.gallery),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  /// Picks one side of the Aadhaar card, attaches it, then reads it with OCR.
+  /// Opens the Lens-style camera + review for one side. The page captures the
+  /// photo, reads it on-device, shows the highlight boxes / editable fields and
+  /// returns the reviewed values.
   Future<void> _captureAadhaarSide({required bool front}) async {
     if (!mounted) return;
 
+    setState(() {
+      if (front) {
+        _ocrBusyFront = true;
+      } else {
+        _ocrBusyBack = true;
+      }
+    });
+
+    AadhaarLensResult? result;
     try {
-      final XFile? file = await _picker.pickImage(
-        source: ImageSource.camera,
-        imageQuality: 85,
-        maxWidth: 1600,
-        maxHeight: 1600,
+      result = await openAadhaarLens(
+        context,
+        front: front,
+        title: front ? 'Scan Aadhaar (front)' : 'Scan Aadhaar (back)',
+        valuesBuilder: (rawText) {
+          if (front) {
+            return {
+              'name': _extractName(rawText) ?? '',
+              'dob': _extractDob(rawText) ?? '',
+              'gender': _extractGender(rawText) ?? '',
+              'aadhaar': _extractAadhaar(rawText) ?? '',
+            };
+          }
+          final cityState = _extractCityState(rawText);
+          return {
+            'address': _extractAddress(rawText) ?? '',
+            'state': cityState.state ?? '',
+            'city': cityState.city ?? '',
+            'pincode': RegExp(r'\b\d{6}\b').firstMatch(rawText)?.group(0) ??
+                '',
+          };
+        },
       );
-
-      if (file == null || !mounted) return;
-
-      final bytes = await file.readAsBytes();
-
-      if (!mounted) return;
-
-      setState(() {
-        final doc = _doc(front ? _DocType.aadhaar : _DocType.aadhaarBack);
-
-        doc.base64 = base64Encode(bytes);
-        doc.name = front ? 'aadhaar_front.jpg' : 'aadhaar_back.jpg';
-        if (front) _isLetter = null;
-        if (front) {
-          _ocrBusyFront = true;
-        } else {
-          _ocrBusyBack = true;
-        }
-      });
-
-      await _readAadhaarSide(file.path, bytes: bytes, front: front);
     } catch (e) {
       if (!mounted) return;
-
       setState(() {
         _ocrBusyFront = false;
         _ocrBusyBack = false;
       });
-
       showAppSnackbar(
         context,
-        'Could not capture Aadhaar image: $e',
+        'Could not open the Aadhaar scanner: ${e.toString().replaceFirst('Exception: ', '')}',
         error: true,
       );
-    }
-  }
-
-  Future<void> _readAadhaarSide(
-    String path, {
-    required Uint8List bytes,
-    required bool front,
-  }) async {
-    // 1. On-device pass: fast and works offline.
-    var text = '';
-    var localFailed = false;
-    final recognizer = TextRecognizer(script: TextRecognitionScript.latin);
-    try {
-      final result = await recognizer.processImage(
-        InputImage.fromFilePath(path),
-      );
-      text = result.text;
-    } catch (_) {
-      localFailed = true;
-    } finally {
-      await recognizer.close();
-    }
-
-    // 2. Parse whatever ML Kit saw.
-    final aadhaar = front ? _extractAadhaar(text) : null;
-    final dobText = front ? _extractDob(text) : null;
-    final gender = front ? _extractGender(text) : null;
-    final name = front ? _extractName(text) : null;
-    final letter = front ? _extractLetterAddress(text) : null;
-    final localAddress = front ? null : _extractAddress(text);
-    final localCityState = front ? null : _extractCityState(text);
-
-    // 3. Address accuracy comes from the printed VTC/District/State/PIN rows,
-    //    which the local line parser keeps mangling, so ALWAYS ask the vision
-    //    model for the back side. The front is only escalated when it is blurry,
-    //    incomplete, or is an Aadhaar letter (which carries the address too).
-    final sharpness = await compute(AadhaarAiOcr.sharpnessOf, bytes);
-    final found = front
-        ? [name, dobText, gender, aadhaar]
-            .where((v) => v != null && v.isNotEmpty)
-            .length
-        : [localAddress].where((v) => v != null && v.isNotEmpty).length;
-
-    final aiRequested = front
-        ? (letter != null ||
-            AadhaarAiOcr.shouldUseAi(
-              localFailed: localFailed,
-              foundFields: found,
-              expectedFields: 4,
-              textLength: text.trim().length,
-              sharpness: sharpness,
-            ))
-        : true;
-
-    Map<String, dynamic>? ai;
-    if (aiRequested) {
-      try {
-        // 'all' also recovers the address when the photo is an Aadhaar
-        // *letter* (blur can hide the "To" marker the local letter parser
-        // relies on). A plain front has no address, so nothing is invented.
-        ai = await AadhaarAiOcr.read(
-          bytes,
-          side: front ? 'all' : 'back',
-        );
-      } catch (e) {
-        debugPrint('Aadhaar AI read failed (back/front OCR): $e');
-        ai = null; // offline / model unavailable — keep the local read
-      }
+      return;
     }
 
     if (!mounted) return;
 
-    // 4. Apply. When both engines found a field the AI value wins: that is the
-    //    whole point of the fallback.
-    if (front) {
-      _applyFrontFields(
-        name: name,
-        dobText: dobText,
-        gender: gender,
-        aadhaar: aadhaar,
-        letter: letter,
-        ai: ai,
-      );
-    } else {
-      _applyBackFields(
-        address: localAddress,
-        cityState: localCityState,
-        ai: ai,
-      );
-    }
-
-    final gotSomething = front
-        ? (ai?.isNotEmpty ?? false) ||
-            [name, dobText, gender, aadhaar]
-                .any((v) => v != null && v.isNotEmpty)
-        : (ai?.isNotEmpty ?? false) ||
-            (localAddress != null && localAddress.isNotEmpty);
-
-    if (!gotSomething) {
+    if (result == null) {
       setState(() {
         _ocrBusyFront = false;
         _ocrBusyBack = false;
-        if (front) _isLetter = false;
       });
-      showAppSnackbar(
-        context,
-        'Image attached, but details could not be read. Fill them manually.',
-        warning: true,
-      );
       return;
     }
 
-    final aiUsed = ai != null && ai.isNotEmpty;
-    if (!front && aiRequested && !aiUsed) {
-      // Offline / model down: the address shown is the local heuristic, which
-      // is the least reliable part of the read. Say so instead of implying it
-      // was verified.
+    final reviewed = result;
+
+    setState(() {
+      final doc = _doc(front ? _DocType.aadhaar : _DocType.aadhaarBack);
+      doc.base64 = base64Encode(reviewed.imageBytes);
+      doc.name = front ? 'aadhaar_front.jpg' : 'aadhaar_back.jpg';
+      if (front) _isLetter = null;
+      _ocrBusyFront = false;
+      _ocrBusyBack = false;
+    });
+
+    if (front) {
+      final letter = _extractLetterAddress(reviewed.rawText);
+      _applyFrontFields(
+        name: _extractName(reviewed.rawText),
+        dobText: _extractDob(reviewed.rawText),
+        gender: _extractGender(reviewed.rawText),
+        aadhaar: _extractAadhaar(reviewed.rawText),
+        letter: letter,
+        ai: null,
+      );
+      if (!mounted) return;
+
+      setState(() {
+        final nameText = (reviewed.values['name'] ?? '').trim();
+        if (nameText.isNotEmpty) _fullNameController.text = nameText;
+
+        final dobValue = (reviewed.values['dob'] ?? '').trim();
+        final dobDate = dobValue.isEmpty
+            ? null
+            : (_parseOcrDob(dobValue) ?? _parseAiDob(dobValue));
+        if (dobDate != null) {
+          _dob = dobDate;
+          _dobController.text = _formatDob(dobDate);
+        }
+
+        final genderValue = _normalizeGender(reviewed.values['gender'] ?? '');
+        if (genderValue != null) _gender = genderValue;
+
+        final number =
+            (reviewed.values['aadhaar'] ?? '').replaceAll(RegExp(r'\D'), '');
+        if (number.length == 12 && _isValidAadhaarNumber(number)) {
+          _aadhaarController.text = number;
+        }
+      });
+
       showAppSnackbar(
         context,
-        'Address read on-device; AI could not verify it. Please check it carefully.',
-        warning: true,
+        letter != null
+            ? 'Details captured. Back side not needed.'
+            : 'Details captured. Please verify them.',
+        success: true,
       );
-      return;
-    }
+    } else {
+      final address = (reviewed.values['address'] ?? '').trim();
+      final state = (reviewed.values['state'] ?? '').trim();
+      final city = (reviewed.values['city'] ?? '').trim();
+      final pincode = (reviewed.values['pincode'] ?? '').trim();
 
-    showAppSnackbar(
-      context,
-      aiUsed
-          ? (front
-              ? 'AI read this side. Please verify every field.'
-              : 'AI read the address. Please verify it.')
-          : (front
-              ? (letter != null
-                  ? 'Aadhaar and address read. Back side not needed. Please verify.'
-                  : 'Front side read. Now scan the back side for the address.')
-              : 'Back side read. Please verify the address.'),
-      success: true,
-    );
+      _applyBackFields(
+        address: address.isEmpty ? null : address,
+        cityState: (
+          city: city.isEmpty ? null : city,
+          state: state.isEmpty ? null : state,
+        ),
+        pincode: pincode.isEmpty ? null : pincode,
+        ai: null,
+      );
+
+      showAppSnackbar(
+        context,
+        'Address captured. Please verify it.',
+        success: true,
+      );
+    }
   }
 
   /// Fills the personal fields from the local read, overriding with AI values
@@ -867,6 +857,7 @@ class _AddBeneficiaryPageState extends State<AddBeneficiaryPage> {
     required String? address,
     required ({String? city, String? state})? cityState,
     required Map<String, dynamic>? ai,
+    String? pincode,
   }) {
     String? aiStr(String key) {
       final v = ai?[key]?.toString().trim();
@@ -875,17 +866,23 @@ class _AddBeneficiaryPageState extends State<AddBeneficiaryPage> {
 
     final aiAddress = aiStr('address_line_1');
     final finalAddress = aiAddress ?? address;
-    final cs = finalAddress == null
-        ? cityState
+    final parsed = finalAddress == null
+        ? null
         : _extractCityState(finalAddress);
+    // Explicit picks from the lens panel win over text parsing.
+    final city = aiStr('vtc') ??
+        aiStr('district') ??
+        cityState?.city ??
+        parsed?.city;
+    final state = aiStr('state') ?? cityState?.state ?? parsed?.state;
     final pin = aiStr('pincode') ??
-        (finalAddress == null
-            ? null
-            : RegExp(r'\b\d{6}\b').firstMatch(finalAddress)?.group(0));
-    // Use the printed VTC / District / State rows instead of re-splitting the
-    // address string (the old guess is what made the city wrong).
-    final city = aiStr('vtc') ?? aiStr('district') ?? cs?.city;
-    final state = aiStr('state') ?? cs?.state;
+        ((pincode ?? '').trim().isNotEmpty
+            ? pincode!.trim()
+            : (finalAddress == null
+                ? null
+                : RegExp(r'\b\d{6}\b')
+                    .firstMatch(finalAddress)
+                    ?.group(0)));
 
     setState(() {
       _ocrBusyBack = false;
@@ -900,7 +897,7 @@ class _AddBeneficiaryPageState extends State<AddBeneficiaryPage> {
       if (city != null) {
         final match = _matchCity(state, city) ??
             _matchCity(state, aiStr('district')) ??
-            _matchCity(state, cs?.city);
+            _matchCity(state, parsed?.city);
         if (match != null) {
           _selectedCity = match;
           _cityController.text = match;
@@ -912,68 +909,6 @@ class _AddBeneficiaryPageState extends State<AddBeneficiaryPage> {
         _stateController.text = stateMatch;
       }
     });
-  }
-
-  /// Re-reads an already attached side with the vision model. The automatic
-  /// pass only calls AI when the local read looks weak, so this is the manual
-  /// escape hatch for a photo that parsed confidently but wrongly.
-  Future<void> _reReadWithAi({required bool front}) async {
-    final doc = _doc(front ? _DocType.aadhaar : _DocType.aadhaarBack);
-    final bytes = doc.bytes;
-    if (bytes == null || bytes.isEmpty) return;
-
-    setState(() {
-      if (front) {
-        _ocrBusyFront = true;
-      } else {
-        _ocrBusyBack = true;
-      }
-    });
-
-    Map<String, dynamic>? ai;
-    try {
-      ai = await AadhaarAiOcr.read(
-        bytes,
-        side: front ? 'all' : 'back',
-      );
-    } catch (e) {
-      debugPrint('Aadhaar AI re-read failed: $e');
-      ai = null;
-    }
-    if (!mounted) return;
-
-    if (ai == null || ai.isEmpty) {
-      setState(() {
-        _ocrBusyFront = false;
-        _ocrBusyBack = false;
-      });
-      showAppSnackbar(
-        context,
-        'AI could not read this photo. Check the connection and try again.',
-        warning: true,
-      );
-      return;
-    }
-
-    if (front) {
-      _applyFrontFields(
-        name: null,
-        dobText: null,
-        gender: null,
-        aadhaar: null,
-        letter: null,
-        ai: ai,
-      );
-    } else {
-      _applyBackFields(address: null, cityState: null, ai: ai);
-    }
-
-    showAppSnackbar(
-      context,
-      'AI re-read this side. Please verify every field.',
-      success: true,
-      warning: true,
-    );
   }
 
   // ---------------- OCR text parsing ----------------
@@ -1590,102 +1525,6 @@ class _AddBeneficiaryPageState extends State<AddBeneficiaryPage> {
     return hits.length == 1 ? hits.first : null;
   }
 
-  /// Reads the attached UDID card / disability certificate and fills
-  Future<void> _readProofDoc(Uint8List bytes) async {
-    setState(() => _ocrBusyProof = true);
-    final recognizer = TextRecognizer(script: TextRecognitionScript.latin);
-    File? tmp;
-    try {
-      // ML Kit reads from a file, so write the image to a temp file first.
-      tmp = File(
-        '${Directory.systemTemp.path}/proof_${DateTime.now().millisecondsSinceEpoch}.jpg',
-      );
-      await tmp.writeAsBytes(bytes, flush: true);
-
-      final result = await recognizer.processImage(
-        InputImage.fromFilePath(tmp.path),
-      );
-      final text = result.text;
-      debugPrint('PROOF OCR TEXT:\n$text');
-      if (!mounted) return;
-
-      final certNo = _extractCertNo(text);
-      final pct = _extractDisabilityPercent(text);
-      final type = _extractDisabilityType(text);
-
-      setState(() {
-        _ocrBusyProof = false;
-        if (certNo != null) _certNoController.text = certNo;
-        if (pct != null) _disabilityPctController.text = pct.toString();
-        if (type != null) _disabilityType = type;
-      });
-
-      final found = <String>[
-        if (certNo != null) 'certificate no.',
-        if (type != null) 'type',
-        if (pct != null) '$pct%',
-      ];
-      if (found.isEmpty) {
-        showAppSnackbar(
-          context,
-          'Document attached, but details could not be read. Please fill them in.',
-          warning: true,
-        );
-      } else {
-        showAppSnackbar(
-          context,
-          'Read ${found.join(', ')}. Please verify.',
-          success: true,
-        );
-      }
-    } catch (_) {
-      if (!mounted) return;
-      setState(() => _ocrBusyProof = false);
-      showAppSnackbar(
-        context,
-        'Document attached, but details could not be read. Please fill them in.',
-        warning: true,
-      );
-    } finally {
-      await recognizer.close();
-      try {
-        await tmp?.delete();
-      } catch (_) {}
-    }
-  }
-
-  // ------------------------------------------------------------
-  // UDID / DISABILITY CERTIFICATE (document scanner page)
-  // ------------------------------------------------------------
-
-  Future<void> _uploadDocument(_DocType selected) async {
-    final Map<String, dynamic>? result =
-        await Navigator.push<Map<String, dynamic>>(
-          context,
-          MaterialPageRoute(builder: (_) => const DocumentCapturePage()),
-        );
-    if (result == null || !mounted) return;
-
-    final b64 = result['base64']?.toString();
-    setState(() {
-      final doc = _doc(selected);
-      doc.base64 = b64;
-      doc.name = result['name']?.toString() ?? 'scanned_document.jpg';
-    });
-    showAppSnackbar(
-      context,
-      '${_docLabel(selected)} copy attached.',
-      success: true,
-    );
-
-    // Read the document and fill the disability fields.
-    if (b64 != null && b64.isNotEmpty) {
-      try {
-        await _readProofDoc(base64Decode(b64));
-      } catch (_) {}
-    }
-  }
-
   // -----------------------------------------------------------
   // DOCUMENTS UI
   // ------------------------------------------------------------
@@ -1896,33 +1735,35 @@ class _AddBeneficiaryPageState extends State<AddBeneficiaryPage> {
   }
 
   /// Header line with "x/2 uploaded" counter and a progress bar.
-  Widget _docsProgress() {
+  Widget _docsProgress({required bool showAadhaar, required bool showProof}) {
     final aadhaarDone = _doc(_DocType.aadhaar).base64 != null;
     final proofDone =
         _doc(_DocType.udid).base64 != null ||
         _doc(_DocType.disability).base64 != null;
-    final done = (aadhaarDone ? 1 : 0) + (proofDone ? 1 : 0);
+    final total = (showAadhaar ? 1 : 0) + (showProof ? 1 : 0);
+    final done = (showAadhaar && aadhaarDone ? 1 : 0) +
+        (showProof && proofDone ? 1 : 0);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(
           children: [
-            const Expanded(
+            Expanded(
               child: Text(
-                'Upload 2 documents to continue',
-                style: TextStyle(
+                'Upload $total document${total == 1 ? '' : 's'} to continue',
+                style: const TextStyle(
                   fontSize: 12.5,
                   color: AppColors.textSecondary,
                 ),
               ),
             ),
             Text(
-              '$done/2 uploaded',
+              '$done/$total uploaded',
               style: TextStyle(
                 fontSize: 12.5,
                 fontWeight: FontWeight.w700,
-                color: done == 2
+                color: done == total
                     ? AppColors.successGreen
                     : AppColors.primaryBlue,
               ),
@@ -1933,10 +1774,10 @@ class _AddBeneficiaryPageState extends State<AddBeneficiaryPage> {
         ClipRRect(
           borderRadius: BorderRadius.circular(6),
           child: LinearProgressIndicator(
-            value: done / 2,
+            value: total == 0 ? 0 : done / total,
             minHeight: 6,
             backgroundColor: AppColors.primaryBlueSoft,
-            color: done == 2 ? AppColors.successGreen : AppColors.primaryBlue,
+            color: done == total ? AppColors.successGreen : AppColors.primaryBlue,
           ),
         ),
       ],
@@ -2083,12 +1924,6 @@ class _AddBeneficiaryPageState extends State<AddBeneficiaryPage> {
               child: Row(
                 children: [
                   action(
-                    Icons.auto_awesome,
-                    'Read with AI',
-                    () => _reReadWithAi(front: front),
-                  ),
-                  const SizedBox(width: 6),
-                  action(
                     Icons.refresh_rounded,
                     'Replace',
                     () => _captureAadhaarSide(front: front),
@@ -2156,40 +1991,79 @@ class _AddBeneficiaryPageState extends State<AddBeneficiaryPage> {
     );
   }
 
-  /// Document 2: UDID card OR Disability certificate (any one).
-  Future<_DocType?> _chooseProofType() {
-    return showModalBottomSheet<_DocType>(
-      context: context,
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: const Icon(
-                LucideIcons.camera,
-                color: AppColors.primaryBlue,
-              ),
-              title: const Text('UDID Card'),
-              onTap: () => Navigator.pop(ctx, _DocType.udid),
-            ),
-            ListTile(
-              leading: const Icon(
-                LucideIcons.camera,
-                color: AppColors.primaryBlue,
-              ),
-              title: const Text('Disability Certificate'),
-              onTap: () => Navigator.pop(ctx, _DocType.disability),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
   Future<void> _pickDisabilityProof() async {
-    final type = await _chooseProofType();
-    if (type == null || !mounted) return;
-    await _uploadDocument(type);
+    if (!mounted) return;
+
+    setState(() => _ocrBusyProof = true);
+
+    AadhaarLensResult? result;
+    try {
+      result = await openAadhaarLens(
+        context,
+        front: false,
+        proof: true,
+        title: 'Scan disability proof',
+        valuesBuilder: (text) => {
+          'cert_no': _extractCertNo(text) ?? '',
+          'disability_type': _extractDisabilityType(text) ?? '',
+          'disability_pct':
+              (_extractDisabilityPercent(text) ?? '').toString(),
+        },
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _ocrBusyProof = false);
+      showAppSnackbar(
+        context,
+        'Could not open the proof scanner: ${e.toString().replaceFirst('Exception: ', '')}',
+        error: true,
+      );
+      return;
+    }
+
+    if (!mounted) return;
+    if (result == null) {
+      setState(() => _ocrBusyProof = false);
+      return;
+    }
+
+    final reviewed = result;
+    final isCertificate = reviewed.values['proof_type'] == 'certificate';
+    final type = isCertificate ? _DocType.disability : _DocType.udid;
+    final other = isCertificate ? _DocType.udid : _DocType.disability;
+
+    setState(() {
+      final doc = _doc(type);
+      doc.base64 = base64Encode(reviewed.imageBytes);
+      doc.name = isCertificate
+          ? 'disability_certificate.jpg'
+          : 'udid_card.jpg';
+
+      final otherDoc = _doc(other);
+      otherDoc.base64 = null;
+      otherDoc.name = null;
+
+      final certNo = (reviewed.values['cert_no'] ?? '').trim();
+      if (certNo.isNotEmpty) _certNoController.text = certNo;
+
+      final pct = int.tryParse(reviewed.values['disability_pct'] ?? '');
+      if (pct != null && pct >= 1 && pct <= 100) {
+        _disabilityPctController.text = pct.toString();
+      }
+
+      final typeValue = (reviewed.values['disability_type'] ?? '').trim();
+      if (_disabilityTypes.contains(typeValue)) {
+        _disabilityType = typeValue;
+      }
+
+      _ocrBusyProof = false;
+    });
+
+    showAppSnackbar(
+      context,
+      'Disability proof captured. Please verify the details.',
+      success: true,
+    );
   }
 
   /// Document 2: one upload section for UDID card OR Disability certificate.
@@ -2206,7 +2080,7 @@ class _AddBeneficiaryPageState extends State<AddBeneficiaryPage> {
         title: attached.label,
         subtitle: _ocrBusyProof ? 'Reading details...' : 'Attached',
         locked: locked,
-        onReplace: () => _uploadDocument(attached.type),
+        onReplace: () => _pickDisabilityProof(),
         onRemove: () => setState(() {
           attached.base64 = null;
           attached.name = null;
@@ -2312,7 +2186,6 @@ class _AddBeneficiaryPageState extends State<AddBeneficiaryPage> {
     // ------------------------------------------------------------
 
     final aadhaar = _doc(_DocType.aadhaar);
-    final aadhaarBack = _doc(_DocType.aadhaarBack);
     final udid = _doc(_DocType.udid);
     final disability = _doc(_DocType.disability);
     final certNo = _certNoController.text.trim();
@@ -2402,10 +2275,11 @@ class _AddBeneficiaryPageState extends State<AddBeneficiaryPage> {
     // FINGERPRINT VALIDATION
     // ------------------------------------------------------------
 
-    if (!_fingersReady || _captured.length < requiredFingers) {
+    if (!_fingerprintBypassed &&
+        (!_fingersReady || _captured.length < requiredFingers)) {
       showAppSnackbar(
         context,
-        'Please scan all 3 fingerprints before registering.',
+        '3 fingerprints scan karein, ya bypass on karein.',
         warning: true,
       );
       return;
@@ -2470,7 +2344,8 @@ class _AddBeneficiaryPageState extends State<AddBeneficiaryPage> {
 
         if (aadhaarNumber.isNotEmpty) 'aadhaar_number': aadhaarNumber,
 
-        // Photo is uploaded to S3 after creation (see below).
+        // Photo and documents are attached to the queued record below and
+        // uploaded by the sync step.
 
         // Disability API parameters
         'disabilities': [
@@ -2486,121 +2361,61 @@ class _AddBeneficiaryPageState extends State<AddBeneficiaryPage> {
       debugPrint('BENEFICIARY API BODY: ${jsonEncode(body)}');
 
       // ------------------------------------------------------------
-      // CREATE BENEFICIARY
+      // SAVE ON DEVICE
       // ------------------------------------------------------------
+      // Nothing goes to the server here. The registration is written to the
+      // phone and the "Sync Now" button pushes it later, so an operator can
+      // register a whole camp without waiting on the network.
 
-      final result = await ApiService.post('/beneficiaries', body: body);
+      final localId = LocalRegistrationStore.newId();
 
-      final created = Map<String, dynamic>.from(result['beneficiary'] ?? {});
+      final docs = <PendingDocData>[
+        for (final doc in _docs)
+          if (doc.base64 != null && doc.base64!.isNotEmpty)
+            PendingDocData(
+              documentType: _docTypeId(doc.type),
+              fileBase64: doc.base64!,
+              mimeType: 'image/jpeg',
+              fileName: doc.name ?? 'scanned_document.jpg',
+              key: _docKey(doc.type),
+            ),
+      ];
 
-      final code = created['beneficiary_code']?.toString();
-      final id = created['id'];
+      final record = PendingRegistration(
+        localId: localId,
+        createdAt: DateTime.now().toIso8601String(),
+        body: {...body, 'client_sync_id': localId},
+        photoBase64: _photoBase64,
+        docs: docs,
+        fingerprints: [
+          for (final fingerprint in _captured) fingerprint.toEnrollBody(),
+        ],
+        fullName: fullName,
+        mobile: mobile,
+      );
 
-      // ------------------------------------------------------------
-      // FINGERPRINT ENROLLMENT
-      // ------------------------------------------------------------
-
-      if (code != null && code.isNotEmpty) {
-        for (final fingerprint in _captured) {
-          await ApiService.post(
-            '/biometrics/enroll',
-            body: {'beneficiary_code': code, ...fingerprint.toEnrollBody()},
-            timeout: const Duration(minutes: 1),
-          );
-        }
-      }
-
-      // ------------------------------------------------------------
-      // PROFILE PHOTO UPLOAD (S3)
-      // ------------------------------------------------------------
-      if (id != null && _photoBase64 != null && _photoBase64!.isNotEmpty) {
-        try {
-          final photoResult = await ApiService.post(
-            '/beneficiaries/$id/photo',
-            body: {'file_base64': _photoBase64, 'mime_type': 'image/jpeg'},
-            timeout: const Duration(minutes: 2),
-          );
-          final url = photoResult['file_url']?.toString();
-          if (url != null && url.isNotEmpty) {
-            created['photo'] = url;
-          }
-        } catch (e) {
-          if (mounted) {
-            showAppSnackbar(context, 'Photo upload failed: $e', error: true);
-          }
-        }
-      }
-      // ------------------------------------------------------------
-      // DOCUMENT UPLOAD
-      // ------------------------------------------------------------
-
-      final serverWarnings =
-          (result['warnings'] as List?)?.cast<String>() ?? const <String>[];
-
-      final failedDocs = <String>[];
-
-      if (id != null) {
-        for (final doc in _docs.where(
-          (d) => d.base64 != null && d.base64!.isNotEmpty,
-        )) {
-          var uploaded = false;
-
-          for (var attempt = 1; attempt <= 3 && !uploaded; attempt++) {
-            try {
-              await ApiService.post(
-                '/beneficiaries/$id/documents',
-                body: {
-                  'document_type': _docTypeId(doc.type),
-                  'file_base64': doc.base64,
-                  'mime_type': 'image/jpeg',
-                  'file_name': doc.name ?? 'scanned_document.jpg',
-                },
-                timeout: const Duration(minutes: 2),
-              );
-
-              uploaded = true;
-            } catch (_) {
-              if (attempt < 3) {
-                await Future<void>.delayed(
-                  Duration(milliseconds: 800 * attempt),
-                );
-              }
-            }
-          }
-
-          if (!uploaded) {
-            failedDocs.add(_docLabel(doc.type));
-          }
-        }
-      }
+      await LocalRegistrationStore.save(record);
 
       if (!mounted) return;
 
+      final pending = await LocalRegistrationStore.pendingCount();
+
       setState(() {
         _loading = false;
-        _created = created;
+        _created = {'id': localId, 'local': true};
       });
 
-      final headline = code != null && code.isNotEmpty
-          ? 'Beneficiary registered: $code'
-          : 'Beneficiary registered successfully';
+      final registerNext = await _showSavedDialog(fullName, pending);
 
-      final problems = <String>[
-        ...failedDocs.map((d) => 'Could not upload $d'),
-        ...serverWarnings,
-      ];
+      if (!mounted) return;
 
-      if (problems.isEmpty) {
-        showAppSnackbar(context, headline, success: true);
+      if (registerNext) {
+        _resetForm();
+      } else if (widget.embedded) {
+        Navigator.of(context).maybePop();
       } else {
-        showAppSnackbar(
-          context,
-          '$headline. ${problems.join('. ')}',
-          warning: true,
-        );
+        Navigator.of(context).popUntil((route) => route.isFirst);
       }
-
-      Navigator.of(context).popUntil((route) => route.isFirst);
     } catch (e) {
       if (!mounted) return;
 
@@ -2626,6 +2441,164 @@ class _AddBeneficiaryPageState extends State<AddBeneficiaryPage> {
     }
   }
 
+  /// Local key for the upload queue. Aadhaar front and back both go to the
+  /// server as `aadhaar_card`, so the sync needs a finer key to avoid skipping
+  /// the second side.
+  String _docKey(_DocType type) {
+    switch (type) {
+      case _DocType.aadhaar:
+        return 'aadhaar_front';
+      case _DocType.aadhaarBack:
+        return 'aadhaar_back';
+      case _DocType.udid:
+        return 'udid_card';
+      case _DocType.disability:
+        return 'disability_certificate';
+    }
+  }
+
+  Future<bool> _showSavedDialog(String name, int pending) async {
+    final result = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: Row(
+          children: [
+            Container(
+              width: 36,
+              height: 36,
+              decoration: const BoxDecoration(
+                color: AppColors.successGreenSoft,
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(
+                LucideIcons.checkCircle,
+                size: 20,
+                color: AppColors.successGreen,
+              ),
+            ),
+            const SizedBox(width: 10),
+            const Expanded(child: Text('Saved on device')),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              name.trim().isEmpty
+                  ? 'Registration phone pe save ho gaya.'
+                  : '$name phone pe save ho gaya.',
+              style: const TextStyle(
+                fontSize: 13.5,
+                height: 1.4,
+                color: AppColors.textPrimary,
+              ),
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'Server pe bhejne ke liye Home se "Sync Now" dabayein. '
+              'Network na ho to bhi data safe hai.',
+              style: TextStyle(
+                fontSize: 12.5,
+                height: 1.45,
+                color: AppColors.textSecondary,
+              ),
+            ),
+            const SizedBox(height: 14),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: AppColors.primaryBlueSoft,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(
+                    LucideIcons.refreshCw,
+                    size: 15,
+                    color: AppColors.primaryBlue,
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    '$pending pending sync',
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.primaryBlue,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Done'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Register Next'),
+          ),
+        ],
+      ),
+    );
+    return result == true;
+  }
+
+  /// Clears everything that belongs to the person just saved so the next
+  /// registration can start immediately. NGO + area are kept because a camp is
+  /// usually one organisation and one locality.
+  void _resetForm() {
+    _formKey.currentState?.reset();
+
+    _fullNameController.clear();
+    _mobileController.clear();
+    _locationController.clear();
+    _pincodeController.clear();
+    _aadhaarController.clear();
+    _dobController.clear();
+    _certNoController.clear();
+    _disabilityPctController.clear();
+    _occupationDetailController.clear();
+
+    for (final doc in _docs) {
+      doc.base64 = null;
+      doc.name = null;
+    }
+
+    setState(() {
+      _formEpoch++;
+      _step = 0;
+      _fingerprintBypassed = false;
+      _gender = null;
+      _dob = null;
+      _occupation = null;
+      _disabilityType = null;
+      _photo = null;
+      _photoBase64 = null;
+      _photoBusy = false;
+      _captured = [];
+      _fingersReady = false;
+      _ocrBusyFront = false;
+      _ocrBusyBack = false;
+      _ocrBusyProof = false;
+      _isLetter = null;
+      _created = null;
+      _loading = false;
+      _selectedState = null;
+      _selectedCity = null;
+      _stateController.clear();
+      _cityController.clear();
+    });
+
+    _prefillArea();
+  }
+
   // ------------------------------------------------------------
   // BUILD
   // ------------------------------------------------------------
@@ -2634,32 +2607,24 @@ class _AddBeneficiaryPageState extends State<AddBeneficiaryPage> {
   Widget build(BuildContext context) {
     final created = _created;
 
-    return Scaffold(
-      appBar: AppBar(title: const Text('Add Beneficiary')),
-      body: Form(
-        key: _formKey,
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(24, 8, 24, 32),
-          children: [
+    final form = Form(
+      key: _formKey,
+      child: ListView(
+        key: ValueKey('step-list-$_step'),
+        physics: widget.embedded
+            ? const SilkyScrollPhysics(parent: AlwaysScrollableScrollPhysics())
+            : null,
+        padding: EdgeInsets.fromLTRB(24, widget.embedded ? 4 : 8, 24, 32),
+        children: [
+            if (_step == 0) ...[
             // ============================================================
-            // DOCUMENTS
+            // STEP 1 — AADHAAR
             // ============================================================
-            const SectionHeader(title: 'Documents'),
+            const SectionHeader(title: 'Aadhaar Card'),
             const SizedBox(height: 8),
 
-            _docsProgress(),
-            const SizedBox(height: 16),
-
-            const Text(
-              '1. Aadhaar Card',
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w700,
-                color: AppColors.textPrimary,
-              ),
-            ),
-
-            const SizedBox(height: 4),
+            _docsProgress(showAadhaar: true, showProof: false),
+            const SizedBox(height: 14),
 
             const Text(
               'Scan the Aadhaar card. Details are filled in automatically.',
@@ -2669,21 +2634,6 @@ class _AddBeneficiaryPageState extends State<AddBeneficiaryPage> {
             const SizedBox(height: 10),
 
             _aadhaarSlot(_loading || created != null),
-
-            const SizedBox(height: 18),
-
-            const Text(
-              '2. Disability Proof (UDID or Certificate)',
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w700,
-                color: AppColors.textPrimary,
-              ),
-            ),
-
-            const SizedBox(height: 8),
-
-            _disabilityProofSlot(_loading || created != null),
 
             const SizedBox(height: 24),
 
@@ -2821,47 +2771,6 @@ class _AddBeneficiaryPageState extends State<AddBeneficiaryPage> {
 
                 return null;
               },
-              enabled: !_loading && created == null,
-            ),
-
-            const SizedBox(height: 16),
-
-            // ------------------------------------------------------------
-            // MOBILE NUMBER
-            // ------------------------------------------------------------
-            TextFormField(
-              controller: _mobileController,
-              style: const TextStyle(
-                fontSize: 13,
-                color: AppColors.textPrimary,
-              ),
-              keyboardType: TextInputType.phone,
-              maxLength: 10,
-              decoration: InputDecoration(
-                label: Text.rich(
-                  TextSpan(
-                    children: [
-                      const TextSpan(
-                        text: 'Mobile Number',
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          color: AppColors.textSecondary,
-                        ),
-                      ),
-                      const TextSpan(
-                        text: ' *',
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          color: Colors.red,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                counterText: '',
-              ),
-              validator: _validateMobile,
               enabled: !_loading && created == null,
             ),
 
@@ -3152,6 +3061,46 @@ class _AddBeneficiaryPageState extends State<AddBeneficiaryPage> {
 
             const SizedBox(height: 16),
             // ------------------------------------------------------------
+            // MOBILE NUMBER
+            // ------------------------------------------------------------
+            TextFormField(
+              controller: _mobileController,
+              style: const TextStyle(
+                fontSize: 13,
+                color: AppColors.textPrimary,
+              ),
+              keyboardType: TextInputType.phone,
+              maxLength: 10,
+              decoration: InputDecoration(
+                label: Text.rich(
+                  TextSpan(
+                    children: [
+                      const TextSpan(
+                        text: 'Mobile Number',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: AppColors.textSecondary,
+                        ),
+                      ),
+                      const TextSpan(
+                        text: ' *',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: Colors.red,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                counterText: '',
+              ),
+              validator: _validateMobile,
+              enabled: !_loading && created == null,
+            ),
+
+            const SizedBox(height: 16),
+            // ------------------------------------------------------------
             // OCCUPATION
             // ------------------------------------------------------------
             DropdownButtonFormField2<String>(
@@ -3239,13 +3188,30 @@ class _AddBeneficiaryPageState extends State<AddBeneficiaryPage> {
 
             const SizedBox(height: 16),
 
-            // ------------------------------------------------------------
-            // CERTIFICATE / UDID NUMBER
-            // ------------------------------------------------------------
+            _stepActions(),
 
+            ],
+            if (_step == 1) ...[
             // ============================================================
-            // DISABILITY DETAILS
+            // STEP 2 — DISABILITY
             // ============================================================
+            const SectionHeader(title: 'Disability Proof'),
+            const SizedBox(height: 8),
+
+            _docsProgress(showAadhaar: false, showProof: true),
+            const SizedBox(height: 14),
+
+            const Text(
+              'Scan the UDID card or disability certificate. Details are filled in automatically.',
+              style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
+            ),
+
+            const SizedBox(height: 10),
+
+            _disabilityProofSlot(_loading || created != null),
+
+            const SizedBox(height: 24),
+
             const SectionHeader(title: 'Disability Details'),
             const SizedBox(height: 16),
 
@@ -3381,8 +3347,13 @@ class _AddBeneficiaryPageState extends State<AddBeneficiaryPage> {
             ),
 
             const SizedBox(height: 12),
+
+            _stepActions(),
+
+            ],
+            if (_step == 2) ...[
             // ============================================================
-            // PHOTO
+            // STEP 3 — PHOTO + FINGERPRINTS
             // ============================================================
             const SectionHeader(title: 'Photo'),
             const SizedBox(height: 16),
@@ -3391,14 +3362,20 @@ class _AddBeneficiaryPageState extends State<AddBeneficiaryPage> {
 
             const SizedBox(height: 28),
 
-            // ============================================================
-            // FINGERPRINTS
-            // ============================================================
             const SectionHeader(title: 'Fingerprints'),
-            const SizedBox(height: 16),
+            const SizedBox(height: 8),
+
+            const Text(
+              'Scan 3 fingerprints. Scanner na ho to neeche bypass on karo.',
+              style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
+            ),
+
+            const SizedBox(height: 14),
 
             FingerprintEnrollPanel(
+              key: ValueKey('fingerprint-panel-$_formEpoch'),
               collectOnly: true,
+              knownTemplates: _knownTemplates,
               onCaptured: (list) => setState(() {
                 _captured = list;
                 _fingersReady = list.length >= requiredFingers;
@@ -3407,50 +3384,465 @@ class _AddBeneficiaryPageState extends State<AddBeneficiaryPage> {
 
             const SizedBox(height: 16),
 
-            // ------------------------------------------------------------
-            // REGISTER BUTTON
-            // ------------------------------------------------------------
-            SizedBox(
-              child: ElevatedButton.icon(
-                onPressed: (_fingersReady && !_loading) ? _submit : null,
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.primaryBlueSoft,
-                  foregroundColor: AppColors.addBeneficiaryText,
-                  disabledBackgroundColor: AppColors.primaryBlueSoft.withValues(
-                    alpha: 0.5,
-                  ),
-                  disabledForegroundColor: AppColors.addBeneficiaryText
-                      .withValues(alpha: 0.5),
-                ),
-                icon: _loading
-                    ? const SkeletonBox(
-                        width: 16,
-                        height: 16,
-                        borderRadius: 5,
-                        baseColor: Color(0x262563EB),
-                        shineColor: Color(0xFF2563EB),
-                      )
-                    : const Icon(LucideIcons.userPlus, size: 18),
-                label: Text(
-                  _loading
-                      ? 'Registering...'
-                      : _fingersReady
-                      ? 'Register Beneficiary'
-                      : 'Register Beneficiary (${_captured.length}/$requiredFingers fingerprints)',
-                ),
-              ),
-            ),
+            _fingerprintBypassCard(),
 
-            if (!_fingersReady) ...[
+            if (!_fingersReady && !_fingerprintBypassed) ...[
               const SizedBox(height: 8),
               const Text(
-                'Register is unlocked only after all 3 fingerprints are scanned.',
+                'Save unlocked only after 3 fingerprints or a bypass.',
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
               ),
             ],
+
+            _stepActions(),
+            ],
+            if (_step == 3) ...[
+              _reviewStep(),
+            ],
           ],
         ),
+      );
+
+    if (!widget.embedded) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Add Beneficiary')),
+        body: Column(
+          children: [
+            _stepHeader(),
+            Expanded(child: form),
+          ],
+        ),
+      );
+    }
+
+    return Scaffold(
+      backgroundColor: Colors.transparent,
+      // The sheet wrapper already lifts the surface above the keyboard, so the
+      // inner Scaffold must not shrink a second time.
+      resizeToAvoidBottomInset: false,
+      body: Column(
+        children: [
+          _sheetHeader(context),
+          _stepHeader(),
+          Expanded(child: form),
+        ],
+      ),
+    );
+  }
+
+  /// Drag handle + title shown when the form is opened as a bottom sheet.
+  Widget _sheetHeader(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 8, 10, 4),
+      child: Column(
+        children: [
+          Container(
+            width: 38,
+            height: 4,
+            decoration: BoxDecoration(
+              color: AppColors.border,
+              borderRadius: BorderRadius.circular(2),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  'Add Beneficiary',
+                  style: TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.textPrimary,
+                  ),
+                ),
+              ),
+              IconButton(
+                onPressed: () => Navigator.of(context).maybePop(),
+                tooltip: 'Close',
+                icon: const Icon(LucideIcons.x, size: 20),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ------------------------------------------------------------
+  // WIZARD
+  // ------------------------------------------------------------
+
+  /// Three segments with the step names. Filled up to the current step.
+  Widget _stepHeader() {
+    const labels = ['Aadhaar', 'Disability', 'Photo', 'Review'];
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 6, 20, 2),
+      child: Row(
+        children: [
+          for (var i = 0; i < 4; i++) ...[
+            if (i > 0) const SizedBox(width: 8),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  AnimatedContainer(
+                    duration: const Duration(milliseconds: 260),
+                    curve: Curves.easeOutCubic,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: i <= _step
+                          ? AppColors.primaryBlue
+                          : AppColors.border,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    '${i + 1}. ${labels[i]}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight:
+                          i == _step ? FontWeight.w700 : FontWeight.w500,
+                      color: i <= _step
+                          ? AppColors.primaryBlue
+                          : AppColors.textTertiary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  /// Inline Back / Next block, placed at the end of each step's content so the
+  /// primary action sits below the fields (page 1: right under Occupation).
+  Widget _stepActions() {
+    final isReview = _step == 2;
+    final isLast = _step == 3;
+    return Padding(
+      padding: const EdgeInsets.only(top: 4, bottom: 4),
+      child: Row(
+        children: [
+          if (_step > 0) ...[
+            Expanded(
+              child: OutlinedButton(
+                onPressed: _loading
+                    ? null
+                    : () {
+                        FocusScope.of(context).unfocus();
+                        setState(() => _step -= 1);
+                      },
+                child: const Text('Back'),
+              ),
+            ),
+            const SizedBox(width: 12),
+          ],
+          Expanded(
+            flex: 2,
+            child: ElevatedButton.icon(
+              onPressed: _loading ? null : (isLast ? _submit : _nextStep),
+              icon: _loading
+                  ? const SkeletonBox(
+                      width: 16,
+                      height: 16,
+                      borderRadius: 5,
+                      baseColor: Color(0x262563EB),
+                      shineColor: Color(0xFF2563EB),
+                    )
+                  : Icon(
+                      isLast ? LucideIcons.check : LucideIcons.arrowRight,
+                      size: 18,
+                    ),
+              label: Text(
+                _loading
+                    ? 'Saving...'
+                    : isLast
+                        ? 'Register Beneficiary'
+                        : isReview
+                            ? 'Review Details'
+                            : 'Next',
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Step 4: a plain-language summary of everything captured. "Edit" jumps
+  /// back to the step that owns those fields.
+  Widget _reviewStep() {
+    var ngoName = '';
+    for (final ngo in _ngos) {
+      if (ngo['id']?.toString() == _selectedNgoId) {
+        ngoName = ngo['name']?.toString() ?? '';
+        break;
+      }
+    }
+
+    final proof = _doc(_DocType.udid).base64 != null
+        ? 'UDID Card'
+        : _doc(_DocType.disability).base64 != null
+            ? 'Disability Certificate'
+            : 'Not attached';
+
+    final fingerprints = _fingerprintBypassed
+        ? 'Bypassed'
+        : '${_captured.length} of $requiredFingers scanned';
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const SectionHeader(title: 'Verify Details'),
+        const SizedBox(height: 6),
+        const Text(
+          'Saari details check karo. Sahi ho to neeche Register Beneficiary dabao.',
+          style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
+        ),
+        const SizedBox(height: 16),
+        _reviewSection('Personal Details', 0, [
+          _reviewRow('Name', _fullNameController.text),
+          _reviewRow('Mobile', _mobileController.text),
+          _reviewRow('Gender', _gender ?? ''),
+          _reviewRow('Date of Birth', _dobController.text),
+          _reviewRow('Aadhaar No.', _aadhaarController.text),
+          _reviewRow('NGO', ngoName),
+          _reviewRow('Occupation', _occupationValue),
+        ]),
+        _reviewSection('Address', 0, [
+          _reviewRow('Location', _locationController.text),
+          _reviewRow('City', _selectedCity ?? _cityController.text),
+          _reviewRow('State', _selectedState ?? _stateController.text),
+          _reviewRow('Pincode', _pincodeController.text),
+        ]),
+        _reviewSection('Disability', 1, [
+          _reviewRow('Certificate / UDID No.', _certNoController.text),
+          _reviewRow('Type', _disabilityType ?? ''),
+          _reviewRow(
+            'Percentage',
+            _disabilityPctController.text.trim().isEmpty
+                ? ''
+                : '${_disabilityPctController.text.trim()}%',
+          ),
+          _reviewRow('Proof', proof),
+        ]),
+        _reviewSection('Documents & Biometrics', 2, [
+          _reviewRow(
+            'Aadhaar',
+            _doc(_DocType.aadhaar).base64 != null
+                ? (_doc(_DocType.aadhaarBack).base64 != null
+                    ? 'Front + back attached'
+                    : 'Front attached')
+                : 'Not attached',
+          ),
+          _reviewRow(
+            'Photo',
+            (_photoBase64 ?? '').isNotEmpty ? 'Attached' : 'Not attached',
+          ),
+          _reviewRow('Fingerprints', fingerprints),
+        ]),
+        _stepActions(),
+      ],
+    );
+  }
+
+  Widget _reviewSection(String title, int editStep, List<Widget> rows) {
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: AppColors.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  title,
+                  style: const TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.textPrimary,
+                  ),
+                ),
+              ),
+              TextButton(
+                onPressed: () => setState(() => _step = editStep),
+                style: TextButton.styleFrom(
+                  minimumSize: const Size(0, 30),
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                ),
+                child: const Text('Edit', style: TextStyle(fontSize: 12)),
+              ),
+            ],
+          ),
+          ...rows,
+        ],
+      ),
+    );
+  }
+
+  Widget _reviewRow(String label, String value) {
+    final text = value.trim();
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 118,
+            child: Text(
+              label,
+              style: const TextStyle(
+                fontSize: 12,
+                color: AppColors.textSecondary,
+              ),
+            ),
+          ),
+          Expanded(
+            child: Text(
+              text.isEmpty ? '—' : text,
+              style: const TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                color: AppColors.textPrimary,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _nextStep() {
+    final error = _validateStep(_step);
+    if (error != null) {
+      showAppSnackbar(context, error, warning: true);
+      return;
+    }
+    FocusScope.of(context).unfocus();
+    setState(() => _step = (_step + 1).clamp(0, 3));
+  }
+
+  /// Validates only what belongs to [step]. The Form key covers just the
+  /// mounted step's fields, so `validate()` never reports fields from another
+  /// page.
+  String? _validateStep(int step) {
+    final formOk = _formKey.currentState?.validate() ?? false;
+
+    switch (step) {
+      case 0:
+        final aadhaar = _doc(_DocType.aadhaar);
+        if (aadhaar.base64 == null || aadhaar.base64!.isEmpty) {
+          return 'Aadhaar Card Front is required.';
+        }
+        final city = (_selectedCity ?? _cityController.text).trim();
+        final state = (_selectedState ?? _stateController.text).trim();
+        if (city.isEmpty || state.isEmpty) {
+          return 'City aur State select karein.';
+        }
+        if (!formOk) return 'Please correct the highlighted fields.';
+        return null;
+
+      case 1:
+        final udid = _doc(_DocType.udid);
+        final disability = _doc(_DocType.disability);
+        final hasProof = (udid.base64?.isNotEmpty ?? false) ||
+            (disability.base64?.isNotEmpty ?? false);
+        if (!hasProof) {
+          return 'UDID Card or Disability Certificate is required.';
+        }
+        if (_certNoController.text.trim().isEmpty) {
+          return 'Certificate / UDID No. is required.';
+        }
+        if (_disabilityType == null || _disabilityType!.isEmpty) {
+          return 'Disability type is required.';
+        }
+        final pct = int.tryParse(_disabilityPctController.text.trim());
+        if (pct == null || pct < 1 || pct > 100) {
+          return 'Enter valid disability percentage between 1-100.';
+        }
+        if (!formOk) return 'Please correct the highlighted fields.';
+        return null;
+
+      case 2:
+        if (!_fingersReady && !_fingerprintBypassed) {
+          return '3 fingerprints scan karein, ya bypass on karein.';
+        }
+        return null;
+
+      case 3:
+        // Review page: everything was validated on the previous steps.
+        return null;
+    }
+    return null;
+  }
+
+  /// Bypass switch shown on the fingerprint step.
+  Widget _fingerprintBypassCard() {
+    final active = _fingerprintBypassed;
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 220),
+      curve: Curves.easeOutCubic,
+      padding: const EdgeInsets.fromLTRB(14, 8, 6, 8),
+      decoration: BoxDecoration(
+        color: active ? const Color(0xFFFFF7E6) : AppColors.surfaceSoft,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: active ? const Color(0xFFF3E3C1) : AppColors.border,
+        ),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            LucideIcons.alertTriangle,
+            size: 18,
+            color: active ? AppColors.warning : AppColors.textTertiary,
+          ),
+          const SizedBox(width: 10),
+          const Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Fingerprint bypass',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.textPrimary,
+                  ),
+                ),
+                SizedBox(height: 2),
+                Text(
+                  'Bina fingerprint ke save karna hai?',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Switch(
+            value: active,
+            activeThumbColor: AppColors.warning,
+            onChanged: (_loading || _created != null)
+                ? null
+                : (value) => setState(() => _fingerprintBypassed = value),
+          ),
+        ],
       ),
     );
   }

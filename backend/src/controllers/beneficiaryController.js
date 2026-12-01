@@ -1,5 +1,6 @@
 import {
   generateBeneficiaryCode, createBeneficiary, getBeneficiaryById, getBeneficiaryByCode,
+  getBeneficiaryByClientSyncId,
   updateBeneficiary, listBeneficiaries, exportBeneficiaries, searchBeneficiaries, getBeneficiaryOverview,
   searchByQRToken, searchByMobile, markKitGiven, deleteBeneficiaries, listKitGivenEvents,
   listBeneficiaryOccupations,
@@ -164,10 +165,24 @@ export const createNewBeneficiary = async (req, res) => {
       bpl_available, ration_card_available, occupation, mother_name, father_name,
       guardian_name, guardian_occupation, total_family_members, ngo_id, registration_date,
       category_ids, disabilities, family_members, education, employment, assistance_requirements,
-      aadhaar_number, needed, beneficiary_type,
+      aadhaar_number, needed, beneficiary_type, client_sync_id,
     } = req.body;
 
     if (!full_name) return res.status(400).json({ message: 'Full name is required' });
+
+    // The mobile app's offline queue sends the id it generated on the phone.
+    // If this record already landed (e.g. the response was lost on a slow
+    // link), return that row instead of registering the person twice.
+    if (client_sync_id) {
+      const existing = await getBeneficiaryByClientSyncId(client_sync_id);
+      if (existing) {
+        return res.status(200).json({
+          message: 'Beneficiary already synced',
+          beneficiary: existing,
+          created: false,
+        });
+      }
+    }
 
     const created_by = req.user?.name || req.user?.email || 'system';
 
@@ -183,13 +198,23 @@ export const createNewBeneficiary = async (req, res) => {
           occupation, mother_name, father_name, guardian_name, guardian_occupation,
           total_family_members, ngo_id, registration_date, aadhaar_number, needed,
           beneficiary_type,
+          ...(client_sync_id ? { client_sync_id } : {}),
           status: 'ACTIVE', fingerprint_status: 'NOT_REGISTERED',
           created_by, updated_by: created_by,
         });
         break;
       } catch (e) {
         const msg = String(e?.message || '');
-        if (attempt < 2 && (e?.code === '23505' || /duplicate key value violates unique constraint/i.test(msg))) {
+        const isDuplicate =
+          e?.code === '23505' || /duplicate key value violates unique constraint/i.test(msg);
+
+        // The offline queue's id already exists (lost response / double tap).
+        // Hand it to the outer catch, which returns that row instead.
+        if (isDuplicate && client_sync_id && /client_sync_id/i.test(msg)) {
+          throw e;
+        }
+
+        if (attempt < 2 && isDuplicate) {
           continue;
         }
         throw e;
@@ -252,6 +277,22 @@ export const createNewBeneficiary = async (req, res) => {
       warnings: warnings.length ? warnings : undefined,
     });
   } catch (error) {
+    // Two sync attempts can race on the unique client_sync_id index. Whichever
+    // loses just returns the row the other one created.
+    const syncId = req.body?.client_sync_id;
+    if (syncId) {
+      const msg = String(error?.message || '');
+      if (error?.code === '23505' || /duplicate key value violates unique constraint/i.test(msg)) {
+        const existing = await getBeneficiaryByClientSyncId(syncId);
+        if (existing) {
+          return res.status(200).json({
+            message: 'Beneficiary already synced',
+            beneficiary: existing,
+            created: false,
+          });
+        }
+      }
+    }
     return res.status(500).json({ message: error.message });
   }
 };
