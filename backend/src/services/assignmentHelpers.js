@@ -3,6 +3,21 @@ import { getStationAssignmentsByNgo, ensureStationsExist } from '../models/froSt
 import { getActiveAssignmentDonorIds, batchCreateAssignments } from '../models/froAssignmentModel.js';
 import { updateNewDataStatusByNgoAndMobiles } from '../models/newDataModel.js';
 
+// Bulk assignment must drop the target FROs' read-through My Leads cache: the
+// realtime INSERT only makes the panel reload, and that reload can land inside
+// the cache window and serve a list built before these rows existed. Dynamic
+// import avoids a top-level cycle (froController imports ngoAdminController).
+async function invalidateFroCachesForStations(stationFroMap) {
+  try {
+    const { invalidateFroCaches } = await import('../controllers/froController.js');
+    for (const id of new Set(Object.values(stationFroMap || {}).filter(Boolean))) {
+      invalidateFroCaches(id);
+    }
+  } catch (e) {
+    console.warn('FRO cache invalidation skipped after bulk assignment:', e?.message || String(e));
+  }
+}
+
 export async function autoAssignDonorsToStations(rows, importBatchId, ngos) {
   let totalAssigned = 0;
   const breakdown = {};
@@ -112,6 +127,7 @@ export async function autoAssignDonorsToStations(rows, importBatchId, ngos) {
 
     if (newAssignments.length > 0) {
       await batchCreateAssignments(newAssignments);
+      await invalidateFroCachesForStations(stationFroMap);
       totalAssigned += newAssignments.length;
 
       const matchedMobiles = new Set();
@@ -191,6 +207,7 @@ export async function roundRobinAssignToStations(ngoName, ngoId, pickedStations,
 
   if (newAssignments.length > 0) {
     await batchCreateAssignments(newAssignments);
+    await invalidateFroCachesForStations(stationFroMap);
     const matchedMobiles = new Set();
     const profileIdToMobile = {};
     for (const p of profiles) profileIdToMobile[p.id] = p.mobile_number;
