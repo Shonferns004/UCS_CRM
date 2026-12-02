@@ -336,8 +336,29 @@ class _FingerprintLookupPageState extends State<FingerprintLookupPage> {
                 : null;
             return Stack(
               children: [
+                Positioned(
+                  top: 4,
+                  right: 12,
+                  child: TextButton(
+                    onPressed: _loading ? null : _openOperatorSetup,
+                    style: TextButton.styleFrom(
+                      foregroundColor: AppColors.primaryBlue,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 6,
+                      ),
+                    ),
+                    child: const Text(
+                      'Edit operator',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ),
                 Align(
-                  alignment: const Alignment(0, -0.18),
+                  alignment: const Alignment(0, -0.28),
                   child: AnimatedSwitcher(
                     duration: const Duration(milliseconds: 300),
                     transitionBuilder: (child, animation) =>
@@ -363,7 +384,7 @@ class _FingerprintLookupPageState extends State<FingerprintLookupPage> {
                 Positioned(
                   left: 40,
                   right: 40,
-                  bottom: 64,
+                  bottom: 92,
                   child: ElevatedButton.icon(
                     onPressed: _loading ? _cancelScanning : _findBeneficiary,
                     style: ElevatedButton.styleFrom(
@@ -389,7 +410,7 @@ class _FingerprintLookupPageState extends State<FingerprintLookupPage> {
                   Positioned(
                     left: 32,
                     right: 32,
-                    top: centerY + 165,
+                    top: centerY + 120,
                     child: Align(
                       alignment: Alignment.topCenter,
                       child: AnimatedContainer(
