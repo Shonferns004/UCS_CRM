@@ -3408,6 +3408,20 @@ export const distributeNewData = async (req, res) => {
         console.log(`[${ngoName}] creating ${newAssignments.length} fro_assignments`);
         await batchCreateAssignments(newAssignments);
         totalAssigned += newAssignments.length;
+        // Drop the read-through list cache for every FRO who received rows.
+        // The realtime INSERT makes each panel reload, but that reload can land
+        // inside the 30-60s cache window and serve a list built BEFORE this
+        // distribution — so the new leads would not appear until the FRO
+        // switched tabs. Invalidating here makes the reload see the fresh rows.
+        try {
+          const { invalidateFroCaches } = await import('./froController.js');
+          const touchedFros = new Set(
+            Object.values(stationFroMap).filter(Boolean).map(id => String(id)),
+          );
+          for (const froId of touchedFros) invalidateFroCaches(froId);
+        } catch (cacheErr) {
+          console.warn(`[${ngoName}] FRO cache invalidation skipped:`, cacheErr.message);
+        }
         // Mark as converted only AFTER assignments succeed
         if (allMobiles.length > 0) {
           await updateNewDataStatusByNgoAndMobiles(ngoName, allMobiles, 'converted');

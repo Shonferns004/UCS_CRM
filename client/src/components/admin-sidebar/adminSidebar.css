@@ -2330,26 +2330,28 @@
   -ms-overflow-style: none;
 }
 
-/* My Leads: search plus every filter on one line. The old segmented pills are
-   now soft white dropdowns with a layered menu, so the row reads as one calm
-   control strip instead of two competing button groups. */
+/* My Leads: a full-width search on its own line, then every narrowing filter
+   on a single line beneath it. The arrows are gone, so the controls share the
+   available width and shrink together instead of clipping. */
 .panel-fro .fro-filter-bar {
   display: flex;
-  align-items: center;
-  gap: .5em;
+  flex-direction: column;
+  align-items: stretch;
+  gap: .6em;
   min-width: 0;
-  flex-wrap: nowrap;
+  width: 100%;
   /* Fluid type: the strip is only 3/5 of the shell, so when the browser scales
      (zoom / narrow window) every control, gap and font shrinks together. */
   font-size: clamp(9px, 1.15vw, 12px);
 }
 
-/* Search stays put; only the filter rail scrolls horizontally. */
+/* Filters sit in one line below the search. */
 .panel-fro .fro-filter-scroll {
   display: flex;
   align-items: center;
-  gap: .4em;
+  gap: .45em;
   flex: 1 1 auto;
+  width: 100%;
   min-width: 0;
   flex-wrap: nowrap;
   overflow-x: auto;
@@ -2361,50 +2363,12 @@
   display: none;
 }
 
-.panel-fro .fro-filter-scroll-btn {
-  flex: 0 0 auto;
-  width: 2.4em;
-  height: 2.4em;
-  padding: 0;
-  border: 1px solid #e6ebf3;
-  border-radius: 50%;
-  background: #fff;
-  color: var(--sage);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  box-shadow: 0 2px 8px -3px rgba(16, 24, 40, .25);
-  transition: background 150ms ease, color 150ms ease, border-color 150ms ease, transform 150ms ease, box-shadow 150ms ease;
-}
-.panel-fro .fro-filter-scroll-btn svg {
-  width: 1.1em;
-  height: 1.1em;
-}
-.panel-fro .fro-filter-scroll-btn:hover:not(:disabled) {
-  background: var(--sage);
-  border-color: var(--sage);
-  color: #fff;
-  transform: translateY(-1px);
-  box-shadow: 0 6px 14px -6px color-mix(in srgb, var(--sage) 65%, transparent);
-}
-.panel-fro .fro-filter-scroll-btn:active:not(:disabled) {
-  transform: translateY(0);
-}
-.panel-fro .fro-filter-scroll-btn:disabled {
-  opacity: .3;
-  cursor: default;
-  box-shadow: none;
-  background: #f8fafc;
-  color: var(--ink-soft);
-}
-
 .panel-fro .fro-filter-search {
   position: relative;
-  flex: 0 0 18em;
-  width: 18em;
-  min-width: 18em;
-  max-width: 18em;
+  flex: 0 0 auto;
+  width: 100%;
+  min-width: 0;
+  max-width: none;
 }
 
 .panel-fro .fro-filter-search > .material-symbols-outlined {
@@ -2473,22 +2437,16 @@
 
 .panel-fro .fro-filter-bar .dropdown {
   position: relative;
-  flex: 0 0 auto;
-  min-width: 8.8em;
-  max-width: 13em;
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: none;
 }
-/* Keep the labels readable; the rail scrolls instead of clipping them. */
-.panel-fro .fro-filter-bar .fro-dd-view {
-  min-width: 10em;
-}
-.panel-fro .fro-filter-bar .fro-dd-data {
-  min-width: 6.4em;
-}
-.panel-fro .fro-filter-bar .fro-dd-category {
-  min-width: 10.4em;
-}
+/* All filters share the single line; labels ellipsize only when space is tight. */
+.panel-fro .fro-filter-bar .fro-dd-view,
+.panel-fro .fro-filter-bar .fro-dd-data,
+.panel-fro .fro-filter-bar .fro-dd-category,
 .panel-fro .fro-filter-bar .fro-dd-end {
-  min-width: 8.4em;
+  min-width: 0;
 }
 
 .panel-fro .fro-filter-bar .dropdown-trigger {
@@ -4053,6 +4011,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex: 0 0 auto;
   width: 3.4em;
   height: 3.2em;
   padding: 0;
