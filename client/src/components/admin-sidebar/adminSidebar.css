@@ -673,6 +673,13 @@
   transform: translateY(1px);
 }
 
+/* The pin is a desktop rail control; on phones the sidebar is a drawer. */
+@media (max-width: 820px) {
+  .panel-fro .app > .sidebar .sb-pin {
+    display: none;
+  }
+}
+
 /* ── Focus ───────────────────────────────────────────────────────────────── */
 
 :is(
@@ -2345,7 +2352,9 @@
   font-size: clamp(9px, 1.15vw, 12px);
 }
 
-/* Filters sit in one line below the search. */
+/* Filters sit below the search and wrap onto extra rows whenever their full
+   labels do not fit. Nothing here is ever ellipsized: the selected filter must
+   be readable at every zoom level. */
 .panel-fro .fro-filter-scroll {
   display: flex;
   align-items: center;
@@ -2353,11 +2362,9 @@
   flex: 1 1 auto;
   width: 100%;
   min-width: 0;
-  flex-wrap: nowrap;
-  overflow-x: auto;
-  overflow-y: hidden;
-  scrollbar-width: none;
-  -ms-overflow-style: none;
+  flex-wrap: wrap;
+  row-gap: .45em;
+  overflow: visible;
 }
 .panel-fro .fro-filter-scroll::-webkit-scrollbar {
   display: none;
@@ -2437,16 +2444,17 @@
 
 .panel-fro .fro-filter-bar .dropdown {
   position: relative;
-  flex: 1 1 0;
-  min-width: 0;
+  /* Natural size, never narrower than the label. The row wraps instead. */
+  flex: 0 0 auto;
+  min-width: max-content;
   max-width: none;
 }
-/* All filters share the single line; labels ellipsize only when space is tight. */
+/* Every filter keeps its full label width, including the ending ones. */
 .panel-fro .fro-filter-bar .fro-dd-view,
 .panel-fro .fro-filter-bar .fro-dd-data,
 .panel-fro .fro-filter-bar .fro-dd-category,
 .panel-fro .fro-filter-bar .fro-dd-end {
-  min-width: 0;
+  min-width: max-content;
 }
 
 .panel-fro .fro-filter-bar .dropdown-trigger {
@@ -2456,7 +2464,7 @@
   display: flex;
   align-items: center;
   gap: .5em;
-  padding: 0 2.3em 0 .95em;
+  padding: 0 2.05em 0 .7em;
   border: 1px solid #e6ebf3;
   border-radius: .95em;
   background: #fff;
@@ -2742,6 +2750,10 @@
   scrollbar-width: thin;
   scrollbar-color: #c7d2e2 transparent;
   scrollbar-gutter: stable;
+  /* Lets the row switch to its stacked layout based on the real pane width,
+     not the window width (zoom and split view both narrow the pane). */
+  container-type: inline-size;
+  container-name: fro-leads;
 }
 
 .panel-fro .fro-lead-scroll::-webkit-scrollbar {
@@ -2788,13 +2800,26 @@
 
 .panel-fro .fro-lead-avatar {
   background: #2563eb;
-  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, .22);
+  color: #fff;
   letter-spacing: -.02em;
 }
 
 .panel-fro .fro-lead-avatar.is-disposed {
   background: #eef2f7;
-  box-shadow: inset 0 0 0 1px rgba(100, 116, 139, .12);
+  color: #64748b;
+}
+
+/* The avatar now carries the Active/Inactive signal, so the separate status
+   chip was removed from the row. Soft tints keep a list of dozens of rows from
+   turning into a wall of saturated red/green. */
+.panel-fro .fro-lead-avatar.is-active {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.panel-fro .fro-lead-avatar.is-inactive {
+  background: #fee2e2;
+  color: #b91c1c;
 }
 
 .panel-fro .fro-lead-name {
@@ -2829,6 +2854,102 @@
   font-weight: 700;
   letter-spacing: .015em;
   font-variant-numeric: tabular-nums;
+}
+
+/* Card body: name/chips on the left, phone + status on the right. The row never
+   stacks, so the card keeps its compact height at any width; when space runs
+   out the station (then a very long name) ellipsizes. */
+.panel-fro .fro-lead-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.panel-fro .fro-lead-main {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.panel-fro .fro-lead-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.panel-fro .fro-lead-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.panel-fro .fro-lead-station {
+  /* Shrink the station away before the donor's name loses its space. */
+  flex: 0 4 auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.panel-fro .fro-lead-status {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+
+.panel-fro .fro-lead-status-chips {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+/* Very narrow list panes: give the donor's name the full card width and wrap
+   it instead of hiding it behind an ellipsis. Phone and status move to their
+   own left-aligned row underneath. */
+@container fro-leads (max-width: 380px) {
+  .panel-fro .fro-lead-body {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+  .panel-fro .fro-lead-title-row {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+  .panel-fro .fro-lead-name {
+    flex: 0 0 100%;
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    overflow-wrap: anywhere;
+  }
+  .panel-fro .fro-lead-station {
+    flex: 0 0 auto;
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+  }
+  .panel-fro .fro-lead-status {
+    flex-direction: row;
+    align-items: flex-end;
+    justify-content: flex-start;
+    flex-wrap: wrap;
+    width: 100%;
+    gap: 4px 8px;
+  }
+  .panel-fro .fro-lead-status-chips {
+    justify-content: flex-start;
+  }
 }
 
 .panel-fro .fro-lead-card .fro-status-pill {

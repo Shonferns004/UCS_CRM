@@ -2901,17 +2901,17 @@ export default function MyDonors({ embedded = false, portalEl = null, onDetailSt
                       display: 'flex', alignItems: 'center', gap: isCompact ? 10 : 14,
                       padding: isCompact ? '11px 11px' : '14px 16px',
                     }}>
-                    <div className={`fro-lead-avatar${d.is_disposed ? ' is-disposed' : ''}`} style={{ width: isCompact ? 36 : 42, height: isCompact ? 36 : 42, borderRadius: '50%', color: d.is_disposed ? '#64748b' : '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: isCompact ? 12 : 14, fontWeight: 700, flexShrink: 0 }}>
+                    <div className={`fro-lead-avatar${d.is_disposed ? ' is-disposed' : ''}${d.donation_status_label === 'Active' ? ' is-active' : d.donation_status_label === 'Inactive' ? ' is-inactive' : ''}`} style={{ width: isCompact ? 36 : 42, height: isCompact ? 36 : 42, borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: isCompact ? 12 : 14, fontWeight: 700, flexShrink: 0 }}>
                       {initials(d.donor_name || '')}
                     </div>
-                    <div style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: isCompact ? 6 : 8 }}>
-                      <div style={{ minWidth: 0 }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
-                          <span className="fro-lead-name" style={{ fontSize: isCompact ? 13 : 14, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{titleCaseName(d.donor_name) || 'Unknown'}</span>
+                    <div className="fro-lead-body">
+                      <div className="fro-lead-main">
+                        <div className="fro-lead-title-row">
+                          <span className="fro-lead-name" style={{ fontSize: isCompact ? 13 : 14 }}>{titleCaseName(d.donor_name) || 'Unknown'}</span>
                           {d.is_new && dataTab !== 'high_tier' && (
                             <span style={{ flexShrink: 0, padding: '1px 6px', borderRadius: 999, background: '#16a34a', color: '#fff', fontSize: isCompact ? 8 : 9, fontWeight: 700 }}>NEW</span>
                           )}
-                          <span className="fro-lead-station" style={{ flexShrink: 0, whiteSpace: 'nowrap' }}>
+                          <span className="fro-lead-station">
                             {d.ngo_name || '—'} <span style={{ color: '#cfd8e5' }}>|</span> {d.station || '—'}
                           </span>
                         </div>
@@ -2919,7 +2919,6 @@ export default function MyDonors({ embedded = false, portalEl = null, onDetailSt
                           <div className="fro-lead-chips" style={{ display: 'flex', gap: 5, flexWrap: 'wrap', marginTop: 5 }}>
                             {d.donation_category && donationChip(categoryLabelWithRange(d.donation_category), categoryTone(d.donation_category))}
                             {d.donation_frequency_label && donationChip(d.donation_frequency_label, 'freq')}
-                            {d.donation_status_label && donationChip(d.donation_status_label, d.donation_status_label === 'Active' ? 'active' : 'inactive')}
                             {d.last_donation_age_label && donationChip(
                               d.last_donation_age_label === 'Date Not Available'
                                 ? 'Last Donation: Date Not Available'
@@ -2930,9 +2929,9 @@ export default function MyDonors({ embedded = false, portalEl = null, onDetailSt
                           </div>
                         )}
                       </div>
-                      <div className="fro-lead-status" style={{ flexShrink: 0, display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4, minWidth: isCompact ? 96 : 116 }}>
+                      <div className="fro-lead-status">
                         <span className="fro-lead-phone" style={{ whiteSpace: 'nowrap' }}>{d.donor_mobile || '—'}</span>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                        <div className="fro-lead-status-chips">
                         {d.type ? (
                           <>
                             <span style={{ padding: `1px 7px`, borderRadius: 999, fontSize: 9, fontWeight: 700, whiteSpace: 'nowrap', background: d.type === 'promise' ? '#ede9fe' : d.type === 'callback' ? '#dbeafe' : '#dcfce7', color: d.type === 'promise' ? '#7e22ce' : d.type === 'callback' ? '#1d4ed8' : '#166534' }}>
