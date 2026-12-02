@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect, useLayoutEffect, useCallback } from 'react'
+import { createPortal } from 'react-dom'
 
 export function Dropdown({ value, onChange, options, placeholder, renderOption, renderValue, customTrigger, customValue, onCustomChange, menuInset, searchable, className, menuFixed = false }) {
   const [open, setOpen] = useState(false)
@@ -7,21 +8,37 @@ export function Dropdown({ value, onChange, options, placeholder, renderOption, 
   const inputRef = useRef(null)
   const searchRef = useRef(null)
   const ref = useRef(null)
+  const menuRef = useRef(null)
 
   const positionMenu = useCallback(() => {
     const el = ref.current
     const r = el?.getBoundingClientRect()
     if (!r) return
     const fs = parseFloat(window.getComputedStyle(el).fontSize) || 12
+    const viewportW = window.innerWidth
+    const viewportH = window.innerHeight
     const maxWidth = Math.round(fs * 20)
-    const left = Math.max(8, Math.min(r.left, window.innerWidth - maxWidth - 8))
+    // Never let min-width beat max-width, otherwise a wide trigger pins the
+    // menu past the right edge of the viewport.
+    const minWidth = Math.round(Math.min(Math.max(r.width, fs * 14), maxWidth))
+    const left = Math.max(8, Math.min(r.left, viewportW - minWidth - 8))
+    // Flip above the trigger when the menu would run off the bottom edge.
+    const offset = Math.round(fs * 0.6)
+    const spaceBelow = viewportH - r.bottom
+    const openUp = spaceBelow < fs * 20 && r.top > spaceBelow
     setMenuStyle({
       position: 'fixed',
-      top: Math.round(r.bottom + fs * 0.6),
+      ...(openUp
+        ? { top: 'auto', bottom: Math.round(viewportH - r.top + offset) }
+        : { top: Math.round(r.bottom + offset), bottom: 'auto' }),
       left: Math.round(left),
       right: 'auto',
-      minWidth: Math.round(Math.max(r.width, fs * 14)),
+      minWidth,
       maxWidth,
+      // The portalled menu sits outside the filter bar, so carry the trigger's
+      // font size across to keep the em-based item styling identical.
+      fontSize: fs,
+      boxSizing: 'border-box',
     })
   }, [])
 
@@ -36,7 +53,7 @@ export function Dropdown({ value, onChange, options, placeholder, renderOption, 
       // Scrolling the menu itself must not dismiss it; any other scroll
       // (page, filter rail, donor list) should, because a fixed menu would
       // otherwise float away from its trigger.
-      if (ref.current?.contains(e.target)) return
+      if (ref.current?.contains(e.target) || menuRef.current?.contains(e.target)) return
       setOpen(false)
     }
     const closeOnResize = () => setOpen(false)
@@ -49,7 +66,10 @@ export function Dropdown({ value, onChange, options, placeholder, renderOption, 
   }, [open, menuFixed])
 
   useEffect(() => {
-    const handler = (e) => { if (ref.current && !ref.current.contains(e.target)) setOpen(false) }
+    const handler = (e) => {
+      if (ref.current?.contains(e.target) || menuRef.current?.contains(e.target)) return
+      setOpen(false)
+    }
     document.addEventListener('mousedown', handler)
     return () => document.removeEventListener('mousedown', handler)
   }, [])
@@ -66,6 +86,34 @@ export function Dropdown({ value, onChange, options, placeholder, renderOption, 
   const selectedLabel = selected ? (typeof selected === 'string' ? selected : selected.label) : (placeholder || 'Select...')
   const filtered = searchable && query ? options.filter(o => (typeof o === 'string' ? o : (o.label || o.value)).toLowerCase().includes(query.toLowerCase())) : options
 
+  const menu = (
+    <div
+      ref={menuRef}
+      className={`dropdown-menu${menuFixed ? ' dropdown-menu-fixed' : ''}`}
+      style={menuFixed ? (menuStyle || { position: 'fixed', top: -9999, left: -9999 }) : undefined}
+    >
+      {searchable && (
+        <div className="dropdown-item" style={{ padding: 6 }}>
+          <input ref={searchRef} value={query} onChange={e => setQuery(e.target.value)} placeholder="Search..." style={{ width: '100%', boxSizing: 'border-box', padding: '7px 9px', border: '1px solid var(--line)', borderRadius: 'var(--radius-sm)', fontFamily: 'inherit', fontSize: 13, outline: 'none', background: 'var(--paper)', color: 'var(--ink)' }} onClick={e => e.stopPropagation()} />
+        </div>
+      )}
+      {filtered.map((opt) => {
+        const optValue = typeof opt === 'string' ? opt : opt.value
+        const optLabel = typeof opt === 'string' ? opt : opt.label
+        return (
+          <div key={optValue} className={`dropdown-item ${value === optValue ? 'active' : ''}`} onClick={(e) => { e.preventDefault(); onChange({ target: { value: optValue } }); if (optValue !== customTrigger) setOpen(false) }}>
+            {renderOption ? renderOption(opt) : optLabel}
+          </div>
+        )
+      })}
+      {value === customTrigger && (
+        <div className="dropdown-item" style={{ padding: 4 }}>
+          <input ref={inputRef} value={customValue || ''} onChange={e => onCustomChange?.(e.target.value)} placeholder="Specify source..." style={{ width: '100%', boxSizing: 'border-box' }} onClick={e => e.stopPropagation()} />
+        </div>
+      )}
+    </div>
+  )
+
   return (
     <div className={`dropdown${open ? ' open' : ''}${className ? ` ${className}` : ''}${menuInset ? ' menu-inset' : ''}`} ref={ref}>
       <button type="button" className="dropdown-trigger" aria-haspopup="listbox" aria-expanded={open} title={selectedLabel} onClick={() => { setOpen(!open); setQuery('') }}>
@@ -76,32 +124,11 @@ export function Dropdown({ value, onChange, options, placeholder, renderOption, 
         )}
         <ChevronDown />
       </button>
-      {open && (
-        <div
-          className={`dropdown-menu${menuFixed ? ' dropdown-menu-fixed' : ''}`}
-          style={menuFixed ? (menuStyle || { position: 'fixed', top: -9999, left: -9999 }) : undefined}
-        >
-          {searchable && (
-            <div className="dropdown-item" style={{ padding: 6 }}>
-              <input ref={searchRef} value={query} onChange={e => setQuery(e.target.value)} placeholder="Search..." style={{ width: '100%', boxSizing: 'border-box', padding: '7px 9px', border: '1px solid var(--line)', borderRadius: 'var(--radius-sm)', fontFamily: 'inherit', fontSize: 13, outline: 'none', background: 'var(--paper)', color: 'var(--ink)' }} onClick={e => e.stopPropagation()} />
-            </div>
-          )}
-          {filtered.map((opt) => {
-            const optValue = typeof opt === 'string' ? opt : opt.value
-            const optLabel = typeof opt === 'string' ? opt : opt.label
-            return (
-              <div key={optValue} className={`dropdown-item ${value === optValue ? 'active' : ''}`} onClick={(e) => { e.preventDefault(); onChange({ target: { value: optValue } }); if (optValue !== customTrigger) setOpen(false) }}>
-                {renderOption ? renderOption(opt) : optLabel}
-              </div>
-            )
-          })}
-          {value === customTrigger && (
-            <div className="dropdown-item" style={{ padding: 4 }}>
-              <input ref={inputRef} value={customValue || ''} onChange={e => onCustomChange?.(e.target.value)} placeholder="Specify source..." style={{ width: '100%', boxSizing: 'border-box' }} onClick={e => e.stopPropagation()} />
-            </div>
-          )}
-        </div>
-      )}
+      {/* A fixed menu rendered in place would get its containing block from any
+          ancestor with container-type / transform / filter (e.g. the My Leads
+          container query shell), so it opened offset from its trigger. Portalling
+          it to <body> keeps viewport coordinates honest. */}
+      {open && (menuFixed ? createPortal(menu, document.body) : menu)}
     </div>
   )
 }

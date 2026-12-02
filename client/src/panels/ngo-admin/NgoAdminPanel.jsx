@@ -20,7 +20,6 @@ import SidebarFooter from '../../components/admin-sidebar/SidebarFooter'
 
 const Dashboard = lazy(() => import('./pages/Dashboard'))
 const StationManagement = lazy(() => import('./pages/StationManagement'))
-const MonthlyAllocation = lazy(() => import('./pages/MonthlyAllocation'))
 const WhatsAppReplyLeads = lazy(() => import('./pages/WhatsAppReplyLeads'))
 const NgoAttendance = lazy(() => import('./pages/Attendance'))
 const SearchResults = lazy(() => import('./pages/SearchResults'))
@@ -29,7 +28,6 @@ const TechnicalTickets = lazy(() => import('../../components/TechnicalTickets'))
 const NAV = [
   { id: 'dashboard', path: '/ngo-admin/dashboard', label: 'Dashboard', icon: 'dashboard' },
   { id: 'station-mgmt', path: '/ngo-admin/station-mgmt', label: 'Stations & FROs', icon: 'station' },
-  { id: 'monthly-alloc', path: '/ngo-admin/monthly-allocation', label: 'Monthly Allocation', icon: 'monthly' },
   { id: 'leads-hub', path: '/ngo-admin/leads-hub', label: 'Leads Hub', icon: 'leads' },
 
   // { id: 'attendance', path: '/ngo-admin/attendance', label: 'Attendance', icon: 'attendance' },
@@ -54,7 +52,7 @@ const ICONS = {
 }
 
 // Flat sidebar order.
-const SIDEBAR_ITEMS = ['dashboard', 'station-mgmt', 'monthly-alloc', 'leads-hub', 'my-tickets', 'chat']
+const SIDEBAR_ITEMS = ['dashboard', 'station-mgmt', 'leads-hub', 'my-tickets', 'chat']
 
 const MAX_DROPDOWN = 4
 
@@ -580,7 +578,6 @@ return (
             <Route index element={<Navigate to="dashboard" replace />} />
         <Route path="dashboard" element={<Dashboard />} />
         <Route path="station-mgmt" element={<StationManagement />} />
-        <Route path="monthly-allocation" element={<MonthlyAllocation />} />
 <Route path="leads-hub" element={<WhatsAppReplyLeads />} />
         {/* Old bookmark: the same screen used to live at /wa-reply-leads. */}
         <Route path="wa-reply-leads" element={<Navigate to="/ngo-admin/leads-hub" replace />} />

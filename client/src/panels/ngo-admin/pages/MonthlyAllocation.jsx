@@ -293,7 +293,7 @@ export default function MonthlyAllocation() {
             <div style={{ width: 38, height: 38, borderRadius: 10, background: '#eef2ff', color: '#4338ca', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Layers size={20} /></div>
             <div>
               <h1 style={{ margin: 0, fontSize: 21, fontWeight: 800, color: '#0f172a' }}>Monthly Allocation</h1>
-              <div style={{ fontSize: 12, color: '#64748b' }}>Per-NGO monthly donors, split by station and donation category. Ownership is never moved.</div>
+              <div style={{ fontSize: 12, color: '#64748b' }}>Per-NGO monthly donors, split by station and category. Sub-monthly and inactive reactivation donors are included; ownership is never moved.</div>
             </div>
           </div>
         </div>
@@ -328,7 +328,9 @@ export default function MonthlyAllocation() {
       {run ? (
         <>
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 14 }}>
-            <StatCard label="Monthly donors" value={nf(summary.totals?.total)} sub={`${run.ngo_code || ''} • ${month}`} />
+            <StatCard label="Monthly donors" value={nf(summary.totals?.total)} sub={`${run.ngo_code || ''} • ${month} • sub-monthly + inactive included`} />
+            <StatCard label="Active" value={nf(summary.totals?.active)} tone="#0369a1" />
+            <StatCard label="Inactive" value={nf(summary.totals?.inactive)} tone="#b45309" sub="reactivation leads" />
             <StatCard label="Assigned" value={nf(summary.totals?.assigned)} tone="#15803d" />
             <StatCard label="Unassigned" value={nf(summary.totals?.unassigned)} tone="#b45309" />
             <StatCard label="Stations" value={nf(stationOptions.length)} />
@@ -384,6 +386,8 @@ export default function MonthlyAllocation() {
                     <th style={{ padding: '9px 10px', fontWeight: 700 }}>Station</th>
                     <th style={{ padding: '9px 10px', fontWeight: 700 }}>Category</th>
                     <th style={{ padding: '9px 10px', fontWeight: 700, textAlign: 'right' }}>Monthly</th>
+                    <th style={{ padding: '9px 10px', fontWeight: 700, textAlign: 'right' }}>Active</th>
+                    <th style={{ padding: '9px 10px', fontWeight: 700, textAlign: 'right' }}>Inactive</th>
                     <th style={{ padding: '9px 10px', fontWeight: 700, textAlign: 'right' }}>Assigned</th>
                     <th style={{ padding: '9px 10px', fontWeight: 700, textAlign: 'right' }}>Unassigned</th>
                     <th style={{ padding: '9px 10px', fontWeight: 700, textAlign: 'right' }}>Actions</th>
@@ -401,6 +405,8 @@ export default function MonthlyAllocation() {
                         <td style={{ padding: '8px 10px', fontWeight: 700, color: '#0f172a' }}>{r.station}</td>
                         <td style={{ padding: '8px 10px' }}><Badge category={r.category} /></td>
                         <td style={{ padding: '8px 10px', textAlign: 'right', fontWeight: 700 }}>{nf(r.total)}</td>
+                        <td style={{ padding: '8px 10px', textAlign: 'right', color: '#0369a1', fontWeight: 600 }}>{nf(r.active)}</td>
+                        <td style={{ padding: '8px 10px', textAlign: 'right', color: '#b45309', fontWeight: 600 }}>{nf(r.inactive)}</td>
                         <td style={{ padding: '8px 10px', textAlign: 'right', color: r.assigned ? '#15803d' : '#94a3b8', fontWeight: 600 }}>{nf(r.assigned)}</td>
                         <td style={{ padding: '8px 10px', textAlign: 'right', color: r.unassigned ? '#b45309' : '#94a3b8', fontWeight: 600 }}>{nf(r.unassigned)}</td>
                         <td style={{ padding: '8px 10px', textAlign: 'right', whiteSpace: 'nowrap' }}>
@@ -414,7 +420,7 @@ export default function MonthlyAllocation() {
                     );
                   })}
                   {(summary.rows || []).length === 0 ? (
-                    <tr><td colSpan={7} style={{ padding: 30, textAlign: 'center', color: '#94a3b8' }}>No monthly donors in this run.</td></tr>
+                    <tr><td colSpan={9} style={{ padding: 30, textAlign: 'center', color: '#94a3b8' }}>No monthly donors in this run.</td></tr>
                   ) : null}
                 </tbody>
               </table>

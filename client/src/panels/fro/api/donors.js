@@ -18,6 +18,7 @@ export async function getMyDonors(status, statusGroup, options = {}) {
   if (options.highTierOnly) params.set('high_tier_only', 'true');
   if (options.donationStatus) params.set('donation_status', options.donationStatus);
   if (options.donationCategory) params.set('donation_category', options.donationCategory);
+  if (options.donationFrequency) params.set('donation_frequency', options.donationFrequency);
   if (options.includeSuppressed) params.set('include_suppressed', 'true');
   // Donor-book mode: every allotted donor, not just the pending queue.
   if (options.allStatuses) params.set('all_statuses', 'true');

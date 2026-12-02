@@ -911,7 +911,7 @@ export default function MyDonors({ embedded = false, portalEl = null, onDetailSt
     })();
 
     return () => { cancelled = true; };
-  }, [dataTab, selectedStation, selectedNgo, donationStatusFilter, donationCategoryFilter, monthlyView]);
+  }, [dataTab, selectedStation, selectedNgo, donationStatusFilter, donationCategoryFilter, donationFrequencyFilter, monthlyView]);
 
   // Monthly Allocation: a separate filter inside My Leads. The backend already
   // resolves the queue by the FRO's current station, so a station handover
@@ -948,7 +948,7 @@ export default function MyDonors({ embedded = false, portalEl = null, onDetailSt
           donor_type: r.donor_type || '',
           donation_category: CATEGORY_LABEL[r.category] || '',
           donation_frequency_label: r.frequency_label || '',
-          donation_status_label: 'Active',
+          donation_status_label: r.active === false ? 'Inactive' : 'Active',
           donor_amount: r.total_amount || 0,
           total_donated: r.total_amount || 0,
           _monthly: true,
@@ -1068,7 +1068,16 @@ export default function MyDonors({ embedded = false, portalEl = null, onDetailSt
   }, []);
 
   const stationOpts = (tab, station) => {
-    const opts = { newOnly: tab === 'new', oldOnly: tab === 'old', highTierOnly: tab === 'high_tier' };
+    // A frequency filter is a property of the donor, not of the allotment
+    // batch. New/Old split the queue by how the donor arrived, so a monthly
+    // filter limited to one tab showed just the handful of monthly donors in
+    // that batch (often one) while the transferred monthly book sat in Old.
+    // While a frequency is selected, ask for both batches at once.
+    const filterByFrequency = !!donationFrequencyFilter && donationFrequencyFilter !== 'all';
+    const opts = {
+      ...(filterByFrequency ? {} : { newOnly: tab === 'new', oldOnly: tab === 'old' }),
+      highTierOnly: tab === 'high_tier',
+    };
     // Ask the backend for the FULL allotted list. It returns every assigned donor
     // and flags the suppressed ones (is_suppressed / suppress_reason) rather than
     // deleting them, so the list can show everything behind the "Show
@@ -1079,6 +1088,9 @@ export default function MyDonors({ embedded = false, portalEl = null, onDetailSt
     if (selectedNgo) opts.ngoId = selectedNgo;
     if (donationStatusFilter && donationStatusFilter !== 'all') opts.donationStatus = donationStatusFilter;
     if (donationCategoryFilter && donationCategoryFilter !== 'all') opts.donationCategory = donationCategoryFilter;
+    // Filter on the server too: the list is capped at `limit`, so a client-only
+    // pass would filter the first page and miss donors further down the queue.
+    if (donationFrequencyFilter && donationFrequencyFilter !== 'all') opts.donationFrequency = donationFrequencyFilter;
     return opts;
   };
 
@@ -1127,7 +1139,7 @@ export default function MyDonors({ embedded = false, portalEl = null, onDetailSt
       setTotal(rTotal);
       if (r && !Array.isArray(r) && r.counts?.allotted) setAllottedTotal(r.counts.allotted);
     }).catch((err) => { console.error('API error:', err.message); });
-  }, [dataTab, selectedStation, selectedNgo, donationStatusFilter, donationCategoryFilter, monthlyView]);
+  }, [dataTab, selectedStation, selectedNgo, donationStatusFilter, donationCategoryFilter, donationFrequencyFilter, monthlyView]);
 
   const debouncedReload = useCallback(() => {
     if (debounceReloadRef.current) clearTimeout(debounceReloadRef.current);
@@ -2227,6 +2239,17 @@ export default function MyDonors({ embedded = false, portalEl = null, onDetailSt
     // is_suppressed, so it sits behind the "Hidden" toggle and the counts
     // reconcile with the batch the admin distributed. A lead the FRO worked
     // today stays visible, badged "DONE TODAY".
+    // Frequency buckets are label strings. The Monthly option deliberately
+    // covers both the rounded "1 Month Donor" bucket and the sub-monthly bucket
+    // used by the monthly book, so one choice means "monthly or more often".
+    const matchesFrequency = (label) => {
+      if (donationFrequencyFilter === 'all') return true;
+      const value = String(label || '');
+      if (donationFrequencyFilter === '1 Month Donor') {
+        return value === '1 Month Donor' || value === 'Sub-Monthly Donor';
+      }
+      return value === donationFrequencyFilter;
+    };
     const suppressedCount = donors.filter(d => d.is_suppressed).length;
     const closedCount = donors.filter(d => !d.is_suppressed && d.suppress_reason).length;
     const visible = donors.filter(d => {
@@ -2235,7 +2258,7 @@ export default function MyDonors({ embedded = false, portalEl = null, onDetailSt
         if (selectedStation !== 'all' && (d._monthly_station || d.station) !== selectedStation) return false;
         if (selectedNgo && d.ngo_id !== selectedNgo) return false;
       }
-      if (donationFrequencyFilter !== 'all' && String(d.donation_frequency_label || '') !== donationFrequencyFilter) return false;
+      if (!matchesFrequency(d.donation_frequency_label)) return false;
       return true;
     });
 
@@ -2325,7 +2348,7 @@ export default function MyDonors({ embedded = false, portalEl = null, onDetailSt
       + (showHistoryFallback ? historyFallbackLeads.length : historyInlineItems.length);
     const historyScoped = historyLeads.filter(d => inActiveBucket(d, dataTab));
     const historyFiltered = isHistory ? historyScoped.filter(d => {
-      if (donationFrequencyFilter !== 'all' && String(d.donation_frequency_label || '') !== donationFrequencyFilter) return false;
+      if (!matchesFrequency(d.donation_frequency_label)) return false;
       // Do NOT hide a lead that produced a donation this month: it is used, and
       // History is exactly where it belongs. (Hiding it made donated leads look
       // like they had vanished from both Leads and History.)
@@ -2419,6 +2442,11 @@ export default function MyDonors({ embedded = false, portalEl = null, onDetailSt
 
     const viewFilterValue = isOverdueTab ? 'overdue' : listView;
     const dataFilterValue = monthlyView ? 'monthly' : (showWaLeads ? 'ss' : dataTab);
+    // Status/category/frequency narrow the allotment itself. While one is on,
+    // the footer must count the filtered rows, not the whole allotment.
+    const donorAttrFiltered = donationStatusFilter !== 'all'
+      || donationCategoryFilter !== 'all'
+      || donationFrequencyFilter !== 'all';
     const viewFilterOptions = [
       { value: 'leads', label: 'Leads', badge: leadsBadgeCount },
       { value: 'followups', label: 'Follow Ups', badge: followUpActive.length },
@@ -2440,6 +2468,11 @@ export default function MyDonors({ embedded = false, portalEl = null, onDetailSt
     const frequencyOptions = [
       { value: 'all', label: 'All freq.' },
       { value: 'One-Time Donor', label: 'One-time' },
+      // The FRO frequency labeller rounds every gap below 1.5 months to
+      // "1 Month Donor", so this one option covers monthly + less-than-a-month
+      // donors. The list is the FRO's whole pending allotment (New + Old), not
+      // just the selected batch.
+      { value: '1 Month Donor', label: 'Monthly (incl. less than a month)' },
       { value: '2 Month Donor', label: '2 Month' },
       { value: 'Quarterly Donor (3 Months)', label: 'Quarterly' },
       { value: 'Half-Yearly Donor (6 Months)', label: 'Half-Yearly' },
@@ -3007,7 +3040,7 @@ export default function MyDonors({ embedded = false, portalEl = null, onDetailSt
                   : historyInlineItems.length
                     ? `Showing ${renderedItems.length} of ${listItems.length} (${visibleForLeads.length} pending + ${historyInlineItems.length} history)`
                       + (hasMoreRef.current ? ' · scroll for more' : ' · all shown')
-                    : `Showing ${renderedItems.length} of ${allottedTotal || total || donors.length} allotted lead(s)`
+                    : `Showing ${renderedItems.length} of ${donorAttrFiltered ? (listItems.length || total || donors.length) : (allottedTotal || total || donors.length)} allotted lead(s)`
                     + (hasMoreRef.current ? ' · scroll for more' : ' · all shown')
                     + (closedCount ? ` · ${closedCount} already worked${dataTab === 'high_tier' ? '' : ' — filter by status'}` : '')
                     + (suppressedCount ? ` \u00b7 ${suppressedCount} held back (${dataTab === 'high_tier' ? 'DND, donated, completed' : 'DND, donated this month'})` : '')
