@@ -14,7 +14,7 @@ import { getEmployment } from '../models/beneficiaryEmploymentModel.js';
 import { getAssistances } from '../models/beneficiaryAssistanceModel.js';
 import { getDocuments } from '../models/beneficiaryDocumentModel.js';
 import { getCards, getActiveCard } from '../models/beneficiaryCardModel.js';
-import { getBiometricStatus, getFingerprintImages } from '../models/biometricModel.js';
+import { getBiometricStatus, getFingerprintImages, getBeneficiaryFingerprintImages } from '../models/biometricModel.js';
 import { getSourceRecords } from '../models/beneficiarySourceModel.js';
 import { getBeneficiaryDistributionHistory } from '../models/distributionModel.js';
 import { getBeneficiaryPrograms } from '../models/programBeneficiaryModel.js';
@@ -788,6 +788,16 @@ export const getFingerprintImagesController = async (req, res) => {
       .map((s) => s.trim())
       .filter(Boolean);
     const images = await getFingerprintImages(ids);
+    return res.json({ images });
+  } catch (error) {
+    return res.status(500).json({ message: error.message });
+  }
+};
+
+// Every enrolled fingerprint image for one beneficiary (all fingers).
+export const getBeneficiaryFingerprintImagesController = async (req, res) => {
+  try {
+    const images = await getBeneficiaryFingerprintImages(req.params.id);
     return res.json({ images });
   } catch (error) {
     return res.status(500).json({ message: error.message });

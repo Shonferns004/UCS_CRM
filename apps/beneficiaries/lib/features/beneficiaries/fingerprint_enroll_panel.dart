@@ -1,6 +1,9 @@
 ﻿import '../../core/lucide_icons.dart';
 import 'package:flutter/material.dart';
 import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_theme.dart';
@@ -8,6 +11,16 @@ import '../../core/widgets/app_skeleton.dart';
 import '../../core/widgets/app_snackbar.dart';
 import '../../services/api_service.dart';
 import '../../services/fingerprint_service.dart';
+
+/// Finger positions the app can enroll (same order as the panel).
+const List<String> kFingerPositions = [
+  'RIGHT_THUMB',
+  'LEFT_THUMB',
+  'RIGHT_INDEX',
+  'LEFT_INDEX',
+  'RIGHT_MIDDLE',
+  'LEFT_MIDDLE',
+];
 
 /// A single captured fingerprint buffered before the beneficiary exists.
 class CapturedFingerprint {
@@ -61,6 +74,16 @@ class FingerprintEnrollPanel extends StatefulWidget {
   final VoidCallback? onDone;
   final ValueChanged<List<CapturedFingerprint>>? onCaptured;
 
+  /// When set, this finger is pre-selected (used by the "add fingerprint"
+  /// sheet in the edit modal).
+  final String? initialFinger;
+
+  /// Hides the finger picker so only the scan button/status are shown.
+  final bool hidePicker;
+
+  /// Called after a fingerprint is saved to the server in normal mode.
+  final VoidCallback? onEnrolled;
+
   /// Finger positions already enrolled for an existing beneficiary.
   final List<String> alreadyEnrolledFingers;
 
@@ -76,6 +99,9 @@ class FingerprintEnrollPanel extends StatefulWidget {
     this.collectOnly = false,
     this.onDone,
     this.onCaptured,
+    this.initialFinger,
+    this.hidePicker = false,
+    this.onEnrolled,
     this.alreadyEnrolledFingers = const [],
     this.knownTemplates = const [],
   });
@@ -121,6 +147,9 @@ class _FingerprintEnrollPanelState extends State<FingerprintEnrollPanel>
 
   String? _qualityScore;
 
+  ui.Image? _previewImage;
+  String? _previewFinger;
+
   bool _checkingDuplicate = false;
 
   @override
@@ -144,6 +173,14 @@ class _FingerprintEnrollPanelState extends State<FingerprintEnrollPanel>
   }
 
   void _setInitialFinger() {
+    final preferred = widget.initialFinger?.trim().toUpperCase();
+    if (preferred != null &&
+        preferred.isNotEmpty &&
+        !_enrolledFingers.contains(preferred)) {
+      _selectedFinger = preferred;
+      return;
+    }
+
     final next = fingerOptions.firstWhere(
       (finger) => !_enrolledFingers.contains(finger),
       orElse: () => '',
@@ -154,6 +191,7 @@ class _FingerprintEnrollPanelState extends State<FingerprintEnrollPanel>
 
   @override
   void dispose() {
+    _previewImage?.dispose();
     FingerprintService.stopCapture();
     FingerprintService.dispose();
     super.dispose();
@@ -269,14 +307,19 @@ class _FingerprintEnrollPanelState extends State<FingerprintEnrollPanel>
   Future<void> _startCaptureRaw(String finger) async {
     if (_capturing) return;
 
+    final oldPreview = _previewImage;
     setState(() {
       _capturing = true;
       _captureComplete = false;
       _qualityScore = null;
       _errored = false;
       _lastError = null;
+      _previewImage = null;
+      _previewFinger = null;
       _statusMessage = 'Place ${_fingerLabel(finger)} on the scanner...';
     });
+    WidgetsBinding.instance
+        .addPostFrameCallback((_) => oldPreview?.dispose());
 
     CaptureResult? accepted;
 
@@ -390,8 +433,11 @@ class _FingerprintEnrollPanelState extends State<FingerprintEnrollPanel>
         _qualityScore = acceptedResult.qualityScore;
         _errored = false;
         _lastError = null;
+        _previewFinger = _fingerLabel(finger);
         _statusMessage = '${_fingerLabel(finger)} captured successfully.';
       });
+
+      _showPreview(acceptedResult);
 
       await _saveBiometric(acceptedResult, fingerPosition: finger);
 
@@ -475,8 +521,72 @@ class _FingerprintEnrollPanelState extends State<FingerprintEnrollPanel>
       _capturing = false;
       _captureComplete = false;
       _statusMessage =
-          '${_fingerLabel(next.first)} is ready. Tap Scan Fingerprint.';
+          '${_fingerLabel(next.first)} is ready. Tap Scan.';
     });
+  }
+
+  // ---------------------------------------------------------------------------
+  // PREVIEW
+  // ---------------------------------------------------------------------------
+
+  Future<void> _showPreview(CaptureResult result) async {
+    final image = await _decodeFingerprintImage(
+      result.rawImage,
+      result.width,
+      result.height,
+    );
+    if (!mounted || image == null) return;
+    final old = _previewImage;
+    setState(() => _previewImage = image);
+    WidgetsBinding.instance.addPostFrameCallback((_) => old?.dispose());
+  }
+
+  /// The scanner returns either an encoded image or raw 8-bit grayscale. Try
+  /// the encoded path first, then convert raw bytes to RGBA for display.
+  Future<ui.Image?> _decodeFingerprintImage(
+    String base64Image,
+    int width,
+    int height,
+  ) async {
+    Uint8List bytes;
+    try {
+      bytes = base64Decode(base64Image);
+    } catch (_) {
+      return null;
+    }
+
+    try {
+      final codec = await ui.instantiateImageCodec(bytes);
+      final frame = await codec.getNextFrame();
+      return frame.image;
+    } catch (_) {
+      // Not an encoded image — fall through to raw grayscale.
+    }
+
+    if (width <= 0 || height <= 0) return null;
+    final count = width * height;
+    if (bytes.length < count) return null;
+
+    final rgba = Uint8List(count * 4);
+    for (var i = 0; i < count; i++) {
+      final v = bytes[i];
+      final o = i * 4;
+      rgba[o] = v;
+      rgba[o + 1] = v;
+      rgba[o + 2] = v;
+      rgba[o + 3] = 255;
+    }
+
+    final buffer = await ui.ImmutableBuffer.fromUint8List(rgba);
+    final descriptor = ui.ImageDescriptor.raw(
+      buffer,
+      width: width,
+      height: height,
+      pixelFormat: ui.PixelFormat.rgba8888,
+    );
+    final codec = await descriptor.instantiateCodec();
+    final frame = await codec.getNextFrame();
+    return frame.image;
   }
 
   // ---------------------------------------------------------------------------
@@ -570,6 +680,7 @@ class _FingerprintEnrollPanelState extends State<FingerprintEnrollPanel>
         '${_fingerLabel(savedFinger)} saved successfully.',
         success: true,
       );
+      widget.onEnrolled?.call();
     } catch (e) {
       if (!mounted) return;
 
@@ -676,184 +787,167 @@ class _FingerprintEnrollPanelState extends State<FingerprintEnrollPanel>
   // BUILD
   // ---------------------------------------------------------------------------
 
+  Widget _fingerButton(String finger) {
+    final alreadyDone = _enrolledFingers.contains(finger);
+    final selected = _selectedFinger == finger;
+    final disabled = alreadyDone || _capturing;
+
+    final Color bg = alreadyDone
+        ? AppTheme.success.withAlpha(20)
+        : selected
+            ? AppColors.primaryBlueSoft
+            : const Color(0xFFF5F6F8);
+    final Color fg = alreadyDone
+        ? AppTheme.success
+        : selected
+            ? AppColors.primaryBlue
+            : AppColors.textPrimary;
+
+    return Material(
+      color: bg,
+      borderRadius: BorderRadius.circular(14),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: disabled
+            ? null
+            : () {
+                setState(() {
+                  _selectedFinger = finger;
+                  _captureComplete = false;
+                  _errored = false;
+                  _lastError = null;
+                  _qualityScore = null;
+                });
+              },
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 10),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              if (selected || alreadyDone) ...[
+                Icon(
+                  alreadyDone
+                      ? LucideIcons.checkCircle
+                      : LucideIcons.fingerprint,
+                  size: 16,
+                  color: fg,
+                ),
+                const SizedBox(width: 6),
+              ],
+              Flexible(
+                child: Text(
+                  _fingerLabel(finger),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: selected || alreadyDone
+                        ? FontWeight.w700
+                        : FontWeight.w500,
+                    color: fg,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     super.build(context);
 
     final allCaptured = _enrolledFingers.length >= targetFingerprints;
 
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppTheme.outline),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // -------------------------------------------------------------------
-          // HEADER
-          // -------------------------------------------------------------------
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (_errored && _lastError != null) ...[
+          Text(
+            _lastError!,
+            style: const TextStyle(
+              fontSize: 12,
+              height: 1.35,
+              color: AppTheme.error,
+            ),
+          ),
+          const SizedBox(height: 10),
+        ],
 
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        if (!widget.hidePicker)
+          Column(
             children: [
-              const Text(
-                'Fingerprint Enrollment',
-                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
-              ),
-              Text(
-                '${_enrolledFingers.length}/$targetFingerprints',
-                style: const TextStyle(
-                  fontSize: 13,
-                  color: AppTheme.secondary,
-                  fontWeight: FontWeight.w700,
+              for (var row = 0; row < 3; row++) ...[
+                if (row > 0) const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _fingerButton(
+                        const [
+                          'LEFT_THUMB',
+                          'LEFT_INDEX',
+                          'LEFT_MIDDLE',
+                        ][row],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: _fingerButton(
+                        const [
+                          'RIGHT_THUMB',
+                          'RIGHT_INDEX',
+                          'RIGHT_MIDDLE',
+                        ][row],
+                      ),
+                    ),
+                  ],
                 ),
-              ),
+              ],
             ],
           ),
 
-          const SizedBox(height: 4),
-
-          Text(
-            widget.collectOnly
-                ? 'Scan $targetFingerprints different fingers before registration.'
-                : 'Scan up to $targetFingerprints different fingers for this beneficiary.',
-            style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary),
-          ),
-
-          const SizedBox(height: 16),
-
-          // -------------------------------------------------------------------
-          // SCAN STATUS
-          // -------------------------------------------------------------------
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(20),
-            decoration: BoxDecoration(
-              color: _captureComplete
-                  ? AppTheme.success.withAlpha(15)
-                  : _capturing
-                  ? AppTheme.secondary.withAlpha(15)
-                  : _errored
-                  ? AppTheme.error.withAlpha(10)
-                  : AppTheme.surface.withAlpha(40),
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(
-                color: _captureComplete
-                    ? AppTheme.success
-                    : _capturing
-                    ? AppTheme.secondary
-                    : _errored
-                    ? AppTheme.error
-                    : AppTheme.outline,
-              ),
-            ),
-            child: Column(
-              children: [
-                Icon(
-                  _captureComplete
-                      ? LucideIcons.checkCircle
-                      : _checkingDuplicate
-                      ? LucideIcons.search
-                      : LucideIcons.fingerprint,
-                  size: 44,
-                  color: _captureComplete
-                      ? AppTheme.success
-                      : _capturing || _checkingDuplicate
-                      ? AppTheme.secondary
-                      : _errored
-                      ? AppTheme.error
-                      : AppTheme.textSecondary,
-                ),
-
-                const SizedBox(height: 10),
-
-                Text(
-                  _statusMessage ?? 'Connect the scanner and select a finger.',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: _errored ? FontWeight.w600 : FontWeight.w400,
-                    color: _captureComplete
-                        ? AppTheme.success
-                        : _errored
-                        ? AppTheme.error
-                        : AppTheme.textSecondary,
+          if (_previewImage != null) ...[
+            const SizedBox(height: 14),
+            Center(
+              child: Column(
+                children: [
+                  Container(
+                    width: 96,
+                    height: 96,
+                    padding: const EdgeInsets.all(2),
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: AppColors.primaryBlueSoft,
+                      border: Border.all(
+                        color: AppColors.statMembersBorder,
+                        width: 1.5,
+                      ),
+                    ),
+                    child: ClipOval(
+                      child: RawImage(
+                        image: _previewImage,
+                        fit: BoxFit.cover,
+                      ),
+                    ),
                   ),
-                ),
-
-                if (_qualityScore != null && _captureComplete) ...[
                   const SizedBox(height: 6),
                   Text(
-                    'Quality: $_qualityScore%',
+                    _previewFinger ?? 'Captured fingerprint',
                     style: const TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w500,
-                      color: AppTheme.success,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.textSecondary,
                     ),
                   ),
                 ],
-              ],
+              ),
             ),
-          ),
-
-          const SizedBox(height: 16),
-
-          // -------------------------------------------------------------------
-          // SELECT FINGER
-          // -------------------------------------------------------------------
-          const Text(
-            'Select Finger',
-            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-          ),
-
-          const SizedBox(height: 8),
-
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: fingerOptions.map((finger) {
-              final alreadyDone = _enrolledFingers.contains(finger);
-
-              final selected = _selectedFinger == finger;
-
-              return ChoiceChip(
-                label: Text(_fingerLabel(finger)),
-                selected: selected,
-                disabledColor: AppTheme.success.withAlpha(30),
-                selectedColor: AppTheme.secondary.withAlpha(40),
-
-                onSelected: alreadyDone || _capturing
-                    ? null
-                    : (value) {
-                        if (!value) return;
-
-                        setState(() {
-                          _selectedFinger = finger;
-                          _captureComplete = false;
-                          _errored = false;
-                          _lastError = null;
-                          _qualityScore = null;
-                          _statusMessage =
-                              '${_fingerLabel(finger)} selected. '
-                              'Tap Scan Fingerprint.';
-                        });
-                      },
-
-                avatar: alreadyDone
-                    ? const Icon(
-                        LucideIcons.checkCircle,
-                        size: 18,
-                        color: AppTheme.success,
-                      )
-                    : selected
-                    ? const Icon(LucideIcons.fingerprint, size: 18)
-                    : null,
-              );
-            }).toList(),
-          ),
+          ],
 
           const SizedBox(height: 14),
 
@@ -898,10 +992,14 @@ class _FingerprintEnrollPanelState extends State<FingerprintEnrollPanel>
                     : const Icon(LucideIcons.fingerprint, size: 20),
                 label: Text(
                   _capturing
-                      ? 'Scanning...'
+                      ? (_statusMessage ?? 'Scanning...')
                       : _checkingDuplicate
                       ? 'Checking Fingerprint...'
-                      : 'Scan Fingerprint',
+                      : _captureComplete
+                      ? (_qualityScore != null
+                          ? 'Captured · $_qualityScore%'
+                          : 'Captured — select next finger')
+                      : 'Scan',
                 ),
               ),
             ),
@@ -921,42 +1019,6 @@ class _FingerprintEnrollPanelState extends State<FingerprintEnrollPanel>
                   foregroundColor: AppTheme.error,
                   side: const BorderSide(color: AppTheme.error),
                 ),
-              ),
-            ),
-          ],
-
-          // -------------------------------------------------------------------
-          // ERROR
-          // -------------------------------------------------------------------
-          if (_lastError != null) ...[
-            const SizedBox(height: 12),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: AppTheme.error.withAlpha(12),
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: AppTheme.error),
-              ),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Icon(
-                    LucideIcons.alertCircle,
-                    color: AppTheme.error,
-                    size: 20,
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      _lastError!,
-                      style: const TextStyle(
-                        color: AppTheme.error,
-                        fontSize: 12.5,
-                      ),
-                    ),
-                  ),
-                ],
               ),
             ),
           ],
@@ -1022,7 +1084,6 @@ class _FingerprintEnrollPanelState extends State<FingerprintEnrollPanel>
             ),
           ],
         ],
-      ),
     );
   }
 }

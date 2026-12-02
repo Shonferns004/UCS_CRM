@@ -60,8 +60,8 @@ class PendingDocData {
 /// to the server by the "Sync Now" button.
 ///
 /// Storage is split into two files per record:
-///   <id>.json       – the heavy payload (photos / documents / fingerprints)
-///   <id>.meta.json  – the small mutable state (sync progress, server id, ...)
+///   `<id>.json`       – the heavy payload (photos / documents / fingerprints)
+///   `<id>.meta.json`  – the small mutable state (sync progress, server id, ...)
 ///
 /// The pending list only reads the meta files, so 50+ registrations never load
 /// hundreds of MB of base64 into memory at once. Everything is written to the

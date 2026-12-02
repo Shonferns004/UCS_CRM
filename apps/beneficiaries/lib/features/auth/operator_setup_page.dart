@@ -1,10 +1,11 @@
 import '../../core/lucide_icons.dart';
 import 'dart:convert';
+import 'package:dropdown_search/dropdown_search.dart';
 import 'package:flutter/material.dart';
+import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/app_skeleton.dart';
 import '../../core/widgets/app_snackbar.dart';
-import '../../core/widgets/section_header.dart';
 import '../../services/api_service.dart';
 import '../../core/utils/photo_utils.dart';
 import 'package:image_picker/image_picker.dart';
@@ -91,32 +92,6 @@ class _OperatorSetupPageState extends State<OperatorSetupPage> {
     }
   }
 
-  // Camera / Gallery chunne ka menu
-  Future<void> _showSelfieOptions() async {
-    final source = await showModalBottomSheet<ImageSource>(
-      context: context,
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: const Icon(LucideIcons.camera),
-              title: const Text('Take Photo'),
-              onTap: () => Navigator.pop(ctx, ImageSource.camera),
-            ),
-            ListTile(
-              leading: const Icon(Icons.photo_library_outlined),
-              title: const Text('Choose from Gallery'),
-              onTap: () => Navigator.pop(ctx, ImageSource.gallery),
-            ),
-            const SizedBox(height: 8),
-          ],
-        ),
-      ),
-    );
-    if (source != null) await _pickSelfie(source);
-  }
-
   Future<void> _pickSelfie(ImageSource source) async {
     try {
       final picked = await ImagePicker().pickImage(
@@ -177,74 +152,139 @@ class _OperatorSetupPageState extends State<OperatorSetupPage> {
 
   @override
   Widget build(BuildContext context) {
-    final content = _loading
-        ? const SizedBox(
-            height: 240,
-            child: SkeletonList(
-              rows: 3,
-              padding: EdgeInsets.fromLTRB(24, 16, 24, 16),
-            ),
-          )
-        : Column(
-            mainAxisSize: MainAxisSize.min,
+    // Same flat field style as the registration sheet.
+    final cleanTheme = Theme.of(context).copyWith(
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: const Color(0xFFF5F6F8),
+        contentPadding:
+            const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+        labelStyle: const TextStyle(
+          fontSize: 13,
+          color: AppColors.textSecondary,
+        ),
+        floatingLabelStyle: const TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.w600,
+          color: AppColors.primaryBlue,
+        ),
+        hintStyle: const TextStyle(
+          fontSize: 13,
+          color: AppColors.textTertiary,
+        ),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: BorderSide.none,
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: BorderSide.none,
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: BorderSide.none,
+        ),
+        errorBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(color: AppColors.error, width: 1.2),
+        ),
+        focusedErrorBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(color: AppColors.error, width: 1.4),
+        ),
+      ),
+    );
+    final content = Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Flexible(
+          child: ListView(
+            shrinkWrap: true,
+            padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
             children: [
-              Flexible(
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                            if (_error != null) ...[
-                              errorHint(context, _error!),
-                              const SizedBox(height: 20),
-                            ],
-
-                            TextFormField(
+              if (_error != null) ...[
+                        errorHint(context, _error!),
+                        const SizedBox(height: 16),
+                      ],
+                      const SizedBox(height: 4),
+                      TextFormField(
                         controller: _eventController,
                         decoration: const InputDecoration(
                           labelText: 'Event',
-                          hintText: 'Type the event name (e.g. Diwali Camp)',
+                          hintText: 'e.g. Diwali Camp',
+                          prefixIcon: Icon(LucideIcons.calendar, size: 18),
                         ),
                         textInputAction: TextInputAction.next,
                       ),
-                      const SizedBox(height: 16),
-
-                      DropdownButtonFormField<int>(
-                        initialValue: _selectedKitId,
-                        decoration: const InputDecoration(labelText: 'Kit'),
-                        hint: const Text('Select kit'),
+                      const SizedBox(height: 14),
+                      DropdownSearch<int>(
+                        selectedItem: _selectedKitId,
                         items: _kits
-                            .map(
-                              (k) => DropdownMenuItem<int>(
-                                value: k['id'] != null
-                                    ? (k['id'] as num).toInt()
-                                    : null,
-                                child: Text(
-                                  k['name']?.toString() ?? 'Kit',
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                            )
+                            .map((k) => k['id'] != null
+                                ? (k['id'] as num).toInt()
+                                : null)
+                            .whereType<int>()
                             .toList(),
-                        isExpanded: true,
-                        onChanged: (v) => setState(() => _selectedKitId = v),
+                        itemAsString: _kitName,
+                        dropdownDecoratorProps: const DropDownDecoratorProps(
+                          dropdownSearchDecoration: InputDecoration(
+                            labelText: 'Kit',
+                            prefixIcon:
+                                Icon(LucideIcons.package, size: 18),
+                          ),
+                        ),
+                        popupProps: PopupProps<int>.modalBottomSheet(
+                          showSearchBox: true,
+                          searchFieldProps: TextFieldProps(
+                            decoration: InputDecoration(
+                              hintText: 'Search kit',
+                              prefixIcon:
+                                  const Icon(LucideIcons.search, size: 18),
+                              filled: true,
+                              fillColor: const Color(0xFFF5F6F8),
+                              contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 12,
+                              ),
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12),
+                                borderSide: BorderSide.none,
+                              ),
+                              enabledBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12),
+                                borderSide: BorderSide.none,
+                              ),
+                              focusedBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12),
+                                borderSide: BorderSide.none,
+                              ),
+                            ),
+                          ),
+                          listViewProps: const ListViewProps(
+                            padding: EdgeInsets.fromLTRB(8, 4, 8, 16),
+                          ),
+                          constraints: BoxConstraints(
+                            maxHeight:
+                                MediaQuery.sizeOf(context).height * 0.55,
+                          ),
+                        ),
+                        enabled: !_loading,
+                        onChanged: (value) =>
+                            setState(() => _selectedKitId = value),
                       ),
-                      const SizedBox(height: 18),
-                      const SectionHeader(title: 'Your photo'),
-                      const SizedBox(height: 12),
-
+                      const SizedBox(height: 20),
                       Container(
-                        padding: const EdgeInsets.all(16),
+                        padding: const EdgeInsets.all(14),
                         decoration: BoxDecoration(
                           color: AppTheme.surface,
-                          borderRadius: AppTheme.radiusCard,
+                          borderRadius: BorderRadius.circular(18),
                           boxShadow: AppTheme.cardShadow,
                         ),
                         child: Row(
                           children: [
                             if (_selfieBase64 != null)
                               ClipRRect(
-                                borderRadius: BorderRadius.circular(16),
+                                borderRadius: BorderRadius.circular(14),
                                 child: Image.memory(
                                   base64Decode(_selfieBase64!),
                                   width: 56,
@@ -257,7 +297,7 @@ class _OperatorSetupPageState extends State<OperatorSetupPage> {
                             else if (_selfieUrl != null &&
                                 _selfieUrl!.isNotEmpty)
                               ClipRRect(
-                                borderRadius: BorderRadius.circular(16),
+                                borderRadius: BorderRadius.circular(14),
                                 child: Image.network(
                                   resolveMediaUrl(_selfieUrl),
                                   width: 56,
@@ -277,86 +317,115 @@ class _OperatorSetupPageState extends State<OperatorSetupPage> {
                                   Text(
                                     'Selfie',
                                     style: TextStyle(
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                  SizedBox(height: 2),
-                                  Text(
-                                    'Your photo for today\'s assignment '
-                                    '(optional)',
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      color: AppTheme.textSecondary,
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: AppTheme.textPrimary,
                                     ),
                                   ),
                                 ],
                               ),
                             ),
+                            const SizedBox(width: 8),
                             TextButton.icon(
-                              onPressed: _saving ? null : _showSelfieOptions,
+                              onPressed: _saving
+                                  ? null
+                                  : () => _pickSelfie(ImageSource.camera),
+                              style: TextButton.styleFrom(
+                                minimumSize: const Size(0, 44),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 16,
+                                ),
+                                backgroundColor: AppColors.primaryBlueSoft,
+                                foregroundColor: AppColors.addBeneficiaryText,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                              ),
                               icon: const Icon(LucideIcons.camera, size: 18),
                               label: Text(
-                                _selfieBase64 != null ? 'Change' : 'Add Selfie',
+                                (_selfieBase64 != null ||
+                                        (_selfieUrl?.isNotEmpty ?? false))
+                                    ? 'Change'
+                                    : 'Add',
+                                style: const TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w700,
+                                ),
                               ),
                             ),
                           ],
                         ),
                       ),
-                    ],
-                  ),
-                ),
-              ),
-              _saveBar(),
+            ],
+          ),
+        ),
+        _saveBar(),
             ],
           );
 
     if (widget.embedded) {
-      return PopScope(canPop: widget.canGoBack, child: content);
+      return Theme(
+        data: cleanTheme,
+        child: PopScope(canPop: widget.canGoBack, child: content),
+      );
     }
 
-    return PopScope(
-      canPop: widget.canGoBack,
-      child: Scaffold(
-        appBar: widget.canGoBack
-            ? AppBar(
-                leading: IconButton(
-                  icon: const Icon(LucideIcons.arrowLeft),
-                  onPressed: () => Navigator.maybePop(context),
-                ),
-              )
-            : null,
-        body: SafeArea(child: SizedBox.expand(child: content)),
+    return Theme(
+      data: cleanTheme,
+      child: PopScope(
+        canPop: widget.canGoBack,
+        child: Scaffold(
+          appBar: widget.canGoBack
+              ? AppBar(
+                  leading: IconButton(
+                    icon: const Icon(LucideIcons.arrowLeft),
+                    onPressed: () => Navigator.maybePop(context),
+                  ),
+                )
+              : null,
+          body: SafeArea(child: SizedBox.expand(child: content)),
+        ),
       ),
     );
+  }
+
+  String _kitName(int id) {
+    for (final k in _kits) {
+      if (k['id'] != null && (k['id'] as num).toInt() == id) {
+        return k['name']?.toString() ?? 'Kit';
+      }
+    }
+    return 'Kit';
   }
 
   /// Sticky footer: the save button stays visible while the form scrolls.
   Widget _saveBar() {
     return Container(
-      decoration: const BoxDecoration(
-        color: AppTheme.background,
-        border: Border(top: BorderSide(color: AppTheme.divider)),
-      ),
+      padding: const EdgeInsets.fromLTRB(20, 10, 20, 10),
       child: SafeArea(
         top: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 8, 20, 10),
-          child: SizedBox(
-            width: double.infinity,
-            child: ElevatedButton.icon(
-              onPressed: _saving ? null : _save,
-              icon: _saving
-                  ? const SkeletonBox(
-                      width: 18,
-                      height: 18,
-                      borderRadius: 6,
-                      baseColor: Colors.white24,
-                      shineColor: Colors.white,
-                    )
-                  : const Icon(LucideIcons.arrowRight, size: 18),
-              label: Text(_saving ? 'Saving...' : 'Save & Continue'),
+        child: SizedBox(
+          width: double.infinity,
+          child: ElevatedButton.icon(
+            onPressed: _saving ? null : _save,
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.primaryBlueSoft,
+              foregroundColor: AppColors.addBeneficiaryText,
+              disabledBackgroundColor:
+                  AppColors.primaryBlueSoft.withValues(alpha: 0.5),
+              disabledForegroundColor:
+                  AppColors.addBeneficiaryText.withValues(alpha: 0.5),
             ),
+            icon: _saving
+                ? const SkeletonBox(
+                    width: 18,
+                    height: 18,
+                    borderRadius: 6,
+                    baseColor: Color(0x262563EB),
+                    shineColor: AppColors.primaryBlue,
+                  )
+                : const Icon(LucideIcons.arrowRight, size: 18),
+            label: Text(_saving ? 'Saving...' : 'Save & Continue'),
           ),
         ),
       ),
