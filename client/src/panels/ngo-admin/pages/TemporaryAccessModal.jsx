@@ -55,9 +55,6 @@ export default function TemporaryAccessModal({ target, existingGrants = [], onCl
   const [candidatesError, setCandidatesError] = useState(false);
   const [startsLocal, setStartsLocal] = useState(defaultStart);
   const [expiresLocal, setExpiresLocal] = useState(defaultExpiry);
-  const [scopeType, setScopeType] = useState('STATION_ALL');
-  const [allowedCount, setAllowedCount] = useState('');
-  const [hasHighTier, setHasHighTier] = useState(false);
   const [froPickerOpen, setFroPickerOpen] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
   const [warnings, setWarnings] = useState(null);
@@ -69,15 +66,6 @@ export default function TemporaryAccessModal({ target, existingGrants = [], onCl
   const selectedLiveGrant = liveExisting.find(g => g.working_fro_worker_id === froId) || null;
   const otherLiveGrants = liveExisting.filter(g => g.working_fro_worker_id !== froId);
   const isExtendMode = !!selectedLiveGrant;
-
-  // Check high-tier status on mount.
-  useEffect(() => {
-    let alive = true;
-    validateTemporaryAccess({ station: target.station, ngo_id: target.ngoId })
-      .then(w => { if (alive) setHasHighTier(!!w?.has_high_tier); })
-      .catch(() => {});
-    return () => { alive = false; };
-  }, [target.station, target.ngoId]);
 
   // Freeze body scroll.
   useEffect(() => {
@@ -134,32 +122,11 @@ export default function TemporaryAccessModal({ target, existingGrants = [], onCl
     try {
       const w = await validateTemporaryAccess({ station: target.station, working_fro_worker_id: workerId, ngo_id: target.ngoId });
       setWarnings(w);
-      setHasHighTier(!!w?.has_high_tier);
-      if (!w?.has_high_tier) setScopeType('STATION_ALL');
-      const otherScopes = (w?.conflicts || []).map(c => c.scope_type);
-      const isTiered = scopeType === 'STATION_HIGH_TIER' || scopeType === 'STATION_NORMAL';
-      const hasComplementary = otherScopes.some(s =>
-        (scopeType === 'STATION_HIGH_TIER' && s === 'STATION_NORMAL') ||
-        (scopeType === 'STATION_NORMAL' && s === 'STATION_HIGH_TIER')
-      );
-      if (isTiered && hasComplementary) setAlsoRevoke(false);
-      else setAlsoRevoke(true);
+      setAlsoRevoke(true);
     } catch {
       setWarnings(null);
     }
   }
-
-  useEffect(() => {
-    if (!warnings) return;
-    const otherScopes = (warnings.conflicts || []).map(c => c.scope_type);
-    const isTiered = scopeType === 'STATION_HIGH_TIER' || scopeType === 'STATION_NORMAL';
-    const hasComplementary = otherScopes.some(s =>
-      (scopeType === 'STATION_HIGH_TIER' && s === 'STATION_NORMAL') ||
-      (scopeType === 'STATION_NORMAL' && s === 'STATION_HIGH_TIER')
-    );
-    if (isTiered && hasComplementary) setAlsoRevoke(false);
-    else setAlsoRevoke(true);
-  }, [scopeType, warnings]);
 
   async function submit() {
     setError(null);
@@ -183,10 +150,10 @@ export default function TemporaryAccessModal({ target, existingGrants = [], onCl
         working_fro_worker_id: froId,
         starts_at: startIso,
         expires_at: expiryIso,
-        scope_type: scopeType,
+        scope_type: 'STATION_ALL',
         reason_code: 'STAFF_ABSENCE',
         reason_note: null,
-        allowed_count: (scopeType === 'STATION_HIGH_TIER' && allowedCount !== '') ? Number(allowedCount) : null,
+        allowed_count: null,
       });
       let revokeFailures = [];
       if (alsoRevoke && otherLiveGrants.length > 0) {
@@ -424,7 +391,7 @@ export default function TemporaryAccessModal({ target, existingGrants = [], onCl
           )}
 
           {/* ── Reassignment: revoke the other FROs' grants in the same step ── */}
-          {!isExtendMode && otherLiveGrants.length > 0 && !((scopeType === 'STATION_HIGH_TIER' || scopeType === 'STATION_NORMAL') && otherLiveGrants.some(g => (scopeType === 'STATION_HIGH_TIER' && g.scope_type === 'STATION_NORMAL') || (scopeType === 'STATION_NORMAL' && g.scope_type === 'STATION_HIGH_TIER'))) && (
+          {!isExtendMode && otherLiveGrants.length > 0 && (
             <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', fontSize: 12.5, background: '#fffbeb', border: '1px solid #fde68a', borderRadius: 6, padding: '9px 11px', cursor: 'pointer' }}>
               <input type="checkbox" checked={alsoRevoke} onChange={e => setAlsoRevoke(e.target.checked)} style={{ marginTop: 2 }} />
               <span>
@@ -437,44 +404,9 @@ export default function TemporaryAccessModal({ target, existingGrants = [], onCl
             </label>
           )}
 
-          {/* ── Scope (tier-aware) ── */}
-          {hasHighTier && (
-            <div>
-              <label style={labelStyle}>Access scope</label>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                {[
-                  { value: 'STATION_ALL', label: 'Full station (all donors)', desc: 'Grants access to every donor on this station. Only one grant allowed per station.' },
-                  { value: 'STATION_HIGH_TIER', label: 'High-tier donors only', desc: 'Only high-tier leads. Can coexist with a normal-only grant.' },
-                  { value: 'STATION_NORMAL', label: 'Normal donors only', desc: 'Only normal (non-high-tier) leads. Can coexist with a high-tier grant.' },
-                ].map(opt => (
-                  <label key={opt.value} style={{ display: 'flex', gap: 8, alignItems: 'flex-start', fontSize: 12.5, background: scopeType === opt.value ? '#eff6ff' : '#fff', border: `1px solid ${scopeType === opt.value ? '#93c5fd' : 'var(--line, #e5e7eb)'}`, borderRadius: 6, padding: '9px 11px', cursor: 'pointer' }}>
-                    <input type="radio" name="tac-scope" checked={scopeType === opt.value} onChange={() => setScopeType(opt.value)} style={{ marginTop: 2, accentColor: '#2563eb' }} />
-                    <span>
-                      <b>{opt.label}</b>
-                      <br />
-                      <span style={{ color: 'var(--ink-soft)', fontSize: 11.5 }}>{opt.desc}</span>
-                    </span>
-                  </label>
-                ))}
-              </div>
-            </div>
-          )}
-          {scopeType === 'STATION_HIGH_TIER' && (
-            <div>
-              <label style={labelStyle}>Slice size (optional — leave blank for all high-tier rows on this station)</label>
-              <input
-                type="number"
-                min="1"
-                value={allowedCount}
-                onChange={e => setAllowedCount(e.target.value)}
-                placeholder="e.g. 70"
-                style={{ width: '100%', padding: '8px 10px', borderRadius: 6, border: '1px solid var(--line, #e5e7eb)', fontSize: 13 }}
-              />
-              <div style={{ fontSize: 11, color: 'var(--ink-soft)', marginTop: 4 }}>
-                Auto-offset: slices are assigned in order (first grant takes rows 1–N, next grant N+1–…). Max = available high-tier rows on this station.
-              </div>
-            </div>
-          )}
+          <div style={{ fontSize: 12, color: 'var(--ink-soft)', background: '#f8fafc', border: '1px solid var(--line, #e5e7eb)', borderRadius: 6, padding: '8px 10px' }}>
+            Full station access — normal donors and the station&apos;s monthly allocation queue.
+          </div>
           {/* Duration — the two clocks sit in equal cards so the dates, dials
               and time controls line up instead of floating at different heights. */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>

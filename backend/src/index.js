@@ -179,6 +179,7 @@ import { ensureTemporaryDataAccessSchema } from './bootstrap/ensureTemporaryData
 import { ensureFollowUpLoanSchema } from './bootstrap/ensureFollowUpLoanSchema.js';
 import { ensureStackFroHistorySchema } from './bootstrap/ensureStackFroHistorySchema.js';
 import { ensureDonorStackMemberNgoSchema } from './bootstrap/ensureDonorStackMemberNgoSchema.js';
+import { ensureMonthlyAllocationSchema } from './bootstrap/ensureMonthlyAllocationSchema.js';
 import { ensureSettingsSchema } from './bootstrap/ensureSettingsSchema.js';
 import { ensureWhatsAppAccountSchema } from './bootstrap/ensureWhatsAppAccountSchema.js';
 import { ensureWhatsAppConversationSchema } from './bootstrap/ensureWhatsAppConversationSchema.js';
@@ -1491,6 +1492,7 @@ await ensureSsLeadAiSchema().catch(e => console.error('ensureSsLeadAiSchema fail
     await ensureFollowUpLoanSchema().catch(e => console.error('ensureFollowUpLoanSchema failed:', e?.message || e));
     await ensureStackFroHistorySchema().catch(e => console.error('ensureStackFroHistorySchema failed:', e?.message || e));
     await ensureDonorStackMemberNgoSchema().catch(e => console.error('ensureDonorStackMemberNgoSchema failed:', e?.message || e));
+await ensureMonthlyAllocationSchema().catch(e => console.error('ensureMonthlyAllocationSchema failed:', e?.message || e));
     await ensureSettingsSchema().catch(e => console.error('ensureSettingsSchema failed:', e?.message || e));
     await ensureWhatsAppAccountSchema().catch(e => console.error('ensureWhatsAppAccountSchema failed:', e?.message || e));
     await ensureWhatsAppConversationSchema().catch(e => console.error('ensureWhatsAppConversationSchema failed:', e?.message || e));

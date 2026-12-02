@@ -40,6 +40,17 @@ import {
   restoreStationTransfer,
 } from '../controllers/stationTransferController.js';
 import {
+  generateMonthlyRun,
+  listMonthlyRuns,
+  getMonthlyRun,
+  getMonthlySummary,
+  listMonthlyDonors,
+  listMonthlyFros,
+  listMonthlyStations,
+  assignMonthlyDonors,
+  revertMonthlyAllocations,
+} from '../controllers/monthlyAllocationController.js';
+import {
   getFroWorkers,
   getAccessibleNgos,
   getAssignments,
@@ -375,5 +386,19 @@ router.post('/followup-loans', createFollowUpLoan);
 router.post('/followup-loans/:id/extend', extendFollowUpLoan);
 router.post('/followup-loans/:id/return', returnFollowUpLoan);
 router.post('/followup-loans/:id/revoke', revokeFollowUpLoan);
+
+// ─── Monthly Donor Allocation ──────────────────────────────────────────────
+// Snapshot per (month, NGO) + exclusive routing to a chosen FRO. Donor
+// ownership in fro_assignments is never rewritten; revert only flips the
+// allocation status so the station FRO sees the donor again.
+router.get('/monthly-runs', listMonthlyRuns);
+router.post('/monthly-runs', generateMonthlyRun);
+router.get('/monthly-fros', listMonthlyFros);
+router.get('/monthly-stations', listMonthlyStations);
+router.get('/monthly-runs/:id', getMonthlyRun);
+router.get('/monthly-runs/:id/summary', getMonthlySummary);
+router.get('/monthly-runs/:id/donors', listMonthlyDonors);
+router.post('/monthly-allocations', assignMonthlyDonors);
+router.post('/monthly-allocations/revert', revertMonthlyAllocations);
 
 export default router;

@@ -253,6 +253,146 @@ async function blockedByLoan(res, workerId, assignmentId) {
   return true;
 }
 
+// Monthly Allocation: the assigned FRO may work the donor for the current
+// month even though the donor's station belongs to someone else. Ownership in
+// fro_assignments is not touched, so all writes still land on the original
+// assignment row (and receipts/logs keep the original station).
+async function findMonthlyAllocatedAssignment(donorId, workerId, ngoId) {
+  if (!donorId || !workerId || !ngoId) return null;
+  try {
+    const { rows } = await db._pool.query(
+      `SELECT fa.id, fa.station
+         FROM monthly_allocations a
+         JOIN monthly_runs r ON r.id = a.run_id
+         JOIN fro_assignments fa ON fa.id = a.assignment_id
+        WHERE a.donor_id = $2
+          AND a.ngo_id = $3
+          AND a.status = 'ACTIVE'
+          AND r.month = $4
+          AND (fa.status IS NULL OR fa.status <> 'reassigned')
+          AND (
+            EXISTS (
+              SELECT 1 FROM fro_station_assignments fsa
+               WHERE fsa.ngo_id = a.ngo_id AND fsa.station = a.owner_station
+                 AND fsa.fro_worker_id = $1
+            )
+            OR EXISTS (
+              SELECT 1 FROM temporary_data_assignments t
+               WHERE t.ngo_id = a.ngo_id AND t.station = a.owner_station
+                 AND t.working_fro_worker_id = $1
+                 AND t.status IN ('ACTIVE', 'SCHEDULED')
+                 AND now() >= t.starts_at AND now() < t.expires_at
+            )
+          )
+        LIMIT 1`,
+      [workerId, donorId, ngoId, istMonthKey()],
+    );
+    return rows[0] || null;
+  } catch (e) {
+    console.warn('[monthly] allocation lookup skipped:', e?.message || String(e));
+    return null;
+  }
+}
+
+// Read-only counterpart for donor detail / history / receipts. The station FRO
+// of the allocation target can read the donor even though the donor's home
+// station is different.
+async function getMonthlyReadAssignment(donorId, workerId, ngoId) {
+  if (!donorId || !workerId) return null;
+  try {
+    const params = [workerId, donorId, istMonthKey()];
+    let ngoClause = '';
+    if (ngoId) {
+      params.push(ngoId);
+      ngoClause = ` AND a.ngo_id = $${params.length}`;
+    }
+    const { rows } = await db._pool.query(
+      `SELECT fa.id, fa.ngo_id, fa.station
+         FROM monthly_allocations a
+         JOIN monthly_runs r ON r.id = a.run_id
+         JOIN fro_assignments fa ON fa.id = a.assignment_id
+        WHERE a.donor_id = $2
+          AND a.status = 'ACTIVE'
+          AND r.month = $3${ngoClause}
+          AND (
+            EXISTS (
+              SELECT 1 FROM fro_station_assignments fsa
+               WHERE fsa.ngo_id = a.ngo_id AND fsa.station = a.owner_station
+                 AND fsa.fro_worker_id = $1
+            )
+            OR EXISTS (
+              SELECT 1 FROM temporary_data_assignments t
+               WHERE t.ngo_id = a.ngo_id AND t.station = a.owner_station
+                 AND t.working_fro_worker_id = $1
+                 AND t.status IN ('ACTIVE', 'SCHEDULED')
+                 AND now() >= t.starts_at AND now() < t.expires_at
+            )
+          )
+        LIMIT 1`,
+      params,
+    );
+    return rows[0] || null;
+  } catch {
+    return null;
+  }
+}
+
+// Donors this worker must NOT see in a station queue because another FRO owns
+// them for the current month. Keyed by donor+NGO so the same person can still
+// appear in the other NGO's independent monthly list.
+async function monthlyAllocatedOutDonorKeys(workerId) {
+  try {
+    // Every active monthly allocation leaves the donor's home station queue;
+    // the donor is worked from the Monthly filter instead (whichever station
+    // the allocation targets).
+    const { rows } = await db._pool.query(
+      `SELECT a.donor_id, a.ngo_id
+         FROM monthly_allocations a
+         JOIN monthly_runs r ON r.id = a.run_id
+        WHERE a.status = 'ACTIVE'
+          AND r.month = $1`,
+      [istMonthKey()],
+    );
+    return new Set((rows || []).map(r => `${r.donor_id}|${r.ngo_id}`));
+  } catch (e) {
+    console.warn('[monthly] out-allocation lookup skipped:', e?.message || String(e));
+    return new Set();
+  }
+}
+
+// Any active monthly route touching one of this worker's stations (as the
+// target station or as the donor's home station) disables the My Leads cache.
+async function hasMonthlyRoutingForWorker(workerId) {
+  try {
+    const { rows } = await db._pool.query(
+      `SELECT 1
+         FROM monthly_allocations a
+         JOIN monthly_runs r ON r.id = a.run_id
+        WHERE a.status = 'ACTIVE'
+          AND r.month = $1
+          AND (
+            EXISTS (
+              SELECT 1 FROM fro_station_assignments fsa
+               WHERE fsa.ngo_id = a.ngo_id AND fsa.fro_worker_id = $2
+                 AND fsa.station IN (a.owner_station, a.station)
+            )
+            OR EXISTS (
+              SELECT 1 FROM temporary_data_assignments t
+               WHERE t.ngo_id = a.ngo_id AND t.working_fro_worker_id = $2
+                 AND t.status IN ('ACTIVE', 'SCHEDULED')
+                 AND now() >= t.starts_at AND now() < t.expires_at
+                 AND t.station IN (a.owner_station, a.station)
+            )
+          )
+        LIMIT 1`,
+      [istMonthKey(), workerId],
+    );
+    return (rows || []).length > 0;
+  } catch {
+    return false;
+  }
+}
+
 async function findOrCreateAssignment(donorId, workerId, ngoId) {
   // Hide Old Donors: a donor that lives ONLY on old stations is out of reach
   // for writes as well as reads while the switch is on. Checked first and
@@ -303,6 +443,13 @@ async function findOrCreateAssignment(donorId, workerId, ngoId) {
   //      behaves exactly like a permission window, never an ownership move.
   const loaned = await findLoanedInAssignment(donorId, workerId, ngoId);
   if (loaned) return loaned;
+
+  // 2.45) MONTHLY ALLOCATION - the donor was routed to this worker for the
+  //       current month. Return the original assignment row as-is; ownership
+  //       stays with the station FRO, exactly like temp access. This sits
+  //       before every claim/create step so it can never steal the row.
+  const monthlyAssigned = await findMonthlyAllocatedAssignment(donorId, workerId, ngoId);
+  if (monthlyAssigned) return monthlyAssigned;
 
   // 2.5) TEMPORARY DATA ACCESS — work on someone else's assignment WITHOUT
   //      taking it over. When a live admin grant covers the donor's current
@@ -1644,7 +1791,9 @@ export const getDonorSplitList = async (req, res) => {
         .or('status.is.null,status.neq.reassigned'),
       myScope
     );
-    const assignedRows = filterByTempSlice(rawAssignedRows, tempSlices, tempSliceKey, a => a.id);
+    const monthlyOutSplit = await monthlyAllocatedOutDonorKeys(workerId);
+    const assignedRows = filterByTempSlice(rawAssignedRows, tempSlices, tempSliceKey, a => a.id)
+      .filter(a => !monthlyOutSplit.has(`${a.donor_id}|${a.ngo_id}`));
     const assignedIds = [...new Set((assignedRows || []).map(a => a.donor_id).filter(Boolean))];
 
     // Same last-donation source as the dashboard count.
@@ -3385,7 +3534,11 @@ export const getMyDonors = async (req, res) => {
       const g = await getActiveGrants(workerId);
       hasTempGrant = (g || []).length > 0;
     } catch { /* ignore */ }
-    const cacheable = req.query.queue_current !== 'true' && !hasTempGrant;
+    let hasMonthlyRouting = false;
+    try {
+      hasMonthlyRouting = await hasMonthlyRoutingForWorker(workerId);
+    } catch { /* ignore */ }
+    const cacheable = req.query.queue_current !== 'true' && !hasTempGrant && !hasMonthlyRouting;
     // Read the switch BEFORE the cache lookup: it is part of the cache
     // identity, so a flip moves the list to a different key instead of
     // serving the previous one.
@@ -3540,6 +3693,17 @@ export const getMyDonors = async (req, res) => {
     } catch (e) {
       console.warn('[temp access] slice filter skipped:', e?.message || String(e));
     }
+      // Monthly Allocation (exclusive routing): a donor routed to another FRO
+      // for this month leaves this station's queue until the allocation is
+      // reverted. The same donor can still appear in the other NGO's list.
+      try {
+        const allocatedOut = await monthlyAllocatedOutDonorKeys(workerId);
+        if (allocatedOut.size > 0) {
+          assignments = assignments.filter(a => !allocatedOut.has(`${a.donor_id}|${a.ngo_id}`));
+        }
+      } catch (e) {
+        console.warn('[monthly] station queue exclusion skipped:', e?.message || String(e));
+      }
       // Reflects the whole allotment in this scope, not just the tab being asked
       // for: high-tier rows are present in `data` regardless of new/old filters
       // (those are applied in memory just below).
@@ -4651,6 +4815,21 @@ export const getDonorLogs = async (req, res) => {
       }
     }
 
+    // Monthly Allocation: the routed FRO may read the timeline even though the
+    // donor's station belongs to another FRO.
+    if (!assignment) {
+      const monthly = await getMonthlyReadAssignment(donorId, workerId, ngo_id);
+      if (monthly) {
+        assignment = {
+          id: monthly.id,
+          ngo_id: monthly.ngo_id,
+          station: monthly.station,
+          rollover_from_status: null,
+          rollover_at: null,
+        };
+      }
+    }
+
     // Hide Old Donors: the donor timeline is reachable by donor id, so it
     // needs its own guard. A donor held on an old station resolves to no
     // assignment at all - the same empty answer an out-of-scope donor gets.
@@ -5638,13 +5817,18 @@ export const getFroScheduled = async (req, res) => {
       c => `${c.fro_assignments?.ngo_id || ''}|${String(c.fro_assignments?.station || '').trim()}`,
       c => c.fro_assignments?.id,
     );
+    const monthlyOutScheduled = await monthlyAllocatedOutDonorKeys(workerId);
+    const visibleContacts = scopedContacts.filter((c) => {
+      const a = c.fro_assignments;
+      return !monthlyOutScheduled.has(`${a?.donor_id}|${a?.ngo_id}`);
+    });
 
-    const keepContact = await buildFollowUpOwnerFilter(scopedContacts.map(c => c.fro_assignments).filter(Boolean), req.user);
+    const keepContact = await buildFollowUpOwnerFilter(visibleContacts.map(c => c.fro_assignments).filter(Boolean), req.user);
     // Current-month schedules always show. A previous-month contact survives only
     // when the assignment is a Promise to Pay / Follow Up; old callback and
     // scheduled contacts are closed by the reset and must not linger in the tab.
     const monthStart = istMonthBounds(new Date()).start;
-    const personalContacts = (scopedContacts || []).filter((c) => {
+    const personalContacts = (visibleContacts || []).filter((c) => {
       if (!keepContact(c.fro_assignments)) return false;
       return isScheduledContactVisible(c.fro_assignments?.status, c.scheduled_at, monthStart);
     });
@@ -5659,6 +5843,7 @@ export const getFroScheduled = async (req, res) => {
       user: req.user,
     });
     const recoveredContacts = recovered
+      .filter(r => !monthlyOutScheduled.has(`${r.donor_id}|${r.ngo_id}`))
       .filter(r => isScheduledContactVisible(r.disposition_detail, r.scheduled_at, monthStart)
         || isCarryOverDisposition(r.status))
       .map(r => ({
@@ -5772,9 +5957,11 @@ export const getFroCallbacks = async (req, res) => {
       a => `${a.ngo_id || ''}|${String(a.station || '').trim()}`,
       a => a.id,
     );
+    const monthlyOutAssignments = await monthlyAllocatedOutDonorKeys(workerId);
+    const visibleAssignments = allAssignments.filter(a => !monthlyOutAssignments.has(`${a.donor_id}|${a.ngo_id}`));
 
-    const keep = await buildFollowUpOwnerFilter(allAssignments, req.user);
-    const personalAssignments = allAssignments.filter(a => keep(a));
+    const keep = await buildFollowUpOwnerFilter(visibleAssignments, req.user);
+    const personalAssignments = visibleAssignments.filter(a => keep(a));
     const assignmentIds = personalAssignments.map(a => a.id);
     const donorIds = [...new Set(personalAssignments.map(a => a.donor_id).filter(Boolean))];
     const ngoIds = [...new Set(personalAssignments.map(a => a.ngo_id).filter(Boolean))];
@@ -5875,9 +6062,11 @@ export const getFroPromises = async (req, res) => {
       a => `${a.ngo_id || ''}|${String(a.station || '').trim()}`,
       a => a.id,
     );
+    const monthlyOutAssignments = await monthlyAllocatedOutDonorKeys(workerId);
+    const visibleAssignments = allAssignments.filter(a => !monthlyOutAssignments.has(`${a.donor_id}|${a.ngo_id}`));
 
-    const keep = await buildFollowUpOwnerFilter(allAssignments, req.user);
-    const personalAssignments = allAssignments.filter(a => keep(a));
+    const keep = await buildFollowUpOwnerFilter(visibleAssignments, req.user);
+    const personalAssignments = visibleAssignments.filter(a => keep(a));
 
     const assignmentIds = personalAssignments.map(a => a.id);
     const donorIds = [...new Set(personalAssignments.map(a => a.donor_id).filter(Boolean))];
@@ -6037,9 +6226,18 @@ export const getFroOverdue = async (req, res) => {
       s => s.fro_assignments?.id,
     );
 
+    // Monthly Allocation: hide donors routed to another FRO for the month.
+    const monthlyOut = await monthlyAllocatedOutDonorKeys(workerId);
+    const filterMonthlyOut = (rows) => (monthlyOut.size === 0 ? rows : rows.filter((r) => {
+      const a = r.fro_assignments || r;
+      return !monthlyOut.has(`${a?.donor_id}|${a?.ngo_id}`);
+    }));
+    const visibleDateOverdue = filterMonthlyOut(allDateOverdue);
+    const visibleSchedules = filterMonthlyOut(allSchedules);
+
     const freshScheduleAt = new Map();
     const passedScheduleAt = new Map();
-    for (const s of allSchedules) {
+    for (const s of visibleSchedules) {
       const a = s.fro_assignments;
       if (!a) continue;
       const when = new Date(s.scheduled_at).getTime();
@@ -6051,8 +6249,8 @@ export const getFroOverdue = async (req, res) => {
     }
 
     const assignmentById = {};
-    for (const a of allDateOverdue) assignmentById[a.id] = a;
-    for (const s of allSchedules) {
+    for (const a of visibleDateOverdue) assignmentById[a.id] = a;
+    for (const s of visibleSchedules) {
       const a = s.fro_assignments;
       if (a && passedScheduleAt.has(a.id) && FRO_OVERDUE_OPEN_STATUSES.indexOf(a.status) !== -1) {
         assignmentById[a.id] = a;
@@ -6068,6 +6266,7 @@ export const getFroOverdue = async (req, res) => {
       user: req.user,
     });
     for (const r of recovered) {
+      if (monthlyOut.has(`${r.donor_id}|${r.ngo_id}`)) continue;
       if (new Date(r.scheduled_at).getTime() >= nowTs) continue;
       if (assignmentById[r.assignment_id]) continue;
       assignmentById[r.assignment_id] = {
@@ -6277,7 +6476,7 @@ export const getMyHistory = async (req, res) => {
     // History must follow the FRO's CURRENT station scope. Temporary access is a
     // permission window, not ownership: once it is revoked or expires the station
     // leaves getMyStationScope, so its rows must leave every history surface too.
-    const { scope: historyScope } = await getMyStationScope(workerId, froActPairs(req));
+    const { scope: historyScope, tempSlices } = await getMyStationScope(workerId, froActPairs(req));
     const historyScopePairs = new Set(
       (historyScope || [])
         .filter((r) => r.ngo_id && r.station)
@@ -6296,7 +6495,7 @@ export const getMyHistory = async (req, res) => {
     // logged themselves, never the owner's full history.
     let historyQuery = db
       .from('fro_donor_logs')
-      .select('*, fro_assignments!inner(fro_worker_id, donor_id, station, ngo_id, ngos!left(name))')
+      .select('*, fro_assignments!inner(id, fro_worker_id, donor_id, station, ngo_id, ngos!left(name))')
       .eq('fro_assignments.fro_worker_id', workerId);
     if (req.user.impersonation && req.user.imposter_id != null) {
       historyQuery = historyQuery.or(`operator_id.eq.${realOperatorId(req.user)},fro_worker_id.eq.${realOperatorId(req.user)}`);
@@ -6321,7 +6520,7 @@ export const getMyHistory = async (req, res) => {
         if ((loanRows || []).length > 0) {
           const { data: ownLogs } = await db
             .from('fro_donor_logs')
-            .select('*, fro_assignments!inner(fro_worker_id, donor_id, station, ngo_id, ngos!left(name))')
+            .select('*, fro_assignments!inner(id, fro_worker_id, donor_id, station, ngo_id, ngos!left(name))')
             .eq('fro_worker_id', workerId)
             .order('created_at', { ascending: false })
             .limit(200);
@@ -6356,7 +6555,14 @@ export const getMyHistory = async (req, res) => {
       if (!fa) return false;
       if (fa.fro_worker_id && String(fa.fro_worker_id) !== String(workerId)) return true;
       if (!fa.station || !fa.ngo_id) return false;
-      return historyScopePairs.has(`${fa.station}|${fa.ngo_id}`);
+      if (!historyScopePairs.has(`${fa.station}|${fa.ngo_id}`)) return false;
+      // Stack slices: once a donor belongs to another stack, this FRO's old log
+      // on it must not keep it in her timeline either.
+      const allowed = tempSlices && tempSlices.size > 0
+        ? tempSlices.get(`${fa.ngo_id}|${String(fa.station).trim()}`)
+        : null;
+      if (allowed && !allowed.has(Number(fa.id))) return false;
+      return true;
     });
 
     // A lead that has since moved to a station where this FRO's temporary
@@ -6476,7 +6682,16 @@ export const getFollowUps = async (req, res) => {
     const { scope: myScope, stationNames, allowedNgoIds, tempSlices } = await getMyStationScope(workerId, froActPairs(req));
     if (stationNames.length === 0) return res.json([]);
 
-    const { start: todayStart, end: todayEnd } = istDayBounds();
+    const { end: todayEnd } = istDayBounds();
+    // A pending follow-up survives the month boundary (see froMonthlyRollover).
+    // The Follow Ups tab used to fetch TODAY only, so on the 1st of every month
+    // every unfinished follow-up from the previous month silently vanished from
+    // this tab (it still sat in Overdue). Keep last month + today so the FRO can
+    // finish what was scheduled, while older months stay in Overdue only.
+    const nowParts = istParts();
+    const lastMonthStart = istMonthBounds(
+      new Date(Date.UTC(nowParts.year, nowParts.month - 1, 0)),
+    ).start;
 
     const { data: contacts, error } = await withStationNgoPairs(
       db
@@ -6484,7 +6699,7 @@ export const getFollowUps = async (req, res) => {
         .select('*, fro_assignments!inner(id, donor_id, ngo_id, station, fro_worker_id, ngos(name))')
         .eq('is_completed', false)
         .in('fro_assignments.station', stationNames)
-        .gte('scheduled_at', todayStart.toISOString())
+        .gte('scheduled_at', lastMonthStart.toISOString())
         .lte('scheduled_at', todayEnd.toISOString())
         .order('scheduled_at', { ascending: true }),
       myScope, 'fro_assignments.station', 'fro_assignments.ngo_id'
@@ -6503,7 +6718,7 @@ export const getFollowUps = async (req, res) => {
         .select('*, fro_assignments!inner(id, donor_id, ngo_id, station, fro_worker_id, ngos(name))')
         .eq('is_completed', false)
         .in('assignment_id', loanedInIds)
-        .gte('scheduled_at', todayStart.toISOString())
+        .gte('scheduled_at', lastMonthStart.toISOString())
         .lte('scheduled_at', todayEnd.toISOString())
         .order('scheduled_at', { ascending: true });
       if (lcErr) throw lcErr;
@@ -6526,7 +6741,15 @@ export const getFollowUps = async (req, res) => {
     const keepContact = await buildFollowUpOwnerFilter(scopedContacts.map(c => c.fro_assignments).filter(Boolean), req.user);
     // A follow-up survives the month boundary (see froMonthlyRollover) — never
     // narrow this list to current-month activity.
-    const personalContacts = (scopedContacts || []).filter(c => keepContact(c.fro_assignments));
+    // Monthly Allocation: donors routed to another FRO are excluded first.
+    const monthlyOut = await monthlyAllocatedOutDonorKeys(workerId);
+    const personalContacts = (scopedContacts || []).filter((c) => {
+      if (monthlyOut.size > 0 && c.fro_assignments) {
+        const key = `${c.fro_assignments.donor_id}|${c.fro_assignments.ngo_id}`;
+        if (monthlyOut.has(key)) return false;
+      }
+      return keepContact(c.fro_assignments);
+    });
 
     const donorIds = [...new Set((personalContacts || []).map(c => c.fro_assignments?.donor_id).filter(Boolean))];
     const ngoIds = [...new Set((scopedContacts || []).map(c => c.fro_assignments?.ngo_id).filter(Boolean))];
@@ -6897,12 +7120,20 @@ export const getDonorHistory = async (req, res) => {
         .in('station', stationNames),
       myScope
     );
-    if (!checkAccess || checkAccess.length === 0) {
+    let scopedAccess = checkAccess || [];
+    if (scopedAccess.length === 0) {
+      const monthly = await getMonthlyReadAssignment(donorId, workerId, req.query.ngo_id);
+      if (monthly) {
+        const { data: ngo } = await db.from('ngos').select('name').eq('id', monthly.ngo_id).maybeSingle();
+        scopedAccess = [{ id: monthly.id, ngo_id: monthly.ngo_id, ngos: { name: ngo?.name || '' } }];
+      }
+    }
+    if (scopedAccess.length === 0) {
       return denyWithTempAccessCode(res, workerId, donorId, 403, 'Access denied');
     }
 
-    const assignmentIds = checkAccess.map(a => a.id);
-    const projectSet = [...new Set(checkAccess.map(a => (a.ngos?.name ? a.ngos.name.toLowerCase() : null)).filter(Boolean))];
+    const assignmentIds = scopedAccess.map(a => a.id);
+    const projectSet = [...new Set(scopedAccess.map(a => (a.ngos?.name ? a.ngos.name.toLowerCase() : null)).filter(Boolean))];
 
     const { data: logs, error } = await db
       .from('fro_donor_logs')
@@ -8751,8 +8982,17 @@ export const getMyDisposedLeads = async (req, res) => {
     // this window; before it, only Promise to Pay / Follow Up survive.
     const monthStart = istMonthBounds(new Date()).start;
 
-    const { scope: myScopeRaw } = await getMyStationScope(workerId, froActPairs(req));
+    const { scope: myScopeRaw, tempSlices } = await getMyStationScope(workerId, froActPairs(req));
     const myScope = myScopeRaw || [];
+    // Stack/temporary slices are per (NGO, station). History used to be purely
+    // station-scoped, so a stack FRO's History showed every stack's donors and
+    // the latest disposition made by *another* FRO. Resolve the slice for a row
+    // and require its assignment to be inside it.
+    const sliceFor = (station, ngoId) => (
+      tempSlices && tempSlices.size > 0
+        ? tempSlices.get(`${ngoId || ''}|${String(station || '').trim()}`)
+        : null
+    );
     const scopeRows = myScope.filter(r => r.ngo_id && r.station);
     const scopeStations = scopeRows.map(r => r.station);
     const scopeNgos = scopeRows.map(r => r.ngo_id);
@@ -8966,6 +9206,12 @@ export const getMyDisposedLeads = async (req, res) => {
       if (!scopePairs.has(`${log.station}|${log.ngo_id}`)) return false;
       if (stationFilter && stationFilter !== 'all' && log.station !== stationFilter) return false;
       if (ngoFilter && String(log.ngo_id) !== String(ngoFilter)) return false;
+      // If this station is held through a sliced grant (stack), only that
+      // grant's assignment ids may contribute a disposition. Otherwise the
+      // donor's latest call by a *different* stack FRO leaks into this FRO's
+      // History and the same donor appears in two accounts.
+      const allowed = sliceFor(log.station, log.ngo_id);
+      if (allowed && !allowed.has(Number(log.assignment_id))) return false;
       return true;
     };
 
@@ -9061,7 +9307,14 @@ export const getMyDisposedLeads = async (req, res) => {
           [resultDonorIds, workerId, grantStations, grantNgos],
         );
         const workable = new Set((workableRows || []).map(r => r.donor_id));
-        const filtered = result.filter(r => workable.has(r.donor_id));
+        const filtered = result.filter(r => {
+          if (!workable.has(r.donor_id)) return false;
+          // Same rule at the row level: a sliced station only keeps rows whose
+          // own assignment is in the FRO's slice. The SQL above intentionally
+          // matches at donor level, so this is the assignment-level guard.
+          const allowed = sliceFor(r.station, r.ngo_id);
+          return !allowed || allowed.has(Number(r.assignment_id));
+        });
         result.length = 0;
         result.push(...filtered);
       }
@@ -9212,6 +9465,9 @@ export const getDonorDonations = async (req, res) => {
     // temporary-access banner about a different station.
     if (!assignment) {
       assignment = await getHistoryReadAssignment(donorId, workerId, ngo_id, froActPairs(req));
+    }
+    if (!assignment) {
+      assignment = await getMonthlyReadAssignment(donorId, workerId, ngo_id);
     }
     if (!assignment) {
       return denyWithTempAccessCode(res, workerId, donorId, 403, 'Access denied');
@@ -9374,6 +9630,9 @@ export const getDonorReceipts = async (req, res) => {
     // this station's record. Read them instead of firing a temp-access denial.
     if (!assignment) {
       assignment = await getHistoryReadAssignment(donorId, req.user.id, ngoId, froActPairs(req));
+    }
+    if (!assignment) {
+      assignment = await getMonthlyReadAssignment(donorId, req.user.id, ngoId);
     }
     if (!assignment) return denyWithTempAccessCode(res, req.user.id, donorId, 403, 'Access denied');
 

@@ -371,6 +371,9 @@ export default function MyDonors({ embedded = false, portalEl = null, onDetailSt
   // server: the current month is shown in full, older months only the promise /
   // follow-up family (callback, DND and everything else reset).
   const [dataTab, setDataTab] = useState('old');
+  // Monthly Allocation queue shown as a separate filter inside My Leads.
+  const [monthlyView, setMonthlyView] = useState(false);
+  const [monthlyRows, setMonthlyRows] = useState([]);
   const [isTempStationView, setIsTempStationView] = useState(false);
   // High Tier tab is shown only to FROs who actually hold high-tier allotment.
   // Kept sticky per session (only ever turns on) so the tab cannot flicker away
@@ -590,6 +593,38 @@ export default function MyDonors({ embedded = false, portalEl = null, onDetailSt
           setSelected(null);
           setNotes('');
           setLeadAmount('');
+        } else {
+          // Monthly Allocation queue: the donor may not be in the station list
+          // because another FRO owns them for the month. Resolve the allocation
+          // so the card opens and the disposition can be logged.
+          const monthly = await api(`/fro/monthly-assigned?assignment_id=${alertAssignment}`, { _prefix: 'ucs' });
+          const m = Array.isArray(monthly) ? monthly[0] : null;
+          if (m) {
+            setActiveDonor({
+              id: m.donor_id,
+              ngo_id: m.ngo_id,
+              donor_name: m.donor_name || '—',
+              donor_mobile: m.mobile_number || m.mobile_2 || '',
+              station: m.station || '',
+              status: m.assignment_status || 'pending',
+              ngo_name: m.ngo_name || '',
+              notes: '',
+              donor_city: m.city || '',
+              donor_type: m.donor_type || '',
+              donor_email: '',
+              donor_address: '',
+              donor_pan: '',
+              donor_dob: '',
+              assignment_id: m.assignment_id,
+              monthly_category: m.category,
+              monthly_frequency: m.frequency_label,
+              _fromList: 'monthly',
+              _monthly: true,
+            });
+            setSelected(null);
+            setNotes('');
+            setLeadAmount('');
+          }
         }
       } catch {
         // Silent: the FRO still lands on My Leads and can find the lead.
@@ -738,6 +773,7 @@ export default function MyDonors({ embedded = false, portalEl = null, onDetailSt
   const { isOnCall, activeCall, endCall, todayStats, startDonorView, endDonorView, adoptTimer, adoptOptimisticDisposition, noteDispositionSaved } = useCall();
 
   useEffect(() => {
+    if (monthlyView) { setLoading(false); return; }
     let cancelled = false;
     setLoading(true);
     setResumeTo(null);
@@ -911,7 +947,67 @@ export default function MyDonors({ embedded = false, portalEl = null, onDetailSt
     })();
 
     return () => { cancelled = true; };
-  }, [dataTab, selectedStation, selectedNgo, donationStatusFilter, donationCategoryFilter]);
+  }, [dataTab, selectedStation, selectedNgo, donationStatusFilter, donationCategoryFilter, monthlyView]);
+
+  // Monthly Allocation: a separate filter inside My Leads. The backend already
+  // resolves the queue by the FRO's current station, so a station handover
+  // automatically moves the same monthly book to the new FRO.
+  useEffect(() => {
+    if (!monthlyView) return;
+    let cancelled = false;
+    setLoading(true);
+    (async () => {
+      try {
+        const rows = await api('/fro/monthly-assigned', { _prefix: 'ucs' });
+        if (cancelled) return;
+        const CATEGORY_LABEL = {
+          premium: 'Premium Donors',
+          high: 'High Value Donors',
+          medium: 'Medium Donors',
+          low: 'Low Value Donors',
+          below: 'Below Low',
+        };
+        const mapped = (Array.isArray(rows) ? rows : []).map(r => ({
+          id: r.donor_id,
+          donor_id: r.donor_id,
+          assignment_id: r.assignment_id,
+          ngo_id: r.ngo_id,
+          ngo_name: r.ngo_name || r.ngo_code || '',
+          station: r.station,
+          status: r.assignment_status || 'pending',
+          batch_type: 'old_data',
+          is_new: false,
+          donor_name: r.donor_name,
+          donor_mobile: r.mobile_number || r.mobile_2 || '',
+          donor_city: r.city || '',
+          donor_type: r.donor_type || '',
+          donation_category: CATEGORY_LABEL[r.category] || '',
+          donation_frequency_label: r.frequency_label || '',
+          donation_status_label: 'Active',
+          donor_amount: r.total_amount || 0,
+          total_donated: r.total_amount || 0,
+          _monthly: true,
+          _monthly_station: r.owner_station || r.station,
+          _monthly_category: r.category,
+        }));
+        setMonthlyRows(mapped);
+        setDonors(mapped);
+        setTotal(mapped.length);
+        setAllottedTotal(mapped.length);
+        setIndex(0);
+        setSelected(null);
+      } catch {
+        if (!cancelled) {
+          setMonthlyRows([]);
+          setDonors([]);
+          setTotal(0);
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [monthlyView, historyRefresh]);
 
   useEffect(() => {
     if (donors.length > 0 && index >= donors.length) {
@@ -1014,6 +1110,12 @@ export default function MyDonors({ embedded = false, portalEl = null, onDetailSt
   };
 
   const reloadDonors = useCallback(() => {
+    if (monthlyView) {
+      // Keep the Monthly filter in place after a disposition: reloading the
+      // station queue here would silently swap the list back to New/Old.
+      setHistoryRefresh(n => n + 1);
+      return;
+    }
     const current = donorsRef.current[indexRef.current];
     const currentId = current?.id;
     const currentNgo = current?.ngo_id;
@@ -1052,7 +1154,7 @@ export default function MyDonors({ embedded = false, portalEl = null, onDetailSt
       setTotal(rTotal);
       if (r && !Array.isArray(r) && r.counts?.allotted) setAllottedTotal(r.counts.allotted);
     }).catch((err) => { console.error('API error:', err.message); });
-  }, [dataTab, selectedStation, selectedNgo, donationStatusFilter, donationCategoryFilter]);
+  }, [dataTab, selectedStation, selectedNgo, donationStatusFilter, donationCategoryFilter, monthlyView]);
 
   const debouncedReload = useCallback(() => {
     if (debounceReloadRef.current) clearTimeout(debounceReloadRef.current);
@@ -1098,7 +1200,7 @@ export default function MyDonors({ embedded = false, portalEl = null, onDetailSt
   // untouched. getMyDisposedLeads returns them oldest → newest, so the latest
   // disposed stays at the bottom.
   useEffect(() => {
-    if (listView !== 'leads' || activeDonor) return;
+    if (listView !== 'leads' || activeDonor || monthlyView) return;
     if (loading || searchQuery.trim().length >= 2) {
       setHistoryFallbackLeads([]);
       setSiblingTabInfo(null);
@@ -2156,6 +2258,10 @@ export default function MyDonors({ embedded = false, portalEl = null, onDetailSt
     const closedCount = donors.filter(d => !d.is_suppressed && d.suppress_reason).length;
     const visible = donors.filter(d => {
       if (d.is_suppressed) return false;
+      if (monthlyView) {
+        if (selectedStation !== 'all' && (d._monthly_station || d.station) !== selectedStation) return false;
+        if (selectedNgo && d.ngo_id !== selectedNgo) return false;
+      }
       if (donationFrequencyFilter !== 'all' && String(d.donation_frequency_label || '') !== donationFrequencyFilter) return false;
       return true;
     });
@@ -2204,7 +2310,7 @@ export default function MyDonors({ embedded = false, portalEl = null, onDetailSt
       ...overdueLeads.filter(d => inActiveBucket(d, dataTab)),
     ]);
     // In History tab, filter locally; in Leads tab searching swaps queue for disposed search results
-    const searching = listView === 'leads' && searchQuery.trim().length >= 2 && dataTab !== 'high_tier';
+    const searching = !monthlyView && listView === 'leads' && searchQuery.trim().length >= 2 && dataTab !== 'high_tier';
     // High Tier holds the whole (already-worked + pending) batch in `donors`, so
     // search filters that loaded list locally instead of swapping to the backend's
     // disposed-only search (which would hide pending high-tier leads and make
@@ -2215,12 +2321,18 @@ export default function MyDonors({ embedded = false, portalEl = null, onDetailSt
       return (d.donor_name || '').toLowerCase().includes(q)
         || (d.donor_mobile || '').includes(q)
         || (d.station || '').toLowerCase().includes(q);
+    }) : monthlyView ? visible.filter((d) => {
+      const q = searchQuery.trim().toLowerCase();
+      if (!q) return true;
+      return (d.donor_name || '').toLowerCase().includes(q)
+        || (d.donor_mobile || '').includes(q)
+        || (d.station || '').toLowerCase().includes(q);
     }) : visible;
     // Leads-tab History fallback. When the queue is fully exhausted it becomes the
     // list; on the Old tab it is also appended BELOW the remaining workable leads,
     // so "Old" is not just the one or two leads still ringing when the FRO's real
     // old history is thousands of already-worked donors.
-    const fallbackEligible = listView === 'leads' && !loading && donors.length === 0
+    const fallbackEligible = !monthlyView && listView === 'leads' && !loading && donors.length === 0
       && !searching && dataTab !== 'high_tier';
     const showHistoryFallback = fallbackEligible && historyFallbackLeads.length > 0;
     const historyFallbackItems = fallbackEligible
@@ -2228,7 +2340,7 @@ export default function MyDonors({ embedded = false, portalEl = null, onDetailSt
       : [];
 
     const liveLeadKeys = new Set(visibleForLeads.map(d => `${d.id}|${d.ngo_id || ''}`));
-    const historyInlineEnabled = listView === 'leads' && dataTab === 'old'
+    const historyInlineEnabled = !monthlyView && listView === 'leads' && dataTab === 'old'
       && !loading && !searching && !historyFallbackLoading && !showHistoryFallback;
     const historyInlineItems = historyInlineEnabled
       ? historyFallbackLeads
@@ -2333,7 +2445,7 @@ export default function MyDonors({ embedded = false, portalEl = null, onDetailSt
     };
 
     const viewFilterValue = isOverdueTab ? 'overdue' : listView;
-    const dataFilterValue = showWaLeads ? 'ss' : dataTab;
+    const dataFilterValue = monthlyView ? 'monthly' : (showWaLeads ? 'ss' : dataTab);
     const viewFilterOptions = [
       { value: 'leads', label: 'Leads', badge: leadsBadgeCount },
       { value: 'followups', label: 'Follow Ups', badge: followUpActive.length },
@@ -2346,6 +2458,7 @@ export default function MyDonors({ embedded = false, portalEl = null, onDetailSt
       ...(dataTab === 'high_tier' ? [{ value: 'high_tier', label: 'High Tier' }] : []),
       { value: 'new', label: 'New' },
       { value: 'old', label: 'Old' },
+      { value: 'monthly', label: 'Monthly', badge: monthlyRows.length },
       { value: 'ss', label: 'SS Leads', badge: waLeads.length },
     ];
     // Frequency filter: only the buckets the FRO actually works with. Older
@@ -2419,7 +2532,10 @@ export default function MyDonors({ embedded = false, portalEl = null, onDetailSt
             <Dropdown
               className="fro-dd-filter fro-dd-view"
               value={viewFilterValue}
-              onChange={({ target }) => setListView(target.value)}
+              onChange={({ target }) => {
+                setListView(target.value);
+                if (target.value !== 'leads') setMonthlyView(false);
+              }}
               options={viewFilterOptions}
               renderOption={renderFilterOption}
               renderValue={renderFilterValue}
@@ -2430,6 +2546,14 @@ export default function MyDonors({ embedded = false, portalEl = null, onDetailSt
               value={dataFilterValue}
               onChange={({ target }) => {
                 const next = target.value;
+                if (next === 'monthly') {
+                  setShowWaLeads(false);
+                  setMonthlyView(true);
+                  setDataTab('old');
+                  setSelected(null);
+                  return;
+                }
+                setMonthlyView(false);
                 if (next === 'ss') {
                   setShowWaLeads(true);
                   api('/fro/whatsapp-leads', { _prefix: 'ucs' })
