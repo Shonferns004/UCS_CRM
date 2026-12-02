@@ -1,6 +1,7 @@
 import db from '../config/db.js';
 import { istMonthKey } from '../utils/ist.js';
 import { bustStationCache } from './ngoAdminController.js';
+import { getActiveGrants } from '../services/temporaryAccessService.js';
 
 // ─── Monthly Donor Allocation ─────────────────────────────────────────────────
 //
@@ -694,7 +695,31 @@ export const getMyMonthlyAssigned = async (req, res) => {
     const month = String(req.query.month || istMonthKey()).slice(0, 7);
     if (!MONTH_RE.test(month)) return bad(res, 400, 'Invalid month');
     const assignmentId = req.query.assignment_id ? Number(req.query.assignment_id) : null;
-    const params = [workerId, month];
+
+    // Station scope = permanent stations + live temporary full-station grants.
+    // A temp grant now includes the station's monthly queue, not only its
+    // normal leads. Legacy tier grants are treated as full-station here because
+    // the tier split has been retired from the grant UI.
+    const { rows: permRows } = await db._pool.query(
+      'SELECT ngo_id, station FROM fro_station_assignments WHERE fro_worker_id = $1',
+      [workerId],
+    );
+    const grants = await getActiveGrants(workerId).catch(() => []);
+    const pairMap = new Map();
+    for (const p of permRows || []) {
+      if (p.ngo_id && p.station) pairMap.set(`${p.ngo_id}|${String(p.station).trim()}`, true);
+    }
+    for (const g of grants || []) {
+      if (g.ngo_id && g.station) pairMap.set(`${g.ngo_id}|${String(g.station).trim()}`, true);
+    }
+    if (pairMap.size === 0) return res.json([]);
+    const pairs = [...pairMap.keys()].map((k) => {
+      const idx = k.indexOf('|');
+      return { ngo_id: k.slice(0, idx), station: k.slice(idx + 1) };
+    });
+    const ngoArr = pairs.map(p => p.ngo_id);
+    const stationArr = pairs.map(p => p.station);
+    const params = [month, ngoArr, stationArr];
     let extra = '';
     if (assignmentId) {
       params.push(assignmentId);
@@ -710,13 +735,13 @@ export const getMyMonthlyAssigned = async (req, res) => {
               fa.status AS assignment_status
          FROM monthly_allocations a
          JOIN monthly_runs r ON r.id = a.run_id
-         JOIN fro_station_assignments fsa
-           ON fsa.ngo_id = a.ngo_id AND fsa.station = a.owner_station AND fsa.fro_worker_id = $1
+         JOIN unnest($2::uuid[], $3::text[]) AS sc(ngo_id, station)
+           ON sc.ngo_id = a.ngo_id AND sc.station = a.owner_station
          JOIN monthly_snapshot s ON s.run_id = a.run_id AND s.donor_id = a.donor_id
          JOIN donor_profiles d ON d.id = a.donor_id
          JOIN ngos n ON n.id = a.ngo_id
          LEFT JOIN fro_assignments fa ON fa.id = a.assignment_id
-        WHERE a.status = 'ACTIVE' AND r.month = $2${extra}
+        WHERE a.status = 'ACTIVE' AND r.month = $1${extra}
         ORDER BY a.station, a.category, d.name`,
       params,
     );
