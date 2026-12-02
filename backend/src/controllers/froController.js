@@ -264,14 +264,26 @@ async function findMonthlyAllocatedAssignment(donorId, workerId, ngoId) {
       `SELECT fa.id, fa.station
          FROM monthly_allocations a
          JOIN monthly_runs r ON r.id = a.run_id
-         JOIN fro_station_assignments fsa
-           ON fsa.ngo_id = a.ngo_id AND fsa.station = a.owner_station AND fsa.fro_worker_id = $1
          JOIN fro_assignments fa ON fa.id = a.assignment_id
         WHERE a.donor_id = $2
           AND a.ngo_id = $3
           AND a.status = 'ACTIVE'
           AND r.month = $4
           AND (fa.status IS NULL OR fa.status <> 'reassigned')
+          AND (
+            EXISTS (
+              SELECT 1 FROM fro_station_assignments fsa
+               WHERE fsa.ngo_id = a.ngo_id AND fsa.station = a.owner_station
+                 AND fsa.fro_worker_id = $1
+            )
+            OR EXISTS (
+              SELECT 1 FROM temporary_data_assignments t
+               WHERE t.ngo_id = a.ngo_id AND t.station = a.owner_station
+                 AND t.working_fro_worker_id = $1
+                 AND t.status IN ('ACTIVE', 'SCHEDULED')
+                 AND now() >= t.starts_at AND now() < t.expires_at
+            )
+          )
         LIMIT 1`,
       [workerId, donorId, ngoId, istMonthKey()],
     );
@@ -298,12 +310,24 @@ async function getMonthlyReadAssignment(donorId, workerId, ngoId) {
       `SELECT fa.id, fa.ngo_id, fa.station
          FROM monthly_allocations a
          JOIN monthly_runs r ON r.id = a.run_id
-         JOIN fro_station_assignments fsa
-           ON fsa.ngo_id = a.ngo_id AND fsa.station = a.owner_station AND fsa.fro_worker_id = $1
          JOIN fro_assignments fa ON fa.id = a.assignment_id
         WHERE a.donor_id = $2
           AND a.status = 'ACTIVE'
           AND r.month = $3${ngoClause}
+          AND (
+            EXISTS (
+              SELECT 1 FROM fro_station_assignments fsa
+               WHERE fsa.ngo_id = a.ngo_id AND fsa.station = a.owner_station
+                 AND fsa.fro_worker_id = $1
+            )
+            OR EXISTS (
+              SELECT 1 FROM temporary_data_assignments t
+               WHERE t.ngo_id = a.ngo_id AND t.station = a.owner_station
+                 AND t.working_fro_worker_id = $1
+                 AND t.status IN ('ACTIVE', 'SCHEDULED')
+                 AND now() >= t.starts_at AND now() < t.expires_at
+            )
+          )
         LIMIT 1`,
       params,
     );
@@ -344,11 +368,22 @@ async function hasMonthlyRoutingForWorker(workerId) {
       `SELECT 1
          FROM monthly_allocations a
          JOIN monthly_runs r ON r.id = a.run_id
-         JOIN fro_station_assignments fsa
-           ON fsa.ngo_id = a.ngo_id AND fsa.fro_worker_id = $2
         WHERE a.status = 'ACTIVE'
           AND r.month = $1
-          AND (fsa.station = a.owner_station OR fsa.station = a.station)
+          AND (
+            EXISTS (
+              SELECT 1 FROM fro_station_assignments fsa
+               WHERE fsa.ngo_id = a.ngo_id AND fsa.fro_worker_id = $2
+                 AND fsa.station IN (a.owner_station, a.station)
+            )
+            OR EXISTS (
+              SELECT 1 FROM temporary_data_assignments t
+               WHERE t.ngo_id = a.ngo_id AND t.working_fro_worker_id = $2
+                 AND t.status IN ('ACTIVE', 'SCHEDULED')
+                 AND now() >= t.starts_at AND now() < t.expires_at
+                 AND t.station IN (a.owner_station, a.station)
+            )
+          )
         LIMIT 1`,
       [istMonthKey(), workerId],
     );
