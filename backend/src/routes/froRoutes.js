@@ -68,6 +68,7 @@ import {
   getIdleReport,
   getIdleSessions,
 } from '../controllers/froReportController.js';
+import { getMyMonthlyAssigned } from '../controllers/monthlyAllocationController.js';
 
 const router = Router();
 
@@ -130,6 +131,9 @@ router.get('/dashboard/suspense', getSuspenseReceipts);
 router.post('/dashboard/suspense/:receiptId/claim', claimSuspenseReceipt);
 router.get('/reactivated-donors', getReactivatedDonors);
 router.get('/donors', getMyDonors);
+// Monthly allocation queue: donors routed to this FRO for the current month,
+// independent of their home-station ownership (see monthly_allocations).
+router.get('/monthly-assigned', getMyMonthlyAssigned);
 router.get('/queue/current', (req, res, next) => {
   // Backend-authoritative "current donor" for the controlled queue: reuses the
   // getMyDonors pipeline (same scope/ordering/filtering/dedup) but returns only

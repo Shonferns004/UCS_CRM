@@ -14,10 +14,15 @@ class FingerprintLookupPage extends StatefulWidget {
   final String name;
   final bool canAdd;
 
+  /// True when hosted inside a bottom sheet: no AppBar, the sheet header
+  /// provides the close button.
+  final bool embedded;
+
   const FingerprintLookupPage({
     super.key,
     this.name = 'Volunteer',
     this.canAdd = true,
+    this.embedded = false,
   });
 
   @override
@@ -293,13 +298,15 @@ class _FingerprintLookupPageState extends State<FingerprintLookupPage> {
         : 'Good Evening';
 
     return Scaffold(
-      appBar: AppBar(
-        leading: IconButton(
-          icon: const Icon(LucideIcons.arrowLeft),
-          tooltip: 'Back',
-          onPressed: () => Navigator.maybePop(context),
-        ),
-      ),
+      appBar: widget.embedded
+          ? null
+          : AppBar(
+              leading: IconButton(
+                icon: const Icon(LucideIcons.arrowLeft),
+                tooltip: 'Back',
+                onPressed: () => Navigator.maybePop(context),
+              ),
+            ),
       body: SafeArea(
         child: LayoutBuilder(
           builder: (context, constraints) {

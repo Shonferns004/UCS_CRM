@@ -1966,6 +1966,45 @@ export const getStations = async (req, res) => {
       console.warn('[getStations] count aggregation failed:', e?.message || String(e));
     }
 
+    // Monthly Allocation: donors routed to another station belong to that
+    // station's workload for the month. Move them in the displayed counts so
+    // the target station (e.g. BOD-1) reflects the monthly queue it actually
+    // works, and the home station no longer counts them twice. Same-station
+    // allocations are left untouched (already counted once).
+    try {
+      const monthKey = istMonthBounds().monthKey;
+      const { rows: monthlyCounts } = await db._pool.query(
+        `SELECT a.ngo_id,
+                TRIM(a.owner_station) AS owner_station,
+                TRIM(a.station) AS home_station,
+                (fa.batch_type = 'high_tier') AS is_high,
+                COUNT(DISTINCT a.donor_id)::int AS cnt
+           FROM monthly_allocations a
+           JOIN monthly_runs r ON r.id = a.run_id
+           LEFT JOIN fro_assignments fa ON fa.id = a.assignment_id
+          WHERE a.status = 'ACTIVE'
+            AND r.month = $1
+            AND a.ngo_id = ANY($2::uuid[])
+            AND a.owner_station IS NOT NULL
+          GROUP BY a.ngo_id, TRIM(a.owner_station), TRIM(a.station), is_high`,
+        [monthKey, targetNgoIds],
+      );
+      for (const r of monthlyCounts || []) {
+        const owner = r.owner_station;
+        const home = r.home_station;
+        if (!owner || !home || owner === home) continue;
+        const targetMap = r.is_high ? highTierDonorCount : totalDonorCount;
+        if (!targetMap[owner]) targetMap[owner] = {};
+        targetMap[owner][r.ngo_id] = (targetMap[owner][r.ngo_id] || 0) + r.cnt;
+        const sourceMap = r.is_high ? highTierDonorCount : totalDonorCount;
+        if (sourceMap[home]) {
+          sourceMap[home][r.ngo_id] = Math.max(0, (sourceMap[home][r.ngo_id] || 0) - r.cnt);
+        }
+      }
+    } catch (e) {
+      console.warn('[getStations] monthly allocation count shift failed:', e?.message || String(e));
+    }
+
     // Donation-value split per (station, NGO), so the station row can show a
     // Premium/High/Medium/Low/Below tag for the donors sitting in that station.
     // Same ranges as the Excel reports; based on this NGO's receipts only.
