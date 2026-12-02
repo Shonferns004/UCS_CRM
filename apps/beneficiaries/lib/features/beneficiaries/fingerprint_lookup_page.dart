@@ -2,10 +2,11 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../core/theme/app_colors.dart';
-import '../../core/theme/app_text_styles.dart';
+import '../../core/theme/modal_animation.dart';
+import '../../core/widgets/app_snackbar.dart';
 import '../../services/api_service.dart';
 import '../../services/fingerprint_service.dart';
-import 'add_beneficiary_page.dart';
+import '../auth/operator_setup_page.dart';
 import 'beneficiary_detail_page.dart';
 import 'beneficiary_search_page.dart';
 import 'photo_verification_page.dart';
@@ -99,6 +100,7 @@ class _FingerprintLookupPageState extends State<FingerprintLookupPage> {
       _error = null;
       _matchedBeneficiary = null;
     });
+    showAppSnackbar(context, 'Scanning fingerprint…');
 
     try {
       await _findBeneficiaryRaw();
@@ -124,12 +126,28 @@ class _FingerprintLookupPageState extends State<FingerprintLookupPage> {
     });
   }
 
-  // Long-press on the fingerprint glyph opens the registration page (the
-  // compact add button was removed from the greeting row).
-  void _openAddBeneficiary() {
-    Navigator.push(
-      context,
-      MaterialPageRoute(builder: (_) => const AddBeneficiaryPage()),
+  /// Opens the operator details form in a sheet so the operator can update
+  /// their event, kit or selfie without leaving the distribution flow.
+  Future<void> _openOperatorSetup() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.transparent,
+      sheetAnimationStyle: kSpringSheetStyle,
+      builder: (ctx) => FractionallySizedBox(
+        heightFactor: 0.84,
+        child: Material(
+          color: AppColors.background,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+          clipBehavior: Clip.antiAlias,
+          child: OperatorSetupPage(
+            canGoBack: true,
+            embedded: true,
+            onComplete: () => Navigator.of(ctx).pop(),
+          ),
+        ),
+      ),
     );
   }
 
@@ -204,10 +222,18 @@ class _FingerprintLookupPageState extends State<FingerprintLookupPage> {
     await FingerprintService.stopCapture();
     if (!mounted) return;
 
-    final selected = await Navigator.push<Map<String, dynamic>>(
-      context,
-      MaterialPageRoute(
-        builder: (_) => const BeneficiarySearchPage(selectionMode: true),
+    final selected = await showModalBottomSheet<Map<String, dynamic>>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.transparent,
+      sheetAnimationStyle: kSpringSheetStyle,
+      builder: (_) => FractionallySizedBox(
+        heightFactor: 0.94,
+        child: ClipRRect(
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+          child: const BeneficiarySearchPage(selectionMode: true),
+        ),
       ),
     );
     if (selected == null || !mounted) return;
@@ -262,14 +288,18 @@ class _FingerprintLookupPageState extends State<FingerprintLookupPage> {
   Widget build(BuildContext context) {
     final matched = _matchedBeneficiary != null;
     final bool deviceGrey = _deviceConnected != true;
-    final Color accent = matched
+    final Color accent = _loading
+        ? AppColors.error
+        : matched
         ? AppColors.successGreen
         : deviceGrey
         ? AppColors.disabled
         : _error == null
         ? AppColors.primaryBlue
         : AppColors.error;
-    final Color accentSoft = matched
+    final Color accentSoft = _loading
+        ? AppColors.errorSoft
+        : matched
         ? AppColors.successGreenSoft
         : deviceGrey
         ? AppColors.surfaceSoft
@@ -290,22 +320,11 @@ class _FingerprintLookupPageState extends State<FingerprintLookupPage> {
       labelBg = AppColors.successGreenSoft;
     }
 
-    final hour = DateTime.now().hour;
-    final greeting = hour < 12
-        ? 'Good Morning'
-        : hour < 17
-        ? 'Good Afternoon'
-        : 'Good Evening';
-
     return Scaffold(
       appBar: widget.embedded
           ? null
           : AppBar(
-              leading: IconButton(
-                icon: const Icon(LucideIcons.arrowLeft),
-                tooltip: 'Back',
-                onPressed: () => Navigator.maybePop(context),
-              ),
+              automaticallyImplyLeading: false,
             ),
       body: SafeArea(
         child: LayoutBuilder(
@@ -318,72 +337,80 @@ class _FingerprintLookupPageState extends State<FingerprintLookupPage> {
             return Stack(
               children: [
                 Positioned(
-                  top: 16,
-                  left: 24,
-                  right: 24,
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text(
-                              'BEING SEVAK',
-                              style: AppTextStyles.pageLabel,
-                            ),
-                            const SizedBox(height: 6),
-                            Text(
-                              '$greeting, ${widget.name} 👋',
-                              style: AppTextStyles.pageTitle,
-                            ),
-                            const SizedBox(height: 4),
-                            const Text(
-                              'Together for a better tomorrow.',
-                              style: AppTextStyles.pageSubtitle,
-                            ),
-                          ],
-                        ),
+                  top: 4,
+                  right: 12,
+                  child: TextButton(
+                    onPressed: _loading ? null : _openOperatorSetup,
+                    style: TextButton.styleFrom(
+                      foregroundColor: AppColors.primaryBlue,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 6,
                       ),
-                    ],
+                    ),
+                    child: const Text(
+                      'Edit operator',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
                   ),
                 ),
-                Center(
-                  child: GestureDetector(
-                    onTap: _loading ? _cancelScanning : _findBeneficiary,
-                    onLongPress: widget.canAdd && !_loading
-                        ? _openAddBeneficiary
-                        : null,
-                    behavior: HitTestBehavior.opaque,
-                    child: AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 300),
-                      transitionBuilder: (child, animation) =>
-                          FadeTransition(opacity: animation, child: child),
-                      child: _loading
-                          ? _ScanningFingerprintIndicator(
-                              key: const ValueKey('scanning'),
-                              accent: accent,
-                              accentSoft: accentSoft,
-                            )
-                          : _IdleFingerprintGlyph(
-                              key: ValueKey(
-                                matched
-                                    ? 'matched'
-                                    : (_error == null ? 'idle' : 'error'),
-                              ),
-                              accent: accent,
-                              accentSoft: accentSoft,
-                              matched: matched,
-                              onTap: _findBeneficiary,
+                Align(
+                  alignment: const Alignment(0, -0.28),
+                  child: AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 300),
+                    transitionBuilder: (child, animation) =>
+                        FadeTransition(opacity: animation, child: child),
+                    child: _loading
+                        ? _ScanningFingerprintIndicator(
+                            key: const ValueKey('scanning'),
+                            accent: accent,
+                            accentSoft: accentSoft,
+                          )
+                        : _IdleFingerprintGlyph(
+                            key: ValueKey(
+                              matched
+                                  ? 'matched'
+                                  : (_error == null ? 'idle' : 'error'),
                             ),
+                            accent: accent,
+                            accentSoft: accentSoft,
+                            matched: matched,
+                          ),
+                  ),
+                ),
+                Positioned(
+                  left: 40,
+                  right: 40,
+                  bottom: 92,
+                  child: ElevatedButton.icon(
+                    onPressed: _loading ? _cancelScanning : _findBeneficiary,
+                    style: ElevatedButton.styleFrom(
+                      minimumSize: const Size(0, 50),
+                      backgroundColor: _loading
+                          ? AppColors.errorSoft
+                          : AppColors.primaryBlueSoft,
+                      foregroundColor: _loading
+                          ? AppColors.error
+                          : AppColors.addBeneficiaryText,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
                     ),
+                    icon: Icon(
+                      _loading ? LucideIcons.x : LucideIcons.fingerprint,
+                      size: 19,
+                    ),
+                    label: Text(_loading ? 'Cancel' : 'Scan'),
                   ),
                 ),
                 if (!_loading && stateLabel != null)
                   Positioned(
                     left: 32,
                     right: 32,
-                    top: centerY + 165,
+                    top: centerY + 120,
                     child: Align(
                       alignment: Alignment.topCenter,
                       child: AnimatedContainer(
@@ -434,14 +461,12 @@ class _IdleFingerprintGlyph extends StatefulWidget {
   final Color accent;
   final Color accentSoft;
   final bool matched;
-  final VoidCallback onTap;
 
   const _IdleFingerprintGlyph({
     super.key,
     required this.accent,
     required this.accentSoft,
     required this.matched,
-    required this.onTap,
   });
 
   @override
@@ -479,19 +504,15 @@ class _IdleFingerprintGlyphState extends State<_IdleFingerprintGlyph>
                 color: widget.accentSoft,
                 shape: const CircleBorder(),
                 clipBehavior: Clip.antiAlias,
-                child: InkWell(
-                  onTap: widget.onTap,
-                  customBorder: const CircleBorder(),
-                  child: SizedBox(
-                    width: 184,
-                    height: 184,
-                    child: Icon(
-                      widget.matched
-                          ? LucideIcons.checkCircle
-                          : LucideIcons.fingerprint,
-                      size: 88,
-                      color: widget.accent,
-                    ),
+                child: SizedBox(
+                  width: 184,
+                  height: 184,
+                  child: Icon(
+                    widget.matched
+                        ? LucideIcons.checkCircle
+                        : LucideIcons.fingerprint,
+                    size: 88,
+                    color: widget.accent,
                   ),
                 ),
               ),
@@ -560,26 +581,26 @@ class _ScanningFingerprintIndicatorState
       animation: _controller,
       builder: (context, _) {
         return SizedBox(
-          width: 184,
-          height: 184,
+          width: 280,
+          height: 280,
           child: Stack(
             alignment: Alignment.center,
             children: [
               for (var i = 0; i < 3; i++)
                 Transform.scale(
-                  scale: 0.6 + 0.4 * ((_controller.value + i * 0.33) % 1.0),
+                  scale: 0.45 + 0.55 * ((_controller.value + i * 0.33) % 1.0),
                   child: Container(
-                    width: 184,
-                    height: 184,
+                    width: 280,
+                    height: 280,
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
-                      color: widget.accentSoft,
+                      color: widget.accentSoft.withValues(alpha: 0.55),
                     ),
                   ),
                 ),
               Container(
-                width: 136,
-                height: 136,
+                width: 184,
+                height: 184,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
                   color: widget.accentSoft,

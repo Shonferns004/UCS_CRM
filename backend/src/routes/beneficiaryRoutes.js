@@ -12,6 +12,7 @@ import {
   exportBeneficiariesController,
   downloadBeneficiariesController,
   getFingerprintImagesController,
+  getBeneficiaryFingerprintImagesController,
   listKitGivenEventsController,
   listOccupationsController,
 } from '../controllers/beneficiaryController.js';
@@ -79,6 +80,8 @@ router.get('/download', authenticateRole('super_admin', 'admin', 'ngo', 'account
 // Latest enrolled fingerprint image for a page of beneficiaries. Declared
 // before '/:id' so the plural path is not parsed as an id.
 router.get('/fingerprint-images', authenticateRole('super_admin', 'admin', 'ngo', 'accounts', 'event_head', 'worker'), getFingerprintImagesController);
+// All enrolled fingerprint images for one beneficiary.
+router.get('/:id/fingerprint-images', authenticateRole('super_admin', 'admin', 'ngo', 'accounts', 'event_head', 'worker'), getBeneficiaryFingerprintImagesController);
 // Events present on kit-given rows — powers the Kit Given page's event filter.
 // Declared before '/:id' so 'kit-events' is not parsed as an id.
 router.get('/kit-events', authenticateRole('super_admin', 'admin', 'ngo', 'accounts', 'event_head', 'worker'), listKitGivenEventsController);

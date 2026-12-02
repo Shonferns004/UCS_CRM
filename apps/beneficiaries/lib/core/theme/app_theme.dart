@@ -101,10 +101,7 @@ class AppTheme {
         suffixIconColor: AppColors.textTertiary,
         border: outlineInputBorder,
         enabledBorder: outlineInputBorder,
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.all(Radius.circular(16)),
-          borderSide: BorderSide(color: AppColors.primaryBlue, width: 1.6),
-        ),
+        focusedBorder: outlineInputBorder,
         errorBorder: OutlineInputBorder(
           borderRadius: BorderRadius.all(Radius.circular(16)),
           borderSide: BorderSide(color: AppColors.error),

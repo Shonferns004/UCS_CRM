@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
 
-import '../../core/theme/app_colors.dart';
+import '../../core/theme/modal_animation.dart';
 import 'add_beneficiary_page.dart';
 
 /// Opens the registration form as a rounded bottom sheet instead of a new
-/// page. The animation is deliberately slower than the default route so the
-/// sheet glides in (the Flutter take on the GSAP/Lenis feel used on the web).
+/// page. The sheet slides up from the bottom edge like an iOS modal; no fade
+/// or scale is layered on top, so the travel is clearly visible.
 Future<void> showAddBeneficiarySheet(BuildContext context) {
   return showModalBottomSheet<void>(
     context: context,
@@ -14,12 +14,7 @@ Future<void> showAddBeneficiarySheet(BuildContext context) {
     showDragHandle: false,
     backgroundColor: Colors.transparent,
     barrierColor: const Color(0x66111827),
-    sheetAnimationStyle: const AnimationStyle(
-      duration: Duration(milliseconds: 460),
-      curve: Curves.easeOutCubic,
-      reverseDuration: Duration(milliseconds: 240),
-      reverseCurve: Curves.easeInCubic,
-    ),
+    sheetAnimationStyle: kSpringSheetStyle,
     builder: (ctx) {
       final keyboard = MediaQuery.viewInsetsOf(ctx).bottom;
       return AnimatedPadding(
@@ -35,14 +30,31 @@ Future<void> showAddBeneficiarySheet(BuildContext context) {
   );
 }
 
-class _SheetSurface extends StatelessWidget {
+class _SheetSurface extends StatefulWidget {
   const _SheetSurface();
+
+  @override
+  State<_SheetSurface> createState() => _SheetSurfaceState();
+}
+
+class _SheetSurfaceState extends State<_SheetSurface> {
+  bool _pageReady = false;
+
+  @override
+  void initState() {
+    super.initState();
+    // Keep the first frame light: the big form mounts on the next frame so the
+    // sheet starts sliding without a heavy build blocking the animation.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) setState(() => _pageReady = true);
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
     return Container(
       decoration: const BoxDecoration(
-        color: AppColors.background,
+        color: Colors.white,
         borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
         boxShadow: [
           BoxShadow(
@@ -53,7 +65,9 @@ class _SheetSurface extends StatelessWidget {
         ],
       ),
       clipBehavior: Clip.antiAlias,
-      child: const AddBeneficiaryPage(embedded: true),
+      child: _pageReady
+          ? const AddBeneficiaryPage(embedded: true)
+          : const SizedBox.expand(),
     );
   }
 }
