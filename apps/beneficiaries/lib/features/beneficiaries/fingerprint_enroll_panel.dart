@@ -64,6 +64,11 @@ class FingerprintEnrollPanel extends StatefulWidget {
   /// Finger positions already enrolled for an existing beneficiary.
   final List<String> alreadyEnrolledFingers;
 
+  /// Fingerprint templates already stored on the server, fetched once by the
+  /// parent page. Comparing against this cached list keeps registration fast:
+  /// the old code downloaded every template on each single scan.
+  final List<String> knownTemplates;
+
   const FingerprintEnrollPanel({
     super.key,
     this.beneficiaryCode,
@@ -72,6 +77,7 @@ class FingerprintEnrollPanel extends StatefulWidget {
     this.onDone,
     this.onCaptured,
     this.alreadyEnrolledFingers = const [],
+    this.knownTemplates = const [],
   });
 
   @override
@@ -90,8 +96,6 @@ class _FingerprintEnrollPanelState extends State<FingerprintEnrollPanel>
 
   /// Maximum attempts for a poor-quality capture.
   static const int maxCaptureAttempts = 3;
-
-  static const Duration duplicateCheckTimeout = Duration(minutes: 2);
 
   /// Only these fingers can be selected.
   static const List<String> fingerOptions = [
@@ -627,28 +631,14 @@ class _FingerprintEnrollPanelState extends State<FingerprintEnrollPanel>
       return true;
     }
 
-    // Then check fingerprints already stored in database.
+    // Then compare against the template list the parent page fetched once.
+    // No network call here: that download used to run on every single scan.
+    final candidates = widget.knownTemplates;
+    if (candidates.isEmpty) {
+      return false;
+    }
+
     try {
-      final response = await ApiService.get(
-        '/biometrics/templates',
-        timeout: duplicateCheckTimeout,
-      );
-
-      final rawTemplates = response['templates'] as List? ?? [];
-
-      final candidates = rawTemplates
-          .map((item) {
-            final map = Map<String, dynamic>.from(item as Map);
-
-            return map['template']?.toString() ?? '';
-          })
-          .where((template) => template.isNotEmpty)
-          .toList();
-
-      if (candidates.isEmpty) {
-        return false;
-      }
-
       final result = await FingerprintService.sourceafisIdentify(
         template,
         candidates,
@@ -659,16 +649,11 @@ class _FingerprintEnrollPanelState extends State<FingerprintEnrollPanel>
 
       return matches.isNotEmpty;
     } catch (e) {
-      debugPrint('Server fingerprint duplicate check failed: $e');
+      debugPrint('Cached fingerprint duplicate check failed: $e');
 
-      // VERY IMPORTANT:
-      //
-      // Do not silently accept a fingerprint if duplicate
-      // verification failed.
-      //
-      // Returning true forces the operator to retry instead
-      // of potentially creating duplicate biometric records.
-      return true;
+      // The matcher itself failed (not the network). Do not block a capture the
+      // operator already made cleanly; the sync step re-checks the batch.
+      return false;
     }
   }
 

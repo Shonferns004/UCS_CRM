@@ -1,14 +1,27 @@
 ﻿import '../../core/lucide_icons.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/theme/app_text_styles.dart';
 import '../../services/api_service.dart';
-import '../home/widgets/operator_dashboard_card.dart';
 
 class ProfilePage extends StatefulWidget {
   final VoidCallback onLogout;
-  const ProfilePage({super.key, required this.onLogout});
+
+  /// Bottom inset so the floating tab bar never covers the last row.
+  final double bottomPadding;
+
+  /// Scroll controller from the shell, so the floating bar can shrink when
+  /// this list is scrolled.
+  final ScrollController? scrollController;
+
+  const ProfilePage({
+    super.key,
+    required this.onLogout,
+    this.bottomPadding = 32,
+    this.scrollController,
+  });
 
   @override
   State<ProfilePage> createState() => _ProfilePageState();
@@ -16,6 +29,7 @@ class ProfilePage extends StatefulWidget {
 
 class _ProfilePageState extends State<ProfilePage> {
   Map<String, dynamic>? _volunteer;
+  int? _totalRegistered;
 
   @override
   void initState() {
@@ -26,6 +40,15 @@ class _ProfilePageState extends State<ProfilePage> {
   Future<void> _loadProfile() async {
     _volunteer = await ApiService.getVolunteerData();
     if (mounted) setState(() {});
+    try {
+      final data = await ApiService.get('/operator/kits');
+      if (!mounted) return;
+      setState(() {
+        _totalRegistered = (data['total_registered'] as num?)?.toInt() ?? 0;
+      });
+    } catch (_) {
+      // Leave the card at its placeholder; the rest of the profile still works.
+    }
   }
 
   @override
@@ -38,7 +61,8 @@ class _ProfilePageState extends State<ProfilePage> {
     return SafeArea(
       bottom: false,
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(24, 16, 24, 32),
+        controller: widget.scrollController,
+        padding: EdgeInsets.fromLTRB(24, 16, 24, widget.bottomPadding),
         children: [
           const Text('Profile', style: AppTextStyles.sectionTitle),
           const SizedBox(height: 20),
@@ -102,9 +126,9 @@ class _ProfilePageState extends State<ProfilePage> {
           ),
           const SizedBox(height: 24),
 
-          const Text('Operator Details', style: AppTextStyles.sectionTitle),
-          const SizedBox(height: 16),
-          const OperatorDashboardCard(),
+          const Text('Overview', style: AppTextStyles.sectionTitle),
+          const SizedBox(height: 14),
+          _totalRegisteredCard(),
           const SizedBox(height: 28),
 
           // Logout (destructive, soft)
@@ -123,6 +147,62 @@ class _ProfilePageState extends State<ProfilePage> {
                   borderRadius: BorderRadius.circular(18),
                 ),
               ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// All-time registrations for this operator, replacing the old operator
+  /// details block.
+  Widget _totalRegisteredCard() {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: AppColors.statMembersBg,
+        borderRadius: AppTheme.radiusCard,
+        border: Border.all(color: AppColors.statMembersBorder),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 46,
+            height: 46,
+            decoration: BoxDecoration(
+              color: AppColors.statMembersIconBg,
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: const Icon(
+              TablerIcons.users,
+              size: 22,
+              color: AppColors.primaryBlue,
+            ),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Total Registered',
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  _totalRegistered?.toString() ?? '–',
+                  style: const TextStyle(
+                    fontSize: 28,
+                    fontWeight: FontWeight.w700,
+                    height: 1.1,
+                    color: AppColors.primaryBlue,
+                  ),
+                ),
+              ],
             ),
           ),
         ],

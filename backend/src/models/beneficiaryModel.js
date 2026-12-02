@@ -167,6 +167,20 @@ export const getBeneficiaryById = async (id) => {
   return data;
 };
 
+// Offline queue id sent by the mobile app. Used to make the create call
+// idempotent: a retry after a lost response must return the row already in the
+// table instead of registering the same person twice.
+export const getBeneficiaryByClientSyncId = async (clientSyncId) => {
+  if (!clientSyncId) return null;
+  const { data, error } = await db
+    .from('beneficiaries')
+    .select('*, ngos(name, code)')
+    .eq('client_sync_id', clientSyncId)
+    .single();
+  if (error) return null;
+  return data;
+};
+
 // Stores the latest re-issue collection OTP on the beneficiary row so the
 // accounts panel can show it (beneficiaries app "Already collected" → Accept).
 // A fresh OTP invalidates any earlier verification.

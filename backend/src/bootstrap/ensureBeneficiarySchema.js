@@ -152,6 +152,19 @@ await db._pool.query(
     "ALTER TABLE beneficiaries ADD COLUMN IF NOT EXISTS aadhaar_number TEXT"
   ).catch(() => {});
 
+  // Idempotency key for the mobile app's offline registration queue. The app
+  // generates it on the phone and sends it with the create call, so a retry
+  // after a timeout returns the row that already exists instead of creating a
+  // duplicate beneficiary.
+  await db._pool.query(
+    "ALTER TABLE beneficiaries ADD COLUMN IF NOT EXISTS client_sync_id TEXT"
+  ).catch(() => {});
+  await db._pool.query(
+    `CREATE UNIQUE INDEX IF NOT EXISTS idx_beneficiaries_client_sync_id
+       ON beneficiaries(client_sync_id)
+       WHERE client_sync_id IS NOT NULL`
+  ).catch(() => {});
+
   // Free-text "what does this beneficiary need" (typed by the operator on the
   // Add Beneficiary screen).
   await db._pool.query(
