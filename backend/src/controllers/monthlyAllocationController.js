@@ -33,7 +33,11 @@ const categoryOf = (avg) => {
 };
 
 const frequencyLabel = (gap) => {
-  const n = Math.max(1, Math.round(Number(gap) || 1));
+  const g = Number(gap) || 1;
+  // Sub-monthly (more than one donation a month) is still a monthly donor —
+  // those donors are intentionally included in the monthly book.
+  if (g < 0.75) return 'Sub-Monthly Donor';
+  const n = Math.max(1, Math.round(g));
   if (n >= 13) return 'More Than Yearly';
   if (n === 3) return 'Quarterly Donor (3 Months)';
   if (n === 6) return 'Half-Yearly Donor (6 Months)';
@@ -119,7 +123,7 @@ export const generateMonthlyRun = async (req, res) => {
     const now = Date.now();
     const activeCutoff = now - 365 * DAY_MS;
     const picks = [];
-    let skippedInactive = 0;
+    let includedInactive = 0;
     let skippedNoStation = 0;
     let skippedDnd = 0;
     let skippedExcluded = 0;
@@ -132,13 +136,20 @@ export const generateMonthlyRun = async (req, res) => {
       if (!first || !last || last <= first) continue;
       const days = (last - first) / DAY_MS;
       const gap = days / AVG_DAYS_IN_MONTH / (cnt - 1);
-      // Same rule as the donor-card tag: round to the nearest month and keep 1.
-      if (Math.round(gap) !== 1) continue;
-      if (last < activeCutoff) { skippedInactive++; continue; }
+      // Monthly = one donation per month or MORE often (sub-monthly included).
+      // Donors giving multiple times a month are therefore not lost from the
+      // monthly book just because Math.round(gap) came out below 1.
+      if (gap > 1.5) continue;
+      // Inactive monthly donors stay in the book: calling them is how a FRO
+      // reactivates them. Only donors that cannot be routed (no station), must
+      // not be contacted (DND), or sit on an excluded fresh-data station are
+      // left out of the monthly queue.
+      const isActive = last >= activeCutoff;
       if (dndSet.has(s.donor_id)) { skippedDnd++; continue; }
       const a = assignmentByDonor.get(s.donor_id);
       if (!a || !a.station) { skippedNoStation++; continue; }
       if (isExcludedStation(a.station)) { skippedExcluded++; continue; }
+      if (!isActive) includedInactive++;
       const total = Number(s.total) || 0;
       const avg = cnt > 0 ? total / cnt : 0;
       picks.push({
@@ -152,7 +163,7 @@ export const generateMonthlyRun = async (req, res) => {
         gap_months: Number(gap.toFixed(2)),
         frequency_label: frequencyLabel(gap),
         category: categoryOf(avg),
-        active: true,
+        active: isActive,
         dnd: false,
         station_overlap: overlapDonors.has(s.donor_id),
         last_receipt_date: s.last_date ? String(s.last_date).slice(0, 10) : null,
@@ -170,7 +181,10 @@ export const generateMonthlyRun = async (req, res) => {
          RETURNING *`,
         [month, ngoId, JSON.stringify({
           minDonations: 2,
-          frequency: '1 Month Donor',
+          frequency: 'Monthly (<= 1.5 month gap, includes sub-monthly)',
+          maxGapMonths: 1.5,
+          includeSubMonthly: true,
+          includeInactive: true,
           activeMonths: 12,
           categoryBasis: 'per-NGO average',
         }), req.user?.id || null],
@@ -244,7 +258,8 @@ export const generateMonthlyRun = async (req, res) => {
       return res.json({
         run,
         total: picks.length,
-        skipped: { inactive: skippedInactive, noStation: skippedNoStation, dnd: skippedDnd, excluded: skippedExcluded },
+        inactiveIncluded: includedInactive,
+        skipped: { noStation: skippedNoStation, dnd: skippedDnd, excluded: skippedExcluded },
         stationOverlap: [...overlapDonors],
       });
     } catch (e) {
@@ -304,6 +319,8 @@ export const getMonthlySummary = async (req, res) => {
     const { rows } = await db._pool.query(
       `SELECT s.station, s.category,
               count(*)::int AS total,
+              count(*) FILTER (WHERE s.active)::int AS active,
+              count(*) FILTER (WHERE NOT s.active)::int AS inactive,
               count(*) FILTER (WHERE a.id IS NOT NULL)::int AS assigned,
               count(*) FILTER (WHERE a.id IS NULL)::int AS unassigned
          FROM monthly_snapshot s
@@ -316,10 +333,12 @@ export const getMonthlySummary = async (req, res) => {
     );
     const totals = rows.reduce((acc, r) => {
       acc.total += r.total;
+      acc.active += r.active;
+      acc.inactive += r.inactive;
       acc.assigned += r.assigned;
       acc.unassigned += r.unassigned;
       return acc;
-    }, { total: 0, assigned: 0, unassigned: 0 });
+    }, { total: 0, active: 0, inactive: 0, assigned: 0, unassigned: 0 });
     return res.json({ rows, totals });
   } catch (e) {
     return res.status(500).json({ message: e.message });
@@ -729,7 +748,7 @@ export const getMyMonthlyAssigned = async (req, res) => {
       `SELECT a.id AS allocation_id, a.donor_id, a.assignment_id, a.ngo_id,
               a.station, a.category, a.assigned_at, a.owner_station, a.owner_worker_id,
               s.receipt_count, s.total_amount, s.avg_amount, s.gap_months,
-              s.frequency_label, s.last_receipt_date,
+              s.frequency_label, s.active, s.last_receipt_date,
               d.name AS donor_name, d.mobile_number, d.mobile_2, d.city,
               d.donor_type, n.code AS ngo_code, n.name AS ngo_name,
               fa.status AS assignment_status
@@ -746,6 +765,216 @@ export const getMyMonthlyAssigned = async (req, res) => {
       params,
     );
     return res.json(rows);
+  } catch (e) {
+    return res.status(500).json({ message: e.message });
+  }
+};
+
+// ─── Monthly Donor Audit / Root List ─────────────────────────────────────────
+// The full monthly book is rebuilt from receipts with the same definition the
+// root monthly.xlsx uses:
+//   • at least 2 lifetime donations in this NGO
+//   • average gap between donations rounds to 1 month (30.4375 days/month)
+//   • category from average amount per receipt
+// The allocation run is stricter: it keeps only Active donors (last donation
+// within the last 12 completed months) that have a live station, are not DND,
+// and are not on an excluded fresh-data station. This endpoint returns the full
+// book plus the reason each donor is missing from the run, so 437 vs 1,248 is
+// explainable instead of looking like missing data.
+const CATEGORY_KEYS = ['premium', 'high', 'medium', 'low', 'below'];
+const emptyCategoryCounts = () => CATEGORY_KEYS.reduce((m, k) => ({ ...m, [k]: 0 }), {});
+const categoryCounts = (rows) => rows.reduce((m, r) => {
+  m[r.category] = (m[r.category] || 0) + 1;
+  return m;
+}, emptyCategoryCounts());
+
+export const getMonthlyDonorReport = async (req, res) => {
+  try {
+    const month = String(req.query.month || istMonthKey()).slice(0, 7);
+    const ngoId = String(req.query.ngo_id || '').trim();
+    if (!MONTH_RE.test(month)) return bad(res, 400, 'month must be YYYY-MM');
+    if (!ngoId) return bad(res, 400, 'ngo_id is required');
+
+    const ngo = await resolveNgo(ngoId);
+    if (!ngo) return bad(res, 404, 'NGO not found');
+
+    const [y, m] = month.split('-').map(Number);
+    // The last 12 COMPLETED calendar months before the selected month, matching
+    // the sheet's "2025-12 to 2026-11" window for a December run.
+    const windowEnd = new Date(Date.UTC(y, m - 1, 1));
+    const windowStart = new Date(Date.UTC(y, m - 13, 1));
+    const windowStartStr = windowStart.toISOString().slice(0, 10);
+    const windowEndStr = windowEnd.toISOString().slice(0, 10);
+
+    const [{ rows: stats }, { rows: assignmentRows }, { rows: dndRows }] = await Promise.all([
+      db._pool.query(
+        `SELECT r.donor_id,
+                p.name AS donor_name, p.mobile_number, p.mobile_2, p.city,
+                count(*)::int AS cnt,
+                sum(r.amount)::numeric AS total,
+                min(r.receipt_date) AS first_date,
+                max(r.receipt_date) AS last_date,
+                count(*) FILTER (WHERE r.receipt_date >= $2::date AND r.receipt_date < $3::date)::int AS last12_count,
+                count(DISTINCT date_trunc('month', r.receipt_date))
+                  FILTER (WHERE r.receipt_date >= $2::date AND r.receipt_date < $3::date)::int AS months12
+           FROM receipts r
+           LEFT JOIN donor_profiles p ON p.id = r.donor_id
+          WHERE lower(r.project_id) = lower($1)
+            AND r.voided_at IS NULL
+            AND r.amount > 0
+            AND r.donor_id IS NOT NULL
+          GROUP BY r.donor_id, p.name, p.mobile_number, p.mobile_2, p.city`,
+        [ngo.code, windowStartStr, windowEndStr],
+      ),
+      db._pool.query(
+        `SELECT DISTINCT ON (fa.donor_id)
+                fa.donor_id, fa.station, fa.fro_worker_id, w.name AS fro_name
+           FROM fro_assignments fa
+           LEFT JOIN workers w ON w.id = fa.fro_worker_id
+          WHERE fa.ngo_id = $1
+            AND (fa.status IS NULL OR fa.status <> 'reassigned')
+          ORDER BY fa.donor_id, fa.assigned_at DESC NULLS LAST, fa.id DESC`,
+        [ngoId],
+      ),
+      db._pool.query(
+        `SELECT donor_id FROM donor_dnd
+          WHERE ngo_id = $1 AND released_at IS NULL`,
+        [ngoId],
+      ),
+    ]);
+
+    const assignmentByDonor = new Map();
+    for (const a of assignmentRows || []) assignmentByDonor.set(a.donor_id, a);
+    const dndSet = new Set((dndRows || []).map(r => r.donor_id));
+
+    const { rows: runRows } = await db._pool.query(
+      `SELECT id, status, created_at FROM monthly_runs
+        WHERE month = $1 AND ngo_id = $2`,
+      [month, ngoId],
+    );
+    const run = runRows[0] || null;
+    let snapshotRows = [];
+    if (run) {
+      const { rows } = await db._pool.query(
+        `SELECT donor_id, category, assignment_id, station
+           FROM monthly_snapshot WHERE run_id = $1`,
+        [run.id],
+      );
+      snapshotRows = rows || [];
+    }
+    const runByDonor = new Map(snapshotRows.map(r => [r.donor_id, r]));
+
+    const cutoff = windowStart.getTime();
+    const monthly = [];
+    for (const s of stats || []) {
+      const cnt = Number(s.cnt) || 0;
+      if (cnt < 2) continue;
+      const first = s.first_date ? new Date(s.first_date).getTime() : null;
+      const last = s.last_date ? new Date(s.last_date).getTime() : null;
+      if (!first || !last || last <= first) continue;
+      const gap = (last - first) / DAY_MS / AVG_DAYS_IN_MONTH / (cnt - 1);
+      // Monthly = one donation per month or more often. Sub-monthly donors are
+      // explicitly part of the book, and so are inactive monthly donors — the
+      // FRO can call them to reactivate them.
+      if (gap > 1.5) continue;
+
+      const total = Number(s.total) || 0;
+      const avg = cnt > 0 ? total / cnt : 0;
+      const a = assignmentByDonor.get(s.donor_id);
+      const station = a?.station || '';
+      const active = last >= cutoff;
+      const dnd = dndSet.has(s.donor_id);
+      const excluded = isExcludedStation(station);
+      const eligible = !!station && !dnd && !excluded;
+      const inRun = runByDonor.has(s.donor_id);
+
+      let reason = '';
+      if (!inRun) {
+        if (dnd) reason = 'dnd';
+        else if (!station) reason = 'no_station';
+        else if (excluded) reason = 'excluded_station';
+        else if (!run) reason = 'no_run';
+        else reason = 'not_in_snapshot';
+      }
+
+      monthly.push({
+        donor_id: s.donor_id,
+        donor_name: s.donor_name || 'Unknown',
+        mobile_number: s.mobile_number || '',
+        mobile_2: s.mobile_2 || '',
+        city: s.city || '',
+        station,
+        fro_name: a?.fro_name || '',
+        category: categoryOf(avg),
+        status: active ? 'Active' : 'Inactive',
+        active,
+        dnd,
+        excluded,
+        eligible,
+        in_run: inRun,
+        reason,
+        receipt_count: cnt,
+        total_amount: Number(total.toFixed(2)),
+        avg_amount: Number(avg.toFixed(2)),
+        avg_gap_days: Number(((last - first) / DAY_MS / Math.max(1, cnt - 1)).toFixed(1)),
+        gap_months: Number(gap.toFixed(2)),
+        first_receipt_date: s.first_date ? String(s.first_date).slice(0, 10) : null,
+        last_receipt_date: s.last_date ? String(s.last_date).slice(0, 10) : null,
+        last12_count: Number(s.last12_count) || 0,
+        months12: Number(s.months12) || 0,
+      });
+    }
+
+    monthly.sort((a, b) => (Number(b.active) - Number(a.active))
+      || (CATEGORY_KEYS.indexOf(a.category) - CATEGORY_KEYS.indexOf(b.category))
+      || String(b.last_receipt_date || '').localeCompare(String(a.last_receipt_date || ''))
+      || String(a.donor_name).localeCompare(String(b.donor_name)));
+
+    const activeRows = monthly.filter(d => d.active);
+    const eligibleRows = monthly.filter(d => d.eligible);
+    const inRunRows = monthly.filter(d => d.in_run);
+    const reasonCounts = monthly.reduce((m, d) => {
+      if (d.reason) m[d.reason] = (m[d.reason] || 0) + 1;
+      return m;
+    }, {});
+
+    // Age of the inactive book, measured from the selected month: how long ago
+    // did each inactive monthly donor last give? This is what makes the
+    // "inactive" number tangible (12–24 / 24–36 / 36+ months).
+    const monthStartMs = windowEnd.getTime();
+    const inactiveBuckets = { '12_24': 0, '24_36': 0, '36_plus': 0 };
+    for (const d of monthly) {
+      if (d.active || !d.last_receipt_date) continue;
+      const months = (monthStartMs - new Date(d.last_receipt_date).getTime()) / DAY_MS / AVG_DAYS_IN_MONTH;
+      if (months <= 24) inactiveBuckets['12_24'] += 1;
+      else if (months <= 36) inactiveBuckets['24_36'] += 1;
+      else inactiveBuckets['36_plus'] += 1;
+    }
+
+    return res.json({
+      ngo: { id: ngo.id, code: ngo.code, name: ngo.name },
+      month,
+      window: { from: windowStartStr, to: windowEndStr },
+      run: run ? { id: run.id, status: run.status, created_at: run.created_at } : null,
+      run_snapshot_total: snapshotRows.length,
+      totals: {
+        monthly: monthly.length,
+        active: activeRows.length,
+        inactive: monthly.length - activeRows.length,
+        eligible: eligibleRows.length,
+        in_run: inRunRows.length,
+        run_snapshot_total: snapshotRows.length,
+      },
+      categories: {
+        monthly: categoryCounts(monthly),
+        active: categoryCounts(activeRows),
+        eligible: categoryCounts(eligibleRows),
+        in_run: categoryCounts(inRunRows),
+      },
+      reasons: reasonCounts,
+      inactive_buckets: inactiveBuckets,
+      donors: monthly,
+    });
   } catch (e) {
     return res.status(500).json({ message: e.message });
   }

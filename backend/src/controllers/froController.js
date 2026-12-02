@@ -147,7 +147,7 @@ const FRO_DONORS_REDIS_MAX_BYTES = 512 * 1024;
 const FRO_DONORS_KEY_PARAMS = [
   'status', 'status_group', 'ngo_id', 'station', 'new_only', 'old_only', 'high_tier_only',
   'verified_only', 'active_only', 'inactive_only', 'include_suppressed', 'all_statuses',
-  'period', 'limit', 'offset', 'donation_status', 'donation_category',
+  'period', 'limit', 'offset', 'donation_status', 'donation_category', 'donation_frequency',
 ];
 
 /**
@@ -4460,13 +4460,16 @@ export const getMyDonors = async (req, res) => {
       }
     }
 
-    // Per-NGO labels power the new Active/Inactive and Category filters. When
-    // either filter is used we must label the whole scope before slicing; when
-    // they are not used, only the returned page is labelled (cheaper).
+    // Per-NGO labels power the Active/Inactive, Category and Frequency filters.
+    // When any of them is used we must label the whole scope before slicing;
+    // when they are not used, only the returned page is labelled (cheaper).
     const donationStatus = String(req.query.donation_status || '').toLowerCase();
     const donationCategory = String(req.query.donation_category || '').trim().toLowerCase();
+    const donationFrequency = String(req.query.donation_frequency || '').trim();
+    const hasFrequencyFilter = !!donationFrequency && donationFrequency !== 'all';
     const needsLabelFilter = (donationStatus === 'active' || donationStatus === 'inactive')
-      || (donationCategory && donationCategory !== 'all');
+      || (donationCategory && donationCategory !== 'all')
+      || hasFrequencyFilter;
 
     if (needsLabelFilter) {
       await attachDonorNgoLabels(filtered);
@@ -4484,6 +4487,18 @@ export const getMyDonors = async (req, res) => {
         };
         const wantCategory = categoryByKey[donationCategory] || req.query.donation_category;
         filtered = filtered.filter(r => r.donation_category === wantCategory);
+      }
+      if (hasFrequencyFilter) {
+        // The UI's single "Monthly (incl. less than a month)" bucket covers
+        // both the rounded 1-month label and the monthly book's sub-monthly
+        // label, mirroring the client-side match in MyDonors.
+        const wantMonthly = donationFrequency === '1 Month Donor';
+        filtered = filtered.filter(r => {
+          const label = String(r.donation_frequency_label || '');
+          return wantMonthly
+            ? (label === '1 Month Donor' || label === 'Sub-Monthly Donor')
+            : label === donationFrequency;
+        });
       }
     }
 
