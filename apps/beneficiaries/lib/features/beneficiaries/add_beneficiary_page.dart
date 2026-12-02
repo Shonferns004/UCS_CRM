@@ -1,5 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
-import 'package:dropdown_button2/dropdown_button2.dart';
+import 'package:dropdown_search/dropdown_search.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -8,7 +9,6 @@ import '../../core/lucide_icons.dart';
 import '../../core/constants/indian_locations.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/widgets/app_skeleton.dart';
-import '../../core/widgets/searchable_dropdown.dart';
 import '../../core/widgets/app_snackbar.dart';
 import '../../core/widgets/section_header.dart';
 import '../../core/utils/photo_utils.dart';
@@ -101,6 +101,11 @@ class _AddBeneficiaryPageState extends State<AddBeneficiaryPage> {
 
   final List<Map<String, dynamic>> _ngos = [];
   String? _selectedNgoId;
+
+  // Session-level caches so a re-opened registration sheet paints its
+  // dropdowns immediately instead of waiting for prefs/network.
+  static List<Map<String, dynamic>>? _ngoMemoryCache;
+  static String? _areaMemoryCache;
 
   String? _gender;
   DateTime? _dob;
@@ -195,9 +200,24 @@ class _AddBeneficiaryPageState extends State<AddBeneficiaryPage> {
   @override
   void initState() {
     super.initState();
-    _loadNgos();
-    _prefillArea();
-    _loadKnownTemplates();
+    // Paint whatever we already have from this session before the first frame.
+    final cachedNgos = _ngoMemoryCache;
+    if (cachedNgos != null && cachedNgos.isNotEmpty) {
+      _ngos.addAll(cachedNgos);
+    }
+    final cachedArea = _areaMemoryCache;
+    if (cachedArea != null && cachedArea.isNotEmpty) {
+      _applyArea(cachedArea);
+    }
+    // Load after the sheet's entrance animation so no rebuild lands mid-slide.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      Future<void>.delayed(const Duration(milliseconds: 780), () {
+        if (!mounted) return;
+        _loadNgos();
+        _prefillArea();
+        _loadKnownTemplates();
+      });
+    });
   }
 
   /// One background fetch per app session (cached by the sync service).
@@ -229,6 +249,7 @@ class _AddBeneficiaryPageState extends State<AddBeneficiaryPage> {
     try {
       final map = jsonDecode(raw);
       if (map is! Map) return;
+      _areaMemoryCache = raw;
       final city = (map['city'] ?? '').toString().trim();
       final state = (map['state'] ?? '').toString().trim();
       if (city.isEmpty && state.isEmpty) return;
@@ -362,74 +383,115 @@ class _AddBeneficiaryPageState extends State<AddBeneficiaryPage> {
 
   Widget _photoSection() {
     final has = _photo != null && _photo!.isNotEmpty;
-    return Row(
-      children: [
-        ClipRRect(
-          borderRadius: BorderRadius.circular(14),
-          child: has
-              ? Image.memory(
-                  dataUrlBytes(_photo!),
-                  width: 64,
-                  height: 64,
-                  fit: BoxFit.cover,
-                  gaplessPlayback: true,
-                  errorBuilder: (_, _, _) => const PhotoPlaceholder(),
-                )
-              : const PhotoPlaceholder(),
-        ),
-        const SizedBox(width: 14),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'Photo',
-                style: TextStyle(
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w600,
-                  color: AppColors.textPrimary,
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF7F8FA),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Row(
+        children: [
+          GestureDetector(
+            onTap: (_created != null) || _photoBusy ? null : _pickPhoto,
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(16),
+                  child: has
+                      ? Image.memory(
+                          dataUrlBytes(_photo!),
+                          width: 84,
+                          height: 84,
+                          fit: BoxFit.cover,
+                          gaplessPlayback: true,
+                          errorBuilder: (_, _, _) =>
+                              const PhotoPlaceholder(size: 84),
+                        )
+                      : const PhotoPlaceholder(size: 84),
                 ),
-              ),
-              const SizedBox(height: 2),
-              Text(
-                has ? 'Will be saved with the record' : 'Optional',
-                style: const TextStyle(
-                  fontSize: 11,
-                  color: AppColors.textSecondary,
-                ),
-              ),
-              const SizedBox(height: 8),
-              OutlinedButton.icon(
-                onPressed: (_created != null) || _photoBusy ? null : _pickPhoto,
-                style: OutlinedButton.styleFrom(
-                  minimumSize: const Size(0, 36),
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(10),
+                Positioned(
+                  right: -4,
+                  bottom: -4,
+                  child: Container(
+                    width: 26,
+                    height: 26,
+                    decoration: BoxDecoration(
+                      color: AppColors.primaryBlue,
+                      shape: BoxShape.circle,
+                      border: Border.all(color: Colors.white, width: 2),
+                    ),
+                    child: const Icon(
+                      LucideIcons.camera,
+                      size: 13,
+                      color: Colors.white,
+                    ),
                   ),
                 ),
-                icon: _photoBusy
-                    ? const SkeletonBox(
-                        width: 14,
-                        height: 14,
-                        borderRadius: 7,
-                        baseColor: Color(0x262563EB),
-                        shineColor: Color(0xFF2563EB),
-                      )
-                    : Icon(
-                        has ? LucideIcons.camera : LucideIcons.userCircle,
-                        size: 15,
-                        color: AppColors.primaryBlue,
-                      ),
-                label: Text(
-                  has ? 'Replace photo' : 'Add photo',
-                  style: const TextStyle(fontSize: 12.5),
-                ),
-              ),
-            ],
+              ],
+            ),
           ),
-        ),
-      ],
+          const SizedBox(width: 16),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  has ? 'Photo added' : 'Add a photo',
+                  style: const TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                const Text(
+                  'Optional · helps identify the beneficiary',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                ElevatedButton.icon(
+                  onPressed: (_created != null) || _photoBusy
+                      ? null
+                      : _pickPhoto,
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.primaryBlueSoft,
+                    foregroundColor: AppColors.addBeneficiaryText,
+                    disabledBackgroundColor:
+                        AppColors.primaryBlueSoft.withValues(alpha: 0.5),
+                    disabledForegroundColor:
+                        AppColors.addBeneficiaryText.withValues(alpha: 0.5),
+                    minimumSize: const Size(0, 36),
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  icon: _photoBusy
+                      ? const SkeletonBox(
+                          width: 14,
+                          height: 14,
+                          borderRadius: 7,
+                          baseColor: Color(0x262563EB),
+                          shineColor: Color(0xFF2563EB),
+                        )
+                      : Icon(
+                          has ? LucideIcons.camera : LucideIcons.userCircle,
+                          size: 16,
+                        ),
+                  label: Text(
+                    has ? 'Replace Photo' : 'Add Photo',
+                    style: const TextStyle(fontSize: 12.5),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -461,13 +523,18 @@ class _AddBeneficiaryPageState extends State<AddBeneficiaryPage> {
       try {
         final decoded = jsonDecode(cached);
         if (decoded is List && decoded.isNotEmpty && mounted) {
-          setState(() {
-            _ngos
-              ..clear()
-              ..addAll(decoded.whereType<Map>().map(
-                    (e) => Map<String, dynamic>.from(e),
-                  ));
-          });
+          final mapped = decoded
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList();
+          _ngoMemoryCache = mapped;
+          if (!_sameNgos(_ngos, mapped)) {
+            setState(() {
+              _ngos
+                ..clear()
+                ..addAll(mapped);
+            });
+          }
         }
       } catch (_) {}
     }
@@ -477,21 +544,35 @@ class _AddBeneficiaryPageState extends State<AddBeneficiaryPage> {
       if (!mounted) return;
       final mapped =
           list.map((e) => Map<String, dynamic>.from(e)).toList();
-      setState(() {
-        _ngos
-          ..clear()
-          ..addAll(mapped);
-      });
+      _ngoMemoryCache = mapped;
+      if (!_sameNgos(_ngos, mapped)) {
+        setState(() {
+          _ngos
+            ..clear()
+            ..addAll(mapped);
+        });
+      }
       await prefs.setString('cached_ngo_options', jsonEncode(mapped));
     } catch (_) {
       // Dropdown falls back to the cached list (or stays empty offline).
     }
   }
 
+  bool _sameNgos(List<Map<String, dynamic>> a, List<Map<String, dynamic>> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i]['id']?.toString() != b[i]['id']?.toString() ||
+          a[i]['name']?.toString() != b[i]['name']?.toString()) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   // Dropdown items. ngos.id is a UUID string (never an int), so the value is
   // kept as text and de-duplicated so the dropdown never sees a duplicate value.
-  List<DropdownItem<String>> _ngoItems() {
-    final seen = <String, String>{};
+  List<String> _ngoItems() {
+    final seen = <String>{};
 
     for (final n in _ngos) {
       final id = n['id']?.toString().trim() ?? '';
@@ -499,24 +580,10 @@ class _AddBeneficiaryPageState extends State<AddBeneficiaryPage> {
 
       if (id.isEmpty || name.isEmpty) continue;
 
-      seen.putIfAbsent(id, () => name);
+      seen.add(id);
     }
 
-    return [
-      for (final e in seen.entries)
-        DropdownItem<String>(
-          value: e.key,
-          child: Text(
-            e.value,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              fontSize: 12.5,
-              color: AppColors.textPrimary,
-            ),
-          ),
-        ),
-    ];
+    return seen.toList();
   }
 
   Set<String> _ngoIdSet() => {
@@ -524,6 +591,29 @@ class _AddBeneficiaryPageState extends State<AddBeneficiaryPage> {
       if ((n['id']?.toString() ?? '') case final String id when id.isNotEmpty)
         id,
   };
+
+  String _ngoName(String id) {
+    for (final ngo in _ngos) {
+      if (ngo['id']?.toString() == id) {
+        return ngo['name']?.toString() ?? id;
+      }
+    }
+    return id;
+  }
+
+  /// Clean, searchable bottom-sheet picker used by every dropdown.
+  PopupProps<String> _stringSheet(String title) {
+    return PopupProps<String>.modalBottomSheet(
+      showSearchBox: true,
+      title: Text(title),
+      searchFieldProps: const TextFieldProps(
+        decoration: InputDecoration(hintText: 'Search'),
+      ),
+      constraints: BoxConstraints(
+        maxHeight: MediaQuery.sizeOf(context).height * 0.6,
+      ),
+    );
+  }
 
   static String _formatDob(DateTime d) =>
       '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}/${d.year}';
@@ -2279,7 +2369,7 @@ class _AddBeneficiaryPageState extends State<AddBeneficiaryPage> {
         (!_fingersReady || _captured.length < requiredFingers)) {
       showAppSnackbar(
         context,
-        '3 fingerprints scan karein, ya bypass on karein.',
+        'Scan 3 fingerprints or turn on the bypass.',
         warning: true,
       );
       return;
@@ -2607,6 +2697,56 @@ class _AddBeneficiaryPageState extends State<AddBeneficiaryPage> {
   Widget build(BuildContext context) {
     final created = _created;
 
+    // Clean, flat field style scoped to this sheet: filled soft fields, no
+    // outlines at rest, one blue focus ring.
+    final cleanTheme = Theme.of(context).copyWith(
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: const Color(0xFFF5F6F8),
+        contentPadding:
+            const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+        labelStyle: const TextStyle(
+          fontSize: 13,
+          color: AppColors.textSecondary,
+        ),
+        floatingLabelStyle: const TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.w600,
+          color: AppColors.primaryBlue,
+        ),
+        hintStyle: const TextStyle(
+          fontSize: 13,
+          color: AppColors.textTertiary,
+        ),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: BorderSide.none,
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: BorderSide.none,
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: BorderSide.none,
+        ),
+        errorBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(
+            color: AppColors.error,
+            width: 1.2,
+          ),
+        ),
+        focusedErrorBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(
+            color: AppColors.error,
+            width: 1.4,
+          ),
+        ),
+      ),
+    );
+
     final form = Form(
       key: _formKey,
       child: ListView(
@@ -2646,84 +2786,24 @@ class _AddBeneficiaryPageState extends State<AddBeneficiaryPage> {
             // ------------------------------------------------------------
             // NGO
             // ------------------------------------------------------------
-            DropdownButtonFormField2<String>(
-              valueListenable: ValueNotifier<String?>(
-                _ngoIdSet().contains(_selectedNgoId) ? _selectedNgoId : null,
+            DropdownSearch<String>(
+              selectedItem: _ngoIdSet().contains(_selectedNgoId)
+                  ? _selectedNgoId
+                  : null,
+              items: _ngoItems(),
+              itemAsString: _ngoName,
+              dropdownDecoratorProps: const DropDownDecoratorProps(
+                dropdownSearchDecoration: InputDecoration(labelText: 'NGO *'),
               ),
-              decoration: InputDecoration(
-                label: Text.rich(
-                  TextSpan(
-                    children: [
-                      const TextSpan(
-                        text: 'NGO',
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          color: AppColors.textSecondary,
-                        ),
-                      ),
-                      const TextSpan(
-                        text: ' *',
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          color: Colors.red,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              hint: const Text(
-                'Select NGO',
-                style: TextStyle(
-                  fontSize: 12.5,
-                  color: AppColors.textSecondary,
-                ),
-              ),
-              items: _ngoItems()
-                  .map(
-                    (item) => DropdownItem<String>(
-                      value: item.value,
-                      child: Text(
-                        item.child is Text
-                            ? ((item.child as Text).data ?? 'NGO')
-                            : 'NGO',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 12.5,
-                          color: AppColors.textPrimary,
-                        ),
-                      ),
-                    ),
-                  )
-                  .toList(),
-              isExpanded: true,
-              onChanged: (_loading || created != null)
-                  ? null
-                  : (value) {
-                      setState(() {
-                        _selectedNgoId = value;
-                      });
-                    },
+              popupProps: _stringSheet('Select NGO'),
+              enabled: !(_loading || created != null),
+              onChanged: (value) => setState(() => _selectedNgoId = value),
               validator: (value) {
                 if (value == null || value.isEmpty) {
                   return 'Please select an NGO';
                 }
                 return null;
               },
-              buttonStyleData: const FormFieldButtonStyleData(
-                height: 20,
-                padding: EdgeInsets.only(left: 12, right: 8),
-              ),
-              iconStyleData: const IconStyleData(iconSize: 18),
-              dropdownStyleData: const DropdownStyleData(
-                maxHeight: 240,
-                padding: EdgeInsets.symmetric(vertical: 4),
-              ),
-              menuItemStyleData: const MenuItemStyleData(
-                padding: EdgeInsets.symmetric(horizontal: 12),
-              ),
             ),
             const SizedBox(height: 16),
 
@@ -2781,67 +2861,21 @@ class _AddBeneficiaryPageState extends State<AddBeneficiaryPage> {
             // ------------------------------------------------------------
             LayoutBuilder(
               builder: (context, box) {
-                final genderField = DropdownButtonFormField2<String>(
-                  valueListenable: ValueNotifier<String?>(_gender),
-                  decoration: InputDecoration(
-                    label: Text.rich(
-                      TextSpan(
-                        children: [
-                          const TextSpan(
-                            text: 'Gender',
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              color: AppColors.textSecondary,
-                            ),
-                          ),
-                          const TextSpan(
-                            text: ' *',
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              color: Colors.red,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
+                final genderField = DropdownSearch<String>(
+                  selectedItem: _gender,
+                  items: const ['Male', 'Female', 'Other', 'Transgender'],
+                  dropdownDecoratorProps: const DropDownDecoratorProps(
+                dropdownSearchDecoration: InputDecoration(labelText: 'Gender *'),
                   ),
-                  isExpanded: true,
-                  items: ['Male', 'Female', 'Other', 'Transgender']
-                      .map(
-                        (g) => DropdownItem<String>(
-                          value: g,
-                          child: Text(
-                            g,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 12.5),
-                          ),
-                        ),
-                      )
-                      .toList(),
-                  onChanged: created == null
-                      ? (v) => setState(() => _gender = v)
-                      : null,
-                  validator: (v) {
-                    if (v == null || v.isEmpty) {
+                  popupProps: _stringSheet('Select gender'),
+                  enabled: created == null,
+                  onChanged: (value) => setState(() => _gender = value),
+                  validator: (value) {
+                    if (value == null || value.isEmpty) {
                       return 'Gender is required';
                     }
                     return null;
                   },
-                  buttonStyleData: const FormFieldButtonStyleData(
-                    height: 30,
-                    padding: EdgeInsets.only(left: 16, right: 8),
-                  ),
-                  iconStyleData: const IconStyleData(iconSize: 20),
-                  dropdownStyleData: const DropdownStyleData(
-                    maxHeight: 220,
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.all(Radius.circular(12)),
-                    ),
-                  ),
-                  menuItemStyleData: const MenuItemStyleData(
-                    padding: EdgeInsets.symmetric(horizontal: 12),
-                  ),
                 );
 
                 final dobField = GestureDetector(
@@ -2980,19 +3014,21 @@ class _AddBeneficiaryPageState extends State<AddBeneficiaryPage> {
             Row(
               children: [
                 Expanded(
-                  child: SearchableDropdown(
-                    label: 'State',
-                    hint: 'Select state',
-                    value: _selectedState,
+                  child: DropdownSearch<String>(
+                    selectedItem: _selectedState,
                     items: indianStates,
+                    dropdownDecoratorProps: const DropDownDecoratorProps(
+                dropdownSearchDecoration: InputDecoration(labelText: 'State *'),
+                    ),
+                    popupProps: _stringSheet('Select state'),
                     enabled: !_loading && created == null,
-                    onChanged: (v) {
+                    onChanged: (value) {
                       setState(() {
-                        _selectedState = v;
-                        _stateController.text = v ?? '';
+                        _selectedState = value;
+                        _stateController.text = value ?? '';
                         // Reset city if it doesn't belong to the new state.
                         if (_selectedCity != null &&
-                            !citiesForState(v).contains(_selectedCity)) {
+                            !citiesForState(value).contains(_selectedCity)) {
                           _selectedCity = null;
                           _cityController.clear();
                         }
@@ -3002,18 +3038,20 @@ class _AddBeneficiaryPageState extends State<AddBeneficiaryPage> {
                 ),
                 const SizedBox(width: 12),
                 Expanded(
-                  child: SearchableDropdown(
-                    label: 'City',
-                    hint: 'Select city',
-                    value: _selectedCity,
+                  child: DropdownSearch<String>(
+                    selectedItem: _selectedCity,
                     items: _selectedState == null || _selectedState!.isEmpty
-                        ? indianCities
-                        : citiesForState(_selectedState),
+                            ? indianCities
+                            : citiesForState(_selectedState),
+                    dropdownDecoratorProps: const DropDownDecoratorProps(
+                dropdownSearchDecoration: InputDecoration(labelText: 'City *'),
+                    ),
+                    popupProps: _stringSheet('Select city'),
                     enabled: !_loading && created == null,
-                    onChanged: (v) {
+                    onChanged: (value) {
                       setState(() {
-                        _selectedCity = v;
-                        _cityController.text = v ?? '';
+                        _selectedCity = value;
+                        _cityController.text = value ?? '';
                       });
                     },
                   ),
@@ -3103,71 +3141,28 @@ class _AddBeneficiaryPageState extends State<AddBeneficiaryPage> {
             // ------------------------------------------------------------
             // OCCUPATION
             // ------------------------------------------------------------
-            DropdownButtonFormField2<String>(
-              valueListenable: ValueNotifier<String?>(_occupation),
-              decoration: InputDecoration(
-                label: Text.rich(
-                  TextSpan(
-                    children: [
-                      const TextSpan(
-                        text: 'Occupation',
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          color: AppColors.textSecondary,
-                        ),
-                      ),
-                      const TextSpan(
-                        text: ' *',
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          color: Colors.red,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ],
-                  ),
+            _DeferredMount(
+              child: DropdownSearch<String>(
+                selectedItem: _occupation,
+                items: _occupationTypes,
+                dropdownDecoratorProps: const DropDownDecoratorProps(
+                  dropdownSearchDecoration:
+                      InputDecoration(labelText: 'Occupation *'),
                 ),
-              ),
-              isExpanded: true,
-              items: _occupationTypes
-                  .map(
-                    (o) => DropdownItem<String>(
-                      value: o,
-                      child: Text(
-                        o,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 12.5),
-                      ),
-                    ),
-                  )
-                  .toList(),
-              onChanged: created == null
-                  ? (v) => setState(() {
-                        _occupation = v;
-                        // A fresh selection should not keep the previous
-                        // option's specifics around.
-                        _occupationDetailController.clear();
-                      })
-                  : null,
-              validator: (v) {
-                if (v == null || v.isEmpty) {
-                  return 'Occupation is required';
-                }
-                return null;
-              },
-              buttonStyleData: const FormFieldButtonStyleData(
-                height: 30,
-                padding: EdgeInsets.only(left: 16, right: 8),
-              ),
-              iconStyleData: const IconStyleData(iconSize: 20),
-              dropdownStyleData: const DropdownStyleData(
-                maxHeight: 280,
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.all(Radius.circular(12)),
-                ),
-              ),
-              menuItemStyleData: const MenuItemStyleData(
-                padding: EdgeInsets.symmetric(horizontal: 12),
+                popupProps: _stringSheet('Select occupation'),
+                enabled: created == null,
+                onChanged: (value) => setState(() {
+                  _occupation = value;
+                  // A fresh selection should not keep the previous option's
+                  // specifics around.
+                  _occupationDetailController.clear();
+                }),
+                validator: (value) {
+                  if (value == null || value.isEmpty) {
+                    return 'Occupation is required';
+                  }
+                  return null;
+                },
               ),
             ),
 
@@ -3250,61 +3245,20 @@ class _AddBeneficiaryPageState extends State<AddBeneficiaryPage> {
             // ------------------------------------------------------------
             // DISABILITY TYPE
             // ------------------------------------------------------------
-            DropdownButtonFormField2<String>(
-              valueListenable: ValueNotifier<String?>(_disabilityType),
-              decoration: InputDecoration(
-                label: Text.rich(
-                  TextSpan(
-                    children: [
-                      const TextSpan(
-                        text: 'Disability Type',
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          color: AppColors.textSecondary,
-                        ),
-                      ),
-                      const TextSpan(
-                        text: ' *',
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          color: Colors.red,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ],
-                  ),
+            _DeferredMount(
+              child: DropdownSearch<String>(
+                selectedItem: _disabilityType,
+                items: _disabilityTypes,
+                dropdownDecoratorProps: const DropDownDecoratorProps(
+                  dropdownSearchDecoration:
+                      InputDecoration(labelText: 'Disability Type *'),
                 ),
-              ),
-              hint: const Text('Select disability type'),
-              items: _disabilityTypes
-                  .map(
-                    (t) => DropdownItem<String>(
-                      value: t,
-                      child: Text(
-                        t,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 12.5,
-                          color: AppColors.textPrimary,
-                        ),
-                      ),
-                    ),
-                  )
-                  .toList(),
-              isExpanded: true,
-              onChanged: (_loading || created != null)
-                  ? null
-                  : (v) => setState(() => _disabilityType = v),
-              validator: (v) => v == null ? 'Select disability type' : null,
-              buttonStyleData: const FormFieldButtonStyleData(height: 20),
-              iconStyleData: const IconStyleData(iconSize: 20),
-              dropdownStyleData: const DropdownStyleData(
-                maxHeight: 260,
-                padding: EdgeInsets.symmetric(vertical: 4),
-              ),
-              menuItemStyleData: const MenuItemStyleData(
-                padding: EdgeInsets.symmetric(horizontal: 12),
+                popupProps: _stringSheet('Select disability type'),
+                enabled: !(_loading || created != null),
+                onChanged: (value) =>
+                    setState(() => _disabilityType = value),
+                validator: (value) =>
+                    value == null ? 'Select disability type' : null,
               ),
             ),
 
@@ -3355,18 +3309,15 @@ class _AddBeneficiaryPageState extends State<AddBeneficiaryPage> {
             // ============================================================
             // STEP 3 — PHOTO + FINGERPRINTS
             // ============================================================
-            const SectionHeader(title: 'Photo'),
-            const SizedBox(height: 16),
-
             _photoSection(),
 
-            const SizedBox(height: 28),
+            const SizedBox(height: 24),
 
             const SectionHeader(title: 'Fingerprints'),
             const SizedBox(height: 8),
 
             const Text(
-              'Scan 3 fingerprints. Scanner na ho to neeche bypass on karo.',
+              'Scan 3 fingerprints or use bypass.',
               style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
             ),
 
@@ -3386,14 +3337,7 @@ class _AddBeneficiaryPageState extends State<AddBeneficiaryPage> {
 
             _fingerprintBypassCard(),
 
-            if (!_fingersReady && !_fingerprintBypassed) ...[
-              const SizedBox(height: 8),
-              const Text(
-                'Save unlocked only after 3 fingerprints or a bypass.',
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
-              ),
-            ],
+            const SizedBox(height: 16),
 
             _stepActions(),
             ],
@@ -3405,28 +3349,34 @@ class _AddBeneficiaryPageState extends State<AddBeneficiaryPage> {
       );
 
     if (!widget.embedded) {
-      return Scaffold(
-        appBar: AppBar(title: const Text('Add Beneficiary')),
-        body: Column(
-          children: [
-            _stepHeader(),
-            Expanded(child: form),
-          ],
+      return Theme(
+        data: cleanTheme,
+        child: Scaffold(
+          appBar: AppBar(title: const Text('Add Beneficiary')),
+          body: Column(
+            children: [
+              _stepHeader(),
+              Expanded(child: form),
+            ],
+          ),
         ),
       );
     }
 
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      // The sheet wrapper already lifts the surface above the keyboard, so the
-      // inner Scaffold must not shrink a second time.
-      resizeToAvoidBottomInset: false,
-      body: Column(
-        children: [
-          _sheetHeader(context),
-          _stepHeader(),
-          Expanded(child: form),
-        ],
+    return Theme(
+      data: cleanTheme,
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        // The sheet wrapper already lifts the surface above the keyboard, so
+        // the inner Scaffold must not shrink a second time.
+        resizeToAvoidBottomInset: false,
+        body: Column(
+          children: [
+            _sheetHeader(context),
+            _stepHeader(),
+            Expanded(child: form),
+          ],
+        ),
       ),
     );
   }
@@ -3458,11 +3408,6 @@ class _AddBeneficiaryPageState extends State<AddBeneficiaryPage> {
                   ),
                 ),
               ),
-              IconButton(
-                onPressed: () => Navigator.of(context).maybePop(),
-                tooltip: 'Close',
-                icon: const Icon(LucideIcons.x, size: 20),
-              ),
             ],
           ),
         ],
@@ -3474,33 +3419,75 @@ class _AddBeneficiaryPageState extends State<AddBeneficiaryPage> {
   // WIZARD
   // ------------------------------------------------------------
 
-  /// Three segments with the step names. Filled up to the current step.
+  /// Clean stepper: numbered dots joined by a progress line, completed steps
+  /// show a check.
   Widget _stepHeader() {
     const labels = ['Aadhaar', 'Disability', 'Photo', 'Review'];
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 6, 20, 2),
+      padding: const EdgeInsets.fromLTRB(20, 8, 20, 6),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          for (var i = 0; i < 4; i++) ...[
-            if (i > 0) const SizedBox(width: 8),
+          for (var i = 0; i < labels.length; i++)
             Expanded(
               child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  AnimatedContainer(
-                    duration: const Duration(milliseconds: 260),
-                    curve: Curves.easeOutCubic,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: i <= _step
-                          ? AppColors.primaryBlue
-                          : AppColors.border,
-                      borderRadius: BorderRadius.circular(2),
-                    ),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Container(
+                          height: 2,
+                          color: i == 0
+                              ? Colors.transparent
+                              : (i <= _step
+                                  ? AppColors.primaryBlue
+                                  : AppColors.border),
+                        ),
+                      ),
+                      AnimatedContainer(
+                        duration: const Duration(milliseconds: 240),
+                        curve: Curves.easeOutCubic,
+                        width: 26,
+                        height: 26,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: i <= _step
+                              ? AppColors.primaryBlue
+                              : const Color(0xFFF1F3F6),
+                        ),
+                        child: i < _step
+                            ? const Icon(
+                                LucideIcons.check,
+                                size: 14,
+                                color: Colors.white,
+                              )
+                            : Text(
+                                '${i + 1}',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  color: i == _step
+                                      ? Colors.white
+                                      : AppColors.textTertiary,
+                                ),
+                              ),
+                      ),
+                      Expanded(
+                        child: Container(
+                          height: 2,
+                          color: i == labels.length - 1
+                              ? Colors.transparent
+                              : (i < _step
+                                  ? AppColors.primaryBlue
+                                  : AppColors.border),
+                        ),
+                      ),
+                    ],
                   ),
                   const SizedBox(height: 6),
                   Text(
-                    '${i + 1}. ${labels[i]}',
+                    labels[i],
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
@@ -3515,7 +3502,6 @@ class _AddBeneficiaryPageState extends State<AddBeneficiaryPage> {
                 ],
               ),
             ),
-          ],
         ],
       ),
     );
@@ -3659,9 +3645,8 @@ class _AddBeneficiaryPageState extends State<AddBeneficiaryPage> {
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
       decoration: BoxDecoration(
-        color: AppColors.surface,
+        color: const Color(0xFFF7F8FA),
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppColors.border),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -3779,7 +3764,7 @@ class _AddBeneficiaryPageState extends State<AddBeneficiaryPage> {
 
       case 2:
         if (!_fingersReady && !_fingerprintBypassed) {
-          return '3 fingerprints scan karein, ya bypass on karein.';
+          return 'Scan 3 fingerprints or turn on the bypass.';
         }
         return null;
 
@@ -3796,22 +3781,30 @@ class _AddBeneficiaryPageState extends State<AddBeneficiaryPage> {
     return AnimatedContainer(
       duration: const Duration(milliseconds: 220),
       curve: Curves.easeOutCubic,
-      padding: const EdgeInsets.fromLTRB(14, 8, 6, 8),
+      padding: const EdgeInsets.fromLTRB(14, 12, 8, 12),
       decoration: BoxDecoration(
-        color: active ? const Color(0xFFFFF7E6) : AppColors.surfaceSoft,
+        color: active ? const Color(0xFFFFF7E6) : const Color(0xFFF7F8FA),
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(
-          color: active ? const Color(0xFFF3E3C1) : AppColors.border,
-        ),
       ),
       child: Row(
         children: [
-          Icon(
-            LucideIcons.alertTriangle,
-            size: 18,
-            color: active ? AppColors.warning : AppColors.textTertiary,
+          AnimatedContainer(
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+            width: 34,
+            height: 34,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: active ? const Color(0xFFFDEBC8) : Colors.white,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Icon(
+              LucideIcons.alertTriangle,
+              size: 17,
+              color: active ? AppColors.warning : AppColors.textTertiary,
+            ),
           ),
-          const SizedBox(width: 10),
+          const SizedBox(width: 12),
           const Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -3826,7 +3819,7 @@ class _AddBeneficiaryPageState extends State<AddBeneficiaryPage> {
                 ),
                 SizedBox(height: 2),
                 Text(
-                  'Bina fingerprint ke save karna hai?',
+                  'Save without fingerprints',
                   style: TextStyle(
                     fontSize: 11.5,
                     color: AppColors.textSecondary,
@@ -3879,4 +3872,44 @@ class _DottedRoundedRectPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _DottedRoundedRectPainter oldDelegate) =>
       oldDelegate.color != color;
+}
+
+/// Reserves a field's space now and builds the heavy widget a moment later,
+/// after the sheet entrance has finished. Keeps the first frames light.
+class _DeferredMount extends StatefulWidget {
+  final Widget child;
+  final double placeholderHeight;
+
+  const _DeferredMount({
+    required this.child,
+    this.placeholderHeight = 52,
+  });
+
+  @override
+  State<_DeferredMount> createState() => _DeferredMountState();
+}
+
+class _DeferredMountState extends State<_DeferredMount> {
+  bool _ready = false;
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer(const Duration(milliseconds: 800), () {
+      if (mounted) setState(() => _ready = true);
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_ready) return widget.child;
+    return SizedBox(height: widget.placeholderHeight);
+  }
 }

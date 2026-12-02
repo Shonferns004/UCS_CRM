@@ -399,34 +399,88 @@ class _AadhaarLensPageState extends State<AadhaarLensPage> {
   Widget build(BuildContext context) {
     if (!_review) return _captureScreen();
 
-    return Scaffold(
-      backgroundColor: const Color(0xFF0B1220),
-      appBar: AppBar(
-        backgroundColor: const Color(0xFF0B1220),
-        foregroundColor: Colors.white,
-        elevation: 0,
-        scrolledUnderElevation: 0,
-        title: Text(
-          widget.title,
-          style: const TextStyle(
-            fontSize: 16,
-            fontWeight: FontWeight.w600,
-            color: Colors.white,
+    final cleanTheme = Theme.of(context).copyWith(
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: const Color(0xFFF5F6F8),
+        contentPadding:
+            const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+        labelStyle: const TextStyle(
+          fontSize: 12.5,
+          color: AppColors.textSecondary,
+        ),
+        floatingLabelStyle: const TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.w600,
+          color: AppColors.primaryBlue,
+        ),
+        hintStyle: const TextStyle(
+          fontSize: 13,
+          color: AppColors.textTertiary,
+        ),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: BorderSide.none,
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: BorderSide.none,
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(
+            color: AppColors.primaryBlue,
+            width: 1.4,
           ),
         ),
-        actions: [
-          IconButton(
-            onPressed: _retake,
-            tooltip: 'Retake',
-            icon: const Icon(LucideIcons.camera, color: Colors.white),
+        errorBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(
+            color: AppColors.error,
+            width: 1.2,
           ),
-        ],
+        ),
+        focusedErrorBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(
+            color: AppColors.error,
+            width: 1.4,
+          ),
+        ),
       ),
-      body: Column(
-        children: [
-          Expanded(child: _imageArea()),
-          _panel(),
-        ],
+    );
+
+    return Theme(
+      data: cleanTheme,
+      child: Scaffold(
+        backgroundColor: const Color(0xFF0B1220),
+        appBar: AppBar(
+          backgroundColor: const Color(0xFF0B1220),
+          foregroundColor: Colors.white,
+          elevation: 0,
+          scrolledUnderElevation: 0,
+          title: Text(
+            widget.title,
+            style: const TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w600,
+              color: Colors.white,
+            ),
+          ),
+          actions: [
+            IconButton(
+              onPressed: _retake,
+              tooltip: 'Retake',
+              icon: const Icon(LucideIcons.camera, color: Colors.white),
+            ),
+          ],
+        ),
+        body: Column(
+          children: [
+            Expanded(child: _imageArea()),
+            _panel(),
+          ],
+        ),
       ),
     );
   }
@@ -891,7 +945,6 @@ class _AadhaarLensPageState extends State<AadhaarLensPage> {
   }
 
   Widget _field(_LensField field) {
-    final canPick = !widget.front && !widget.proof;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -906,37 +959,36 @@ class _AadhaarLensPageState extends State<AadhaarLensPage> {
               ),
             ),
             const Spacer(),
-            if (canPick)
-              Material(
-                color: AppColors.primaryBlueSoft,
+            Material(
+              color: AppColors.primaryBlueSoft,
+              borderRadius: BorderRadius.circular(10),
+              child: InkWell(
                 borderRadius: BorderRadius.circular(10),
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(10),
-                  onTap: () => _pickTextFor(field.key),
-                  child: const Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          LucideIcons.scanLine,
-                          size: 16,
+                onTap: () => _pickTextFor(field.key),
+                child: const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        LucideIcons.scanLine,
+                        size: 16,
+                        color: AppColors.primaryBlue,
+                      ),
+                      SizedBox(width: 5),
+                      Text(
+                        'Pick text',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
                           color: AppColors.primaryBlue,
                         ),
-                        SizedBox(width: 5),
-                        Text(
-                          'Pick text',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            color: AppColors.primaryBlue,
-                          ),
-                        ),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
                 ),
               ),
+            ),
           ],
         ),
         const SizedBox(height: 4),

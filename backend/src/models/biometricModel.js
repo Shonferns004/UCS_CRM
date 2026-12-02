@@ -90,6 +90,35 @@ export const getFingerprintImages = async (beneficiaryIds) => {
   return out;
 };
 
+/**
+ * Every enrolled fingerprint image for one beneficiary, oldest first.
+ * Returns [{ finger_position, image, quality_score, enrolled_at }].
+ */
+export const getBeneficiaryFingerprintImages = async (beneficiaryId) => {
+  const { data, error } = await db
+    .from('biometric_credentials')
+    .select('finger_position, template_data, quality_score, enrolled_at')
+    .eq('beneficiary_id', beneficiaryId)
+    .eq('status', 'ENROLLED')
+    .order('enrolled_at', { ascending: true });
+  if (error) throw error;
+
+  const out = [];
+  for (const row of data || []) {
+    const parsed = parseTemplateData(row.template_data);
+    if (!parsed) continue;
+    const image = await toDisplayableImage(parsed);
+    if (!image) continue;
+    out.push({
+      finger_position: row.finger_position || parsed.finger || null,
+      image,
+      quality_score: row.quality_score ?? null,
+      enrolled_at: row.enrolled_at || null,
+    });
+  }
+  return out;
+};
+
 // A stored scan may already be a real image (older rows), or the raw grayscale
 // frame the current SecuGen capture emits. Return a browser-displayable data URL.
 async function toDisplayableImage(parsed) {

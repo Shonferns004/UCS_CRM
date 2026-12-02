@@ -4,17 +4,24 @@ import 'package:flutter/material.dart';
 
 import '../../core/lucide_icons.dart';
 import '../../core/theme/app_colors.dart';
+import '../../core/theme/modal_animation.dart';
 import '../../services/registration_sync_service.dart';
 
-/// Runs a sync and shows live progress in a modal. Returns the final result,
-/// or null when the operator closed the dialog before anything ran.
+/// Runs a sync and shows live progress in a bottom sheet. The sheet cannot be
+/// dismissed (tap outside, drag or back) until the sync finishes.
 Future<SyncResult?> showSyncDialog(
   BuildContext context, {
   List<String>? onlyIds,
 }) {
-  return showDialog<SyncResult>(
+  return showModalBottomSheet<SyncResult>(
     context: context,
-    barrierDismissible: false,
+    isScrollControlled: true,
+    isDismissible: false,
+    enableDrag: false,
+    useSafeArea: true,
+    backgroundColor: Colors.transparent,
+    barrierColor: const Color(0x66111827),
+    sheetAnimationStyle: kSpringSheetStyle,
     builder: (_) => SyncDialog(onlyIds: onlyIds),
   );
 }
@@ -69,30 +76,63 @@ class _SyncDialogState extends State<SyncDialog> {
     final result = _result;
     return PopScope(
       canPop: !_running,
-      child: AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: Text(_running ? 'Syncing…' : _title(result)),
-        content: SizedBox(
-          width: 340,
-          child: _running ? _progressBody() : _resultBody(result),
-        ),
-        actions: _running
-            ? [
-                TextButton(
-                  onPressed: _cancelled
-                      ? null
-                      : () => setState(() => _cancelled = true),
-                  child: Text(
-                    _cancelled ? 'Stopping after this record…' : 'Cancel',
+      child: Material(
+        color: Colors.white,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+        clipBehavior: Clip.antiAlias,
+        child: SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 10, 20, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Center(
+                  child: Container(
+                    width: 38,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: AppColors.border,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
                   ),
                 ),
-              ]
-            : [
-                TextButton(
-                  onPressed: () => Navigator.of(context).pop(result),
-                  child: const Text('Done'),
+                const SizedBox(height: 16),
+                Text(
+                  _running ? 'Syncing…' : _title(result),
+                  style: const TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                _running ? _progressBody() : _resultBody(result),
+                const SizedBox(height: 18),
+                SizedBox(
+                  width: double.infinity,
+                  child: _running
+                      ? OutlinedButton(
+                          onPressed: _cancelled
+                              ? null
+                              : () => setState(() => _cancelled = true),
+                          child: Text(
+                            _cancelled
+                                ? 'Stopping after this record…'
+                                : 'Cancel sync',
+                          ),
+                        )
+                      : ElevatedButton(
+                          onPressed: () =>
+                              Navigator.of(context).pop(result),
+                          child: const Text('Done'),
+                        ),
                 ),
               ],
+            ),
+          ),
+        ),
       ),
     );
   }

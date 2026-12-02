@@ -1,15 +1,17 @@
 ﻿import 'dart:async';
+import 'package:flutter/cupertino.dart' show CupertinoActivityIndicator;
 import 'package:flutter/material.dart';
 import 'package:flutter_tabler_icons/flutter_tabler_icons.dart';
 import '../../core/lucide_icons.dart';
 import '../../core/theme/app_colors.dart';
-import '../../core/theme/app_text_styles.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/theme/modal_animation.dart';
 import '../../core/utils/photo_utils.dart';
 import '../../services/api_service.dart';
 import '../../services/fingerprint_service.dart';
 import '../../services/local_registration_store.dart';
 import '../beneficiaries/add_beneficiary_sheet.dart';
+import '../beneficiaries/edit_beneficiary_page.dart';
 import '../beneficiaries/operator_sheet.dart';
 import '../beneficiaries/pending_sync_page.dart';
 import '../beneficiaries/sync_dialog.dart';
@@ -31,19 +33,15 @@ class _HomePageState extends State<HomePage> {
   int? _registeredToday;
   int? _kitGivenToday;
   int _pendingCount = 0;
-  int _tabIndex = 0;
   List<Map<String, dynamic>> _todayList = const [];
+  RefreshIndicatorStatus? _refreshStatus;
 
   final ScrollController _homeScroll = ScrollController();
-  final ScrollController _profileScroll = ScrollController();
-  bool _tabBarCollapsed = false;
 
   @override
   void initState() {
     super.initState();
     FingerprintService.initialize();
-    _homeScroll.addListener(_syncTabBar);
-    _profileScroll.addListener(_syncTabBar);
     _loadData();
     _checkDevice();
     _deviceEventSub = FingerprintService.onEvent.listen((event) {
@@ -54,31 +52,9 @@ class _HomePageState extends State<HomePage> {
   @override
   void dispose() {
     _deviceEventSub?.cancel();
-    _homeScroll.removeListener(_syncTabBar);
     _homeScroll.dispose();
-    _profileScroll.removeListener(_syncTabBar);
-    _profileScroll.dispose();
     FingerprintService.dispose();
     super.dispose();
-  }
-
-  /// Shrinks the floating bar as soon as the visible tab is scrolled, and
-  /// restores it when that list is back at the top.
-  void _syncTabBar() {
-    final controller = _tabIndex == 0 ? _homeScroll : _profileScroll;
-    final collapsed = controller.hasClients && controller.offset > 24;
-    if (collapsed != _tabBarCollapsed) {
-      setState(() => _tabBarCollapsed = collapsed);
-    }
-  }
-
-  void _selectTab(int index) {
-    if (index == _tabIndex) return;
-    FocusScope.of(context).unfocus();
-    setState(() => _tabIndex = index);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _syncTabBar();
-    });
   }
 
   Future<void> _loadData() async {
@@ -148,15 +124,6 @@ class _HomePageState extends State<HomePage> {
 
   String get _name => (_volunteerData?['name'] ?? 'Volunteer').toString();
 
-  String get _roleLabel {
-    final role = (_volunteerData?['role'] ?? '').toString();
-    if (role.isEmpty || role == 'worker') return 'Operator';
-    return role
-        .split('_')
-        .map((w) => w.isEmpty ? w : '${w[0].toUpperCase()}${w.substring(1)}')
-        .join(' ');
-  }
-
   // Registration -> bottom sheet (stays on Home, no route push).
   Future<void> _openRegistration() async {
     await showAddBeneficiarySheet(context);
@@ -169,10 +136,99 @@ class _HomePageState extends State<HomePage> {
     if (mounted) await _loadData();
   }
 
+  /// Small sheet with the pending count and the "Sync Now" action. Shown when
+  /// the pending-sync card is tapped.
+  Future<void> _openSyncSheet() async {
+    final pending = _pendingCount;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.transparent,
+      barrierColor: const Color(0x66111827),
+      sheetAnimationStyle: kSpringSheetStyle,
+      builder: (ctx) => _SyncPromptSheet(
+        pending: pending,
+        onSync: () {
+          Navigator.of(ctx).pop();
+          _openSync();
+        },
+        onViewQueue: () {
+          Navigator.of(ctx).pop();
+          _openPending();
+        },
+      ),
+    );
+  }
+
   Future<void> _openPending() async {
     await Navigator.push(
       context,
       MaterialPageRoute(builder: (_) => const PendingSyncPage()),
+    );
+    if (mounted) await _loadData();
+  }
+
+  /// Opens the edit form in a modal sheet (not a page). Editing is the intent
+  /// when a row is tapped, so there is no swipe-to-give flow here.
+  Future<void> _openBeneficiary(Map<String, dynamic> member) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.transparent,
+      barrierColor: const Color(0x66111827),
+      sheetAnimationStyle: kSpringSheetStyle,
+      builder: (_) => FractionallySizedBox(
+        heightFactor: 0.94,
+        child: Container(
+          decoration: const BoxDecoration(
+            color: AppTheme.background,
+            borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 8, 20, 4),
+                child: Column(
+                  children: [
+                    Container(
+                      width: 38,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: AppColors.border,
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: const [
+                        Expanded(
+                          child: Text(
+                            'Edit Beneficiary',
+                            style: TextStyle(
+                              fontSize: 17,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.textPrimary,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: EditBeneficiaryPage(
+                  beneficiary: member,
+                  embedded: true,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
     if (mounted) await _loadData();
   }
@@ -226,23 +282,26 @@ class _HomePageState extends State<HomePage> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppTheme.background,
-      body: Stack(
-        children: [
-          Positioned.fill(
-            child: IndexedStack(
-              index: _tabIndex,
-              children: [
-                _homeTab(),
-                ProfilePage(
-                  bottomPadding: 132,
-                  scrollController: _profileScroll,
-                  onLogout: widget.onLogout,
-                ),
-              ],
-            ),
+      body: _homeTab(),
+    );
+  }
+
+  /// Opens the profile (and logout) from the profile card.
+  Future<void> _openProfile() async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => Scaffold(
+          backgroundColor: AppTheme.background,
+          appBar: AppBar(title: const Text('Profile')),
+          body: ProfilePage(
+            bottomPadding: 32,
+            onLogout: () {
+              Navigator.of(context).popUntil((route) => route.isFirst);
+              widget.onLogout();
+            },
           ),
-          _floatingTabBar(),
-        ],
+        ),
       ),
     );
   }
@@ -250,137 +309,426 @@ class _HomePageState extends State<HomePage> {
   Widget _homeTab() {
     return SafeArea(
       bottom: false,
-      child: RefreshIndicator(
-        onRefresh: () async {
-          await _loadData();
-          await _checkDevice();
-        },
-        child: ListView(
-          controller: _homeScroll,
-          physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.fromLTRB(24, 16, 24, 140),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            _header(),
-            const SizedBox(height: 20),
+            _heroCard(),
+            const SizedBox(height: 16),
 
-            // Registrations saved on the phone and not yet pushed.
-            if (_pendingCount > 0) ...[
-              _SyncCard(
-                pending: _pendingCount,
-                onSync: _openSync,
-                onOpen: _openPending,
-              ),
-              const SizedBox(height: 14),
-            ],
-
-            // Compact rounded actions.
-            if (_canAdd) ...[
-              _CompactAction(
-                color: AppColors.primaryBlue,
-                icon: LucideIcons.userPlus,
-                title: 'Beneficiary Registration',
-                subtitle: 'Add a new beneficiary',
-                onTap: _openRegistration,
-              ),
-              const SizedBox(height: 12),
-            ],
-            _CompactAction(
-              color: AppColors.addBeneficiaryText,
-              icon: LucideIcons.package,
-              title: 'Beneficiary Operator',
-              subtitle: 'Deliver materials',
-              onTap: _openDistribution,
+            // Always visible: pending registrations (or the all-synced state).
+            _SyncCard(
+              pending: _pendingCount,
+              onOpen: _openSyncSheet,
             ),
+            const SizedBox(height: 16),
 
-            if (_pendingCount > 0) ...[
-              const SizedBox(height: 12),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Icon(
-                    LucideIcons.alertTriangle,
-                    size: 15,
-                    color: AppColors.warning,
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      'Sync pehle karo — offline registrations fingerprint '
-                      'lookup me tab tak nahi milenge.',
-                      style: TextStyle(
-                        fontSize: 12,
-                        height: 1.4,
-                        color: AppColors.warning,
+            _sectionLabel('Quick actions'),
+            const SizedBox(height: 10),
+            _actionsRow(),
+
+            const SizedBox(height: 22),
+            _registeredTodayHeader(),
+            const SizedBox(height: 12),
+
+            // Only this list scrolls; everything above stays fixed.
+            Expanded(
+              child: Builder(
+                builder: (context) {
+                  final refreshing =
+                      _refreshStatus == RefreshIndicatorStatus.snap ||
+                          _refreshStatus == RefreshIndicatorStatus.refresh;
+                  return Stack(
+                    children: [
+                      // Apple-style pull space: a tinted strip that grows with
+                      // the drag (or stays open while refreshing) and carries a
+                      // Cupertino spinner.
+                      Positioned.fill(
+                        child: AnimatedBuilder(
+                          animation: _homeScroll,
+                          builder: (context, _) {
+                            final pull = _homeScroll.hasClients
+                                ? (-_homeScroll.offset).clamp(0.0, 150.0)
+                                : 0.0;
+                            final height = refreshing
+                                ? (pull > 64 ? pull : 64.0)
+                                : pull;
+                            if (height <= 0) return const SizedBox.shrink();
+                            final progress = (height / 80).clamp(0.0, 1.0);
+                            return Align(
+                              alignment: Alignment.topCenter,
+                              child: ShaderMask(
+                                blendMode: BlendMode.dstIn,
+                                shaderCallback: (rect) => const LinearGradient(
+                                  begin: Alignment.centerLeft,
+                                  end: Alignment.centerRight,
+                                  colors: [
+                                    Colors.transparent,
+                                    Colors.white,
+                                    Colors.white,
+                                    Colors.transparent,
+                                  ],
+                                  stops: [0.0, 0.08, 0.92, 1.0],
+                                ).createShader(rect),
+                                child: Container(
+                                  height: height,
+                                  width: double.infinity,
+                                  alignment: Alignment.center,
+                                  decoration: BoxDecoration(
+                                    gradient: LinearGradient(
+                                      begin: Alignment.topCenter,
+                                      end: Alignment.bottomCenter,
+                                      colors: [
+                                        AppTheme.background,
+                                        const Color(0xFFD6E4FF),
+                                        const Color(0xFFE9F1FF),
+                                        AppTheme.background,
+                                      ],
+                                      stops: const [0.0, 0.22, 0.7, 1.0],
+                                    ),
+                                  ),
+                                  child: Opacity(
+                                    opacity: progress,
+                                    child: const CupertinoActivityIndicator(
+                                      radius: 12,
+                                      color: AppColors.primaryBlue,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            );
+                          },
+                        ),
                       ),
-                    ),
-                  ),
-                ],
+                      // Keeps the space open while the data reloads.
+                      Positioned.fill(
+                        child: AnimatedPadding(
+                          duration: const Duration(milliseconds: 240),
+                          curve: Curves.easeOutCubic,
+                          padding: EdgeInsets.only(top: refreshing ? 64 : 0),
+                          child: RefreshIndicator.noSpinner(
+                            onRefresh: () async {
+                              await _loadData();
+                              await _checkDevice();
+                            },
+                            onStatusChange: (status) {
+                              if (!mounted) return;
+                              setState(() => _refreshStatus = status);
+                            },
+                            child: _registeredTodayList(),
+                          ),
+                        ),
+                      ),
+                      // Soft fade so rows dissolve under the header while
+                      // scrolling.
+                      Positioned(
+                        top: 0,
+                        left: 0,
+                        right: 0,
+                        child: AnimatedBuilder(
+                          animation: _homeScroll,
+                          builder: (context, _) {
+                            final show = _homeScroll.hasClients &&
+                                _homeScroll.offset > 4;
+                            return IgnorePointer(
+                              child: AnimatedOpacity(
+                                opacity: show ? 1 : 0,
+                                duration: const Duration(milliseconds: 180),
+                                child: Container(
+                                  height: 20,
+                                  decoration: BoxDecoration(
+                                    gradient: LinearGradient(
+                                      begin: Alignment.topCenter,
+                                      end: Alignment.bottomCenter,
+                                      colors: [
+                                        AppTheme.background,
+                                        AppTheme.background.withValues(
+                                          alpha: 0,
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                    ],
+                  );
+                },
               ),
-            ],
-
-            const SizedBox(height: 24),
-            _registeredTodaySection(),
+            ),
           ],
         ),
       ),
     );
   }
 
-  /// Today's registrations listed under the operator card. The count includes
-  /// records still waiting on the phone, so it matches the pill at the top.
-  Widget _registeredTodaySection() {
+  Widget _sectionLabel(String text) {
+    return Text(
+      text,
+      style: const TextStyle(
+        fontSize: 11.5,
+        fontWeight: FontWeight.w700,
+        letterSpacing: 0.6,
+        color: AppColors.pageLabel,
+      ),
+    );
+  }
+
+  /// Profile card: avatar + name on top, today's numbers in two tiles below.
+  /// Tapping the card opens the profile page (where logout lives).
+  Widget _heroCard() {
+    final registered =
+        _registeredToday == null ? '–' : '${_registeredToday! + _pendingCount}';
+    final kits = _kitGivenToday == null ? '–' : '$_kitGivenToday';
+
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: _openProfile,
+      child: Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: AppColors.surface,
+          borderRadius: BorderRadius.circular(20),
+        ),
+        child: Column(
+          children: [
+            Row(
+              children: [
+                Container(
+                  width: 46,
+                  height: 46,
+                  alignment: Alignment.center,
+                  decoration: const BoxDecoration(
+                    color: AppColors.primaryBlueSoft,
+                    shape: BoxShape.circle,
+                  ),
+                  child: Text(
+                    _name.isEmpty ? '?' : _name[0].toUpperCase(),
+                    style: const TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.primaryBlue,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    _name.toUpperCase(),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 17,
+                      height: 1.25,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 0.2,
+                      color: AppColors.textPrimary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            Row(
+              children: [
+                Expanded(
+                  child: _statTile(
+                    LucideIcons.userCheck,
+                    'Registered today',
+                    registered,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: _statTile(
+                    TablerIcons.package,
+                    'Kits given',
+                    kits,
+                    onTap: _openMyDistributions,
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _statTile(
+    IconData icon,
+    String label,
+    String value, {
+    VoidCallback? onTap,
+  }) {
+    final tile = Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: AppColors.primaryBlueSoft,
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(icon, size: 14, color: AppColors.primaryBlue),
+              const Spacer(),
+              Text(
+                value,
+                style: const TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w800,
+                  color: AppColors.addBeneficiaryText,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontSize: 10,
+              fontWeight: FontWeight.w600,
+              color: AppColors.textSecondary,
+            ),
+          ),
+        ],
+      ),
+    );
+
+    if (onTap == null) return tile;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: tile,
+    );
+  }
+
+  Widget _actionsRow() {
+    return Row(
+      children: [
+        if (_canAdd) ...[
+          Expanded(
+            child: _ActionPill(
+              icon: LucideIcons.userPlus,
+              label: 'Register',
+              background: AppColors.primaryBlueSoft,
+              foreground: AppColors.primaryBlue,
+              onTap: _openRegistration,
+            ),
+          ),
+          const SizedBox(width: 10),
+        ],
+        Expanded(
+          child: _ActionPill(
+            icon: LucideIcons.package,
+            label: 'Distribution',
+            background: AppColors.successGreenSoft,
+            foreground: AppColors.successGreen,
+            onTap: _openDistribution,
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// Header row with the live count. Stays fixed at the top of the list.
+  Widget _registeredTodayHeader() {
     final count =
         _registeredToday == null ? null : _registeredToday! + _pendingCount;
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+    return Row(
       children: [
-        Row(
-          children: [
-            const Expanded(
-              child: Text('Registered Today', style: AppTextStyles.sectionTitle),
+        const Expanded(
+          child: Text(
+            'Registered Today',
+            style: TextStyle(
+              fontSize: 17,
+              fontWeight: FontWeight.w700,
+              color: AppColors.textPrimary,
             ),
-            if (count != null)
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(
-                  color: AppColors.primaryBlueSoft,
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: Text(
-                  '$count',
-                  style: const TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.primaryBlue,
-                  ),
-                ),
-              ),
-          ],
+          ),
         ),
-        const SizedBox(height: 12),
+        if (count != null)
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            decoration: BoxDecoration(
+              color: AppColors.primaryBlueSoft,
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: Text(
+              '$count',
+              style: const TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: AppColors.primaryBlue,
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  /// The only scrollable part of the home tab.
+  Widget _registeredTodayList() {
+    return ListView(
+      controller: _homeScroll,
+      physics: const BouncingScrollPhysics(
+        parent: AlwaysScrollableScrollPhysics(),
+      ),
+      padding: const EdgeInsets.only(bottom: 140),
+      children: [
         if (_todayList.isEmpty)
           Container(
             width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 22),
             decoration: BoxDecoration(
               color: AppColors.surfaceSoft,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: AppColors.border),
+              borderRadius: BorderRadius.circular(18),
             ),
-            child: Text(
-              _pendingCount > 0
-                  ? 'Sync karte hi aaj ki registrations yahan dikhengi.'
-                  : 'Aaj abhi koi registration nahi hui.',
-              style: const TextStyle(
-                fontSize: 12.5,
-                color: AppColors.textSecondary,
-              ),
+            child: Column(
+              children: [
+                Container(
+                  width: 42,
+                  height: 42,
+                  decoration: const BoxDecoration(
+                    color: AppColors.surface,
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(
+                    LucideIcons.userCircle,
+                    size: 20,
+                    color: AppColors.textTertiary,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  _pendingCount > 0
+                      ? 'Sync karte hi aaj ki registrations yahan dikhengi.'
+                      : 'Aaj abhi koi registration nahi hui.',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+              ],
             ),
           )
         else
-          ..._todayList.map(_todayTile),
+          ..._todayList.asMap().entries.map(
+                (entry) => _StaggerIn(
+                  index: entry.key,
+                  child: _todayTile(entry.value),
+                ),
+              ),
       ],
     );
   }
@@ -389,7 +737,6 @@ class _HomePageState extends State<HomePage> {
     final rawName = member['full_name']?.toString().trim() ?? '';
     final name = rawName.isEmpty ? 'Name not filled' : rawName;
     final mobile = member['mobile']?.toString().trim() ?? '';
-    final code = member['beneficiary_code']?.toString().trim() ?? '';
     final photo = member['photo']?.toString();
 
     final ImageProvider? avatar = isInlinePhoto(photo)
@@ -400,110 +747,77 @@ class _HomePageState extends State<HomePage> {
 
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       decoration: BoxDecoration(
         color: AppColors.surface,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppColors.border),
-      ),
-      child: Row(
-        children: [
-          CircleAvatar(
-            radius: 18,
-            backgroundColor: AppColors.primaryBlueSoft,
-            backgroundImage: avatar,
-            child: avatar != null
-                ? null
-                : Text(
-                    name[0].toUpperCase(),
-                    style: const TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.primaryBlue,
-                    ),
-                  ),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x0A111827),
+            blurRadius: 12,
+            offset: Offset(0, 4),
+            spreadRadius: -6,
           ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w600,
-                    color: AppColors.textPrimary,
-                  ),
-                ),
-                if (mobile.isNotEmpty)
-                  Text(
-                    mobile,
-                    style: const TextStyle(
-                      fontSize: 11.5,
-                      color: AppColors.textSecondary,
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          if (code.isNotEmpty)
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-              decoration: BoxDecoration(
-                color: AppColors.surfaceSoft,
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Text(
-                code,
-                style: const TextStyle(
-                  fontSize: 10.5,
-                  fontWeight: FontWeight.w600,
-                  color: AppColors.textSecondary,
-                ),
-              ),
-            ),
         ],
       ),
-    );
-  }
-
-  /// Floating icon bar. Shrinks as soon as the home list is scrolled and
-  /// restores at the top. No labels, no active "pill" — only the icon is
-  /// highlighted.
-  Widget _floatingTabBar() {
-    final collapsed = _tabBarCollapsed;
-    return Positioned(
-      left: 0,
-      right: 0,
-      bottom: 14,
-      child: SafeArea(
-        top: false,
-        child: Center(
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 260),
-            curve: Curves.easeOutCubic,
-            width: collapsed ? 148 : 196,
-            height: collapsed ? 48 : 60,
-            padding: const EdgeInsets.symmetric(horizontal: 6),
-            decoration: BoxDecoration(
-              color: AppColors.surface,
-              borderRadius: BorderRadius.circular(32),
-              border: Border.all(color: AppColors.border),
-              boxShadow: const [
-                BoxShadow(
-                  color: Color(0x1A111827),
-                  blurRadius: 24,
-                  offset: Offset(0, 8),
-                ),
-              ],
-            ),
+      child: Material(
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(16),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () => _openBeneficiary(member),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
             child: Row(
               children: [
-                _tabItem(0, TablerIcons.home, collapsed),
-                _tabItem(1, TablerIcons.user, collapsed),
+                CircleAvatar(
+                  radius: 20,
+                  backgroundColor: AppColors.primaryBlueSoft,
+                  backgroundImage: avatar,
+                  child: avatar != null
+                      ? null
+                      : Text(
+                          name[0].toUpperCase(),
+                          style: const TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.primaryBlue,
+                          ),
+                        ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.textPrimary,
+                        ),
+                      ),
+                      const SizedBox(height: 1),
+                      Text(
+                        mobile.isNotEmpty ? mobile : 'No mobile number',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          color: AppColors.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 4),
+                const Icon(
+                  LucideIcons.chevronRight,
+                  size: 16,
+                  color: AppColors.textTertiary,
+                ),
               ],
             ),
           ),
@@ -512,175 +826,110 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  Widget _tabItem(int index, IconData icon, bool collapsed) {
-    final selected = _tabIndex == index;
-    return Expanded(
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: () => _selectTab(index),
-        child: Center(
-          child: AnimatedScale(
-            duration: const Duration(milliseconds: 220),
-            curve: Curves.easeOutCubic,
-            scale: selected ? 1.12 : 1,
-            child: Icon(
-              icon,
-              size: collapsed ? 21 : 24,
-              color: selected ? AppColors.primaryBlue : AppColors.textTertiary,
-            ),
-          ),
-        ),
-      ),
+}
+
+/// Fades + slides a row in, delayed by its index for a staggered entrance.
+class _StaggerIn extends StatefulWidget {
+  final int index;
+  final Widget child;
+
+  const _StaggerIn({required this.index, required this.child});
+
+  @override
+  State<_StaggerIn> createState() => _StaggerInState();
+}
+
+class _StaggerInState extends State<_StaggerIn>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+  late final Animation<double> _fade;
+  late final Animation<Offset> _slide;
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 380),
     );
+    final curve = CurvedAnimation(
+      parent: _controller,
+      curve: Curves.easeOutCubic,
+    );
+    _fade = curve;
+    _slide = Tween<Offset>(
+      begin: const Offset(0, 0.18),
+      end: Offset.zero,
+    ).animate(curve);
+
+    _timer = Timer(Duration(milliseconds: 45 * widget.index), () {
+      if (mounted) _controller.forward();
+    });
   }
 
-  Widget _header() {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text('Namaste 🙏', style: AppTextStyles.pageSubtitle),
-              const SizedBox(height: 2),
-              Text(_name, style: AppTextStyles.pageTitle),
-              const SizedBox(height: 2),
-              Text(
-                _roleLabel,
-                style: const TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w600,
-                  color: AppColors.primaryBlue,
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(width: 12),
-        _kitsPill(),
-      ],
-    );
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _controller.dispose();
+    super.dispose();
   }
 
-  /// Kits handed out today, in the corner where the profile avatar used to be.
-  Widget _kitsPill() {
-    return Material(
-      color: AppColors.successGreenSoft,
-      borderRadius: BorderRadius.circular(20),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(20),
-        onTap: _openMyDistributions,
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: AppColors.statDonationsBorder),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Icon(
-                TablerIcons.package,
-                size: 15,
-                color: AppColors.successGreen,
-              ),
-              const SizedBox(width: 6),
-              Text(
-                '${_kitGivenToday ?? '–'}',
-                style: const TextStyle(
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w700,
-                  color: AppColors.successGreen,
-                ),
-              ),
-              const SizedBox(width: 3),
-              const Text(
-                'kits',
-                style: TextStyle(
-                  fontSize: 10.5,
-                  fontWeight: FontWeight.w600,
-                  color: AppColors.successGreen,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
+  @override
+  Widget build(BuildContext context) {
+    return FadeTransition(
+      opacity: _fade,
+      child: SlideTransition(position: _slide, child: widget.child),
     );
   }
 }
 
-class _CompactAction extends StatelessWidget {
-  final Color color;
+class _ActionPill extends StatelessWidget {
   final IconData icon;
-  final String title;
-  final String subtitle;
+  final String label;
+  final Color background;
+  final Color foreground;
   final VoidCallback onTap;
 
-  const _CompactAction({
-    required this.color,
+  const _ActionPill({
     required this.icon,
-    required this.title,
-    required this.subtitle,
+    required this.label,
+    required this.background,
+    required this.foreground,
     required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: color,
-      borderRadius: BorderRadius.circular(20),
-      clipBehavior: Clip.antiAlias,
+      color: background,
+      borderRadius: BorderRadius.circular(14),
       child: InkWell(
+        borderRadius: BorderRadius.circular(14),
         onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        child: Container(
+          height: 65,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
           child: Row(
             children: [
-              Container(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(
-                  color: Colors.white.withAlpha(46),
-                  borderRadius: BorderRadius.circular(13),
-                ),
-                child: Icon(icon, color: Colors.white, size: 20),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w700,
-                        color: Colors.white,
-                      ),
-                    ),
-                    const SizedBox(height: 1),
-                    Text(
-                      subtitle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        color: Colors.white.withAlpha(215),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+              Icon(icon, size: 18, color: foreground),
               const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    color: foreground,
+                  ),
+                ),
+              ),
               Icon(
                 LucideIcons.chevronRight,
-                color: Colors.white.withAlpha(200),
-                size: 18,
+                size: 14,
+                color: foreground.withValues(alpha: 0.6),
               ),
             ],
           ),
@@ -690,90 +939,207 @@ class _CompactAction extends StatelessWidget {
   }
 }
 
-/// Yellow reminder that this phone still holds registrations. Tapping the
-/// card opens the queue; the button pushes everything now.
+/// Reminder card. Shows pending records (or the all-synced state) and opens
+/// the sync sheet when tapped.
 class _SyncCard extends StatelessWidget {
   final int pending;
-  final VoidCallback onSync;
   final VoidCallback onOpen;
 
   const _SyncCard({
     required this.pending,
-    required this.onSync,
     required this.onOpen,
   });
 
   @override
   Widget build(BuildContext context) {
+    final hasPending = pending > 0;
+    final bg = hasPending ? const Color(0xFFFFF7E6) : AppColors.successGreenSoft;
+    final iconBg =
+        hasPending ? const Color(0xFFFFEBC7) : const Color(0xFFE2F5ED);
+    final iconColor =
+        hasPending ? AppColors.warning : AppColors.successGreen;
+
     return Material(
-      color: const Color(0xFFFFF7E6),
-      borderRadius: AppTheme.radiusCard,
+      color: bg,
+      borderRadius: BorderRadius.circular(18),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onOpen,
-        child: Container(
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            borderRadius: AppTheme.radiusCard,
-            border: Border.all(color: const Color(0xFFF3E3C1)),
-          ),
+        child: Padding(
+          padding: const EdgeInsets.all(14),
           child: Row(
             children: [
               Container(
-                width: 44,
-                height: 44,
+                width: 40,
+                height: 40,
                 decoration: BoxDecoration(
-                  color: const Color(0xFFFFEBC7),
-                  borderRadius: BorderRadius.circular(14),
+                  color: iconBg,
+                  borderRadius: BorderRadius.circular(12),
                 ),
-                child: const Icon(
-                  LucideIcons.refreshCw,
-                  size: 21,
-                  color: AppColors.warning,
+                child: Icon(
+                  hasPending ? LucideIcons.refreshCw : LucideIcons.checkCircle,
+                  size: 19,
+                  color: iconColor,
                 ),
               ),
-              const SizedBox(width: 14),
+              const SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Pending Sync · $pending',
+                      hasPending ? 'Pending Sync · $pending' : 'All synced',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
-                        fontSize: 15.5,
+                        fontSize: 15,
                         fontWeight: FontWeight.w700,
                         color: AppColors.textPrimary,
                       ),
                     ),
                     const SizedBox(height: 2),
-                    const Text(
-                      'Registrations phone pe saved hain',
-                      style: TextStyle(
-                        fontSize: 12.5,
+                    Text(
+                      hasPending
+                          ? 'Registrations phone pe saved hain'
+                          : 'Koi pending registration nahi hai',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 12,
                         color: AppColors.textSecondary,
                       ),
                     ),
                   ],
                 ),
               ),
-              const SizedBox(width: 10),
-              FilledButton(
-                onPressed: onSync,
-                style: FilledButton.styleFrom(
-                  backgroundColor: AppColors.warning,
-                  foregroundColor: Colors.white,
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                  minimumSize: const Size(0, 40),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
+              const SizedBox(width: 8),
+              const Icon(
+                LucideIcons.chevronRight,
+                size: 16,
+                color: AppColors.textTertiary,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Sheet opened from the sync card. Holds the "Sync Now" action (or the
+/// all-synced state when there is nothing left to push).
+class _SyncPromptSheet extends StatelessWidget {
+  final int pending;
+  final VoidCallback onSync;
+  final VoidCallback onViewQueue;
+
+  const _SyncPromptSheet({
+    required this.pending,
+    required this.onSync,
+    required this.onViewQueue,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final hasPending = pending > 0;
+    return Material(
+      color: Colors.white,
+      borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+      clipBehavior: Clip.antiAlias,
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 10, 20, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: 38,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: AppColors.border,
+                    borderRadius: BorderRadius.circular(2),
                   ),
                 ),
-                child: const Text(
-                  'Sync Now',
-                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
-                ),
               ),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  Container(
+                    width: 44,
+                    height: 44,
+                    decoration: BoxDecoration(
+                      color: hasPending
+                          ? const Color(0xFFFFEBC7)
+                          : const Color(0xFFE2F5ED),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Icon(
+                      hasPending
+                          ? LucideIcons.refreshCw
+                          : LucideIcons.checkCircle,
+                      size: 21,
+                      color: hasPending
+                          ? AppColors.warning
+                          : AppColors.successGreen,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          hasPending ? 'Pending Sync · $pending' : 'All synced',
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.textPrimary,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          hasPending
+                              ? 'Registrations phone pe saved hain. Server pe bhejne ke liye sync karo.'
+                              : 'Sab registrations server pe pahunch gayi hain.',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            height: 1.4,
+                            color: AppColors.textSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 18),
+              if (hasPending) ...[
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton.icon(
+                    onPressed: onSync,
+                    icon: const Icon(LucideIcons.refreshCw, size: 17),
+                    label: const Text('Sync Now'),
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Center(
+                  child: TextButton(
+                    onPressed: onViewQueue,
+                    child: const Text('View pending records'),
+                  ),
+                ),
+              ] else
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton(
+                    onPressed: () => Navigator.of(context).pop(),
+                    child: const Text('Done'),
+                  ),
+                ),
             ],
           ),
         ),

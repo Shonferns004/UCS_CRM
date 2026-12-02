@@ -1,36 +1,51 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../../core/lucide_icons.dart';
 import '../../core/theme/app_colors.dart';
+import '../../core/theme/modal_animation.dart';
 import '../auth/operator_setup_page.dart';
 import 'fingerprint_lookup_page.dart';
 
-/// Opens the distribution flow (operator setup → fingerprint lookup) as a
-/// bottom sheet, matching the registration sheet instead of pushing a page.
+/// Opens the distribution flow. Setup stays in a bottom sheet; once the setup
+/// is done the fingerprint lookup opens as a full page.
 Future<void> showOperatorSheet(
   BuildContext context, {
   required String name,
   required String setupStamp,
   required bool setupDone,
-}) {
-  return showModalBottomSheet<void>(
+}) async {
+  if (setupDone) {
+    await _openLookup(context, name);
+    return;
+  }
+
+  final completed = await showModalBottomSheet<bool>(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
     showDragHandle: false,
     backgroundColor: Colors.transparent,
     barrierColor: const Color(0x66111827),
-    sheetAnimationStyle: const AnimationStyle(
-      duration: Duration(milliseconds: 460),
-      curve: Curves.easeOutCubic,
-      reverseDuration: Duration(milliseconds: 240),
-      reverseCurve: Curves.easeInCubic,
-    ),
+    sheetAnimationStyle: kSpringSheetStyle,
     builder: (_) => _OperatorSheet(
       name: name,
       setupStamp: setupStamp,
-      setupDone: setupDone,
+    ),
+  );
+
+  if (completed == true && context.mounted) {
+    await _openLookup(context, name);
+  }
+}
+
+Future<void> _openLookup(BuildContext context, String name) {
+  return Navigator.push(
+    context,
+    MaterialPageRoute(
+      builder: (_) => FingerprintLookupPage(
+        name: name,
+        canAdd: false,
+      ),
     ),
   );
 }
@@ -38,12 +53,10 @@ Future<void> showOperatorSheet(
 class _OperatorSheet extends StatefulWidget {
   final String name;
   final String setupStamp;
-  final bool setupDone;
 
   const _OperatorSheet({
     required this.name,
     required this.setupStamp,
-    required this.setupDone,
   });
 
   @override
@@ -51,23 +64,17 @@ class _OperatorSheet extends StatefulWidget {
 }
 
 class _OperatorSheetState extends State<_OperatorSheet> {
-  late bool _ready = widget.setupDone;
-
   Future<void> _completeSetup() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('operator_setup_stamp', widget.setupStamp);
     if (!mounted) return;
-    setState(() => _ready = true);
+    Navigator.of(context).pop(true);
   }
 
   @override
   Widget build(BuildContext context) {
     final keyboard = MediaQuery.viewInsetsOf(context).bottom;
-    final screenHeight = MediaQuery.sizeOf(context).height;
-    final maxHeight = screenHeight * 0.86;
-    // The setup form is short, so the sheet hugs its content. The fingerprint
-    // reader needs room for the scan circle, so it gets a fixed height.
-    final lookupHeight = (screenHeight * 0.68).clamp(400.0, 540.0);
+    final maxHeight = MediaQuery.sizeOf(context).height * 0.86;
 
     return AnimatedPadding(
       duration: const Duration(milliseconds: 180),
@@ -75,30 +82,13 @@ class _OperatorSheetState extends State<_OperatorSheet> {
       padding: EdgeInsets.only(bottom: keyboard),
       child: ConstrainedBox(
         constraints: BoxConstraints(maxHeight: maxHeight),
-        child: AnimatedSize(
-          duration: const Duration(milliseconds: 260),
-          curve: Curves.easeOutCubic,
-          alignment: Alignment.bottomCenter,
-          child: _ready
-              ? SizedBox(
-                  height: lookupHeight,
-                  child: _surface(
-                    context,
-                    FingerprintLookupPage(
-                      name: widget.name,
-                      canAdd: false,
-                      embedded: true,
-                    ),
-                  ),
-                )
-              : _surface(
-                  context,
-                  OperatorSetupPage(
-                    canGoBack: true,
-                    embedded: true,
-                    onComplete: _completeSetup,
-                  ),
-                ),
+        child: _surface(
+          context,
+          OperatorSetupPage(
+            canGoBack: true,
+            embedded: true,
+            onComplete: _completeSetup,
+          ),
         ),
       ),
     );
@@ -146,8 +136,8 @@ class _OperatorSheetState extends State<_OperatorSheet> {
           ),
           const SizedBox(height: 10),
           Row(
-            children: [
-              const Expanded(
+            children: const [
+              Expanded(
                 child: Text(
                   'Beneficiary Operator',
                   style: TextStyle(
@@ -156,11 +146,6 @@ class _OperatorSheetState extends State<_OperatorSheet> {
                     color: AppColors.textPrimary,
                   ),
                 ),
-              ),
-              IconButton(
-                onPressed: () => Navigator.of(context).maybePop(),
-                tooltip: 'Close',
-                icon: const Icon(LucideIcons.x, size: 20),
               ),
             ],
           ),

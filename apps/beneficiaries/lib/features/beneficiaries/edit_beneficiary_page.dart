@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:dropdown_button2/dropdown_button2.dart';
+import 'package:dropdown_search/dropdown_search.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:image/image.dart' as img;
@@ -9,9 +9,9 @@ import 'package:image/image.dart' as img;
 import '../../core/lucide_icons.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/theme/modal_animation.dart';
 import '../../core/widgets/app_skeleton.dart';
 import '../../core/widgets/app_snackbar.dart';
-import '../../core/widgets/section_header.dart';
 import '../../core/utils/photo_utils.dart';
 import '../../services/api_service.dart';
 import 'camera_capture_page.dart';
@@ -45,7 +45,14 @@ enum _DocType { aadhaar, udid, disability }
 class EditBeneficiaryPage extends StatefulWidget {
   final Map<String, dynamic> beneficiary;
 
-  const EditBeneficiaryPage({super.key, required this.beneficiary});
+  /// True when hosted inside a bottom sheet: no AppBar, no identity card.
+  final bool embedded;
+
+  const EditBeneficiaryPage({
+    super.key,
+    required this.beneficiary,
+    this.embedded = false,
+  });
 
   @override
   State<EditBeneficiaryPage> createState() => _EditBeneficiaryPageState();
@@ -56,7 +63,7 @@ class _EditBeneficiaryPageState extends State<EditBeneficiaryPage> {
   final _fullNameController = TextEditingController();
   final _mobileController = TextEditingController();
   final _occupationController = TextEditingController();
-  final _neededController = TextEditingController();
+  final _certNoController = TextEditingController();
   final _locationController = TextEditingController();
   final _cityController = TextEditingController();
   final _stateController = TextEditingController();
@@ -89,9 +96,11 @@ class _EditBeneficiaryPageState extends State<EditBeneficiaryPage> {
     _PendingDoc(type: _DocType.disability, label: 'Disability Certificate'),
   ];
 
-  // Finger positions already enrolled, and their human labels.
+  // Finger positions already enrolled.
   final List<String> _enrolledFingers = [];
-  final List<String> _enrolledFingerLabels = [];
+
+  /// Every enrolled fingerprint image (data URLs) for this record.
+  final List<Map<String, dynamic>> _fingerprintImages = [];
 
   static const String _docAadhaar = 'aadhaar_card';
   static const String _docUdid = 'udid_card';
@@ -176,36 +185,73 @@ class _EditBeneficiaryPageState extends State<EditBeneficiaryPage> {
   @override
   void initState() {
     super.initState();
-    final b = widget.beneficiary;
-    _fullNameController.text = b['full_name']?.toString() ?? '';
-    _mobileController.text = b['mobile']?.toString() ?? '';
-    _occupationController.text = b['occupation']?.toString() ?? '';
-    _neededController.text = b['needed']?.toString() ?? '';
-    _locationController.text = b['address_line_1']?.toString() ?? '';
-    _cityController.text = b['city']?.toString() ?? '';
-    _stateController.text = b['state']?.toString() ?? '';
-    _pincodeController.text = b['pincode']?.toString() ?? '';
-    _aadhaarController.text = b['aadhaar_number']?.toString() ?? '';
-    _photo = b['photo']?.toString();
-    _gender = _normalize(_genders, b['gender']);
-    _beneficiaryType = _normalize(_beneficiaryTypes, b['beneficiary_type']);
-    _dob = _parseDob(b['date_of_birth']?.toString());
-    if (_dob != null) {
-      _dobController.text = _formatDob(_dob!);
+    _applyRecord(widget.beneficiary);
+    _loadNgos();
+    _loadExistingFiles();
+    _prefillArea();
+    _loadFullRecord();
+  }
+
+  /// Fills the form from a beneficiary map. Used both with the (possibly
+  /// partial) row passed in and with the full record fetched from the server.
+  void _applyRecord(Map<String, dynamic> b) {
+    void setText(TextEditingController c, Object? v) {
+      final s = v?.toString();
+      if (s != null && s.isNotEmpty) c.text = s;
     }
-    _selectedNgoId = b['ngo_id']?.toString();
+
+    setText(_fullNameController, b['full_name']);
+    setText(_mobileController, b['mobile']);
+    setText(_occupationController, b['occupation']);
+    setText(_certNoController, b['certificate_number']);
+    setText(_locationController, b['address_line_1']);
+    setText(_cityController, b['city']);
+    setText(_stateController, b['state']);
+    setText(_pincodeController, b['pincode']);
+    setText(_aadhaarController, b['aadhaar_number']);
+
+    final photo = b['photo']?.toString();
+    if (photo != null && photo.isNotEmpty) _photo = photo;
+
+    _gender = _normalize(_genders, b['gender']) ?? _gender;
+    _beneficiaryType =
+        _normalize(_beneficiaryTypes, b['beneficiary_type']) ?? _beneficiaryType;
+
+    final dob = _parseDob(b['date_of_birth']?.toString());
+    if (dob != null) {
+      _dob = dob;
+      _dobController.text = _formatDob(dob);
+    }
+
+    final ngo = b['ngo_id']?.toString();
+    if (ngo != null && ngo.isNotEmpty) _selectedNgoId = ngo;
+
     final list = b['disabilities'];
     if (list is List && list.isNotEmpty) {
       final d = list.first;
       if (d is Map) {
-        _disabilityType = _normalize(_disabilityTypes, d['disability_type']);
+        _disabilityType =
+            _normalize(_disabilityTypes, d['disability_type']) ??
+                _disabilityType;
         final pct = d['disability_percentage'];
         if (pct != null) _disabilityPctController.text = pct.toString();
       }
     }
-    _loadNgos();
-    _loadExistingFiles();
-    _prefillArea();
+  }
+
+  /// The list row can be partial, so pull the full record to show every field
+  /// that was filled during registration.
+  Future<void> _loadFullRecord() async {
+    final id = widget.beneficiary['id']?.toString() ?? '';
+    if (id.isEmpty) return;
+    try {
+      final result = await ApiService.get('/beneficiaries/$id');
+      final data = result['data'] is Map ? result['data'] : result;
+      if (data is! Map || !mounted) return;
+      setState(() => _applyRecord(Map<String, dynamic>.from(data)));
+    } catch (_) {
+      // Keep whatever the row already had.
+    }
   }
 
   /// City/state come from the operator's own area (their Operator Details
@@ -234,7 +280,7 @@ class _EditBeneficiaryPageState extends State<EditBeneficiaryPage> {
     _fullNameController.dispose();
     _mobileController.dispose();
     _occupationController.dispose();
-    _neededController.dispose();
+    _certNoController.dispose();
     _locationController.dispose();
     _cityController.dispose();
     _stateController.dispose();
@@ -306,13 +352,6 @@ class _EditBeneficiaryPageState extends State<EditBeneficiaryPage> {
               .whereType<Map>()
               .map((e) => e['finger_position']?.toString() ?? '')
               .where((e) => e.isNotEmpty));
-        _enrolledFingerLabels
-          ..clear()
-          ..addAll(fingers
-              .whereType<Map>()
-              .map((e) => e['finger_position']?.toString() ?? '')
-              .where((e) => e.isNotEmpty)
-              .map(_fingerLabel));
         _loadingFiles = false;
       });
     } catch (e) {
@@ -322,6 +361,29 @@ class _EditBeneficiaryPageState extends State<EditBeneficiaryPage> {
             e.toString().replaceFirst('Exception: ', '');
         _loadingFiles = false;
       });
+    }
+    _loadFingerprintImages(id);
+  }
+
+  /// All enrolled fingerprint images from the server.
+  Future<void> _loadFingerprintImages(Object id) async {
+    try {
+      final res = await ApiService.get('/beneficiaries/$id/fingerprint-images');
+      final images = res['images'];
+      if (images is! List || !mounted) return;
+      setState(() {
+        _fingerprintImages
+          ..clear()
+          ..addAll(
+            images
+                .whereType<Map>()
+                .map((e) => Map<String, dynamic>.from(e))
+                .where((e) =>
+                    (e['image']?.toString().isNotEmpty ?? false)),
+          );
+      });
+    } catch (_) {
+      // No images is fine — the record may have no fingerprints yet.
     }
   }
 
@@ -591,8 +653,8 @@ class _EditBeneficiaryPageState extends State<EditBeneficiaryPage> {
     if (_aadhaarController.text.trim().isNotEmpty) {
       body['aadhaar_number'] = _aadhaarController.text.trim();
     }
-    if (_neededController.text.trim().isNotEmpty) {
-      body['needed'] = _neededController.text.trim();
+    if (_certNoController.text.trim().isNotEmpty) {
+      body['certificate_number'] = _certNoController.text.trim();
     }
     if (_selectedNgoId != null) body['ngo_id'] = _selectedNgoId;
     final disabilityPct = int.tryParse(_disabilityPctController.text.trim());
@@ -689,26 +751,99 @@ class _EditBeneficiaryPageState extends State<EditBeneficiaryPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: AppTheme.background,
-      appBar: AppBar(title: const Text('Complete Record')),
-      body: Form(
-        key: _formKey,
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(24, 8, 24, 32),
+    final embedded = widget.embedded;
+    // Same flat field style as the registration sheet: filled soft fields,
+    // no outlines at rest, one blue focus ring.
+    final cleanTheme = Theme.of(context).copyWith(
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: const Color(0xFFF5F6F8),
+        contentPadding:
+            const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+        labelStyle: const TextStyle(
+          fontSize: 13,
+          color: AppColors.textSecondary,
+        ),
+        floatingLabelStyle: const TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.w600,
+          color: AppColors.primaryBlue,
+        ),
+        hintStyle: const TextStyle(
+          fontSize: 13,
+          color: AppColors.textTertiary,
+        ),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: BorderSide.none,
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: BorderSide.none,
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: BorderSide.none,
+        ),
+        errorBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(color: AppColors.error, width: 1.2),
+        ),
+        focusedErrorBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(color: AppColors.error, width: 1.4),
+        ),
+      ),
+    );
+    return Theme(
+      data: cleanTheme,
+      child: Scaffold(
+        backgroundColor: embedded ? Colors.transparent : AppTheme.background,
+        appBar: embedded
+            ? null
+            : AppBar(title: const Text('Complete Record')),
+        body: Column(
           children: [
-            _identityCard(),
-            const SizedBox(height: 20),
-            const SectionHeader(title: 'Personal Information'),
-            const SizedBox(height: 16),
-            TextFormField(
-              controller: _fullNameController,
-              decoration: const InputDecoration(labelText: 'Full Name *'),
-              textCapitalization: TextCapitalization.words,
-              enabled: !_loading,
-              validator: (v) => (v == null || v.trim().isEmpty)
-                  ? 'Full name is required'
-                  : null,
+            Expanded(
+              child: Form(
+                key: _formKey,
+                child: ListView(
+                  padding: EdgeInsets.fromLTRB(
+                    embedded ? 20 : 24,
+                    embedded ? 12 : 8,
+                    embedded ? 20 : 24,
+                    24,
+                  ),
+                  children: [
+                    _identityRow(),
+                    const SizedBox(height: 18),
+                    DropdownSearch<String>(
+                      selectedItem: _ngoIdSet().contains(_selectedNgoId)
+                          ? _selectedNgoId
+                          : null,
+                      items: _ngoIdItems(),
+                      itemAsString: _ngoName,
+                      dropdownDecoratorProps: const DropDownDecoratorProps(
+                        dropdownSearchDecoration:
+                            InputDecoration(labelText: 'NGO *'),
+                      ),
+                      popupProps: _stringSheet('Select NGO'),
+                      enabled: !_loading,
+                      onChanged: (value) =>
+                          setState(() => _selectedNgoId = value),
+                      validator: (value) =>
+                          value == null ? 'Please select an NGO' : null,
+                    ),
+                    const SizedBox(height: 16),
+                    TextFormField(
+                      controller: _fullNameController,
+                      decoration:
+                          const InputDecoration(labelText: 'Full Name *'),
+                      textCapitalization: TextCapitalization.words,
+                      enabled: !_loading,
+                      validator: (v) => (v == null || v.trim().isEmpty)
+                          ? 'Full name is required'
+                          : null,
             ),
             const SizedBox(height: 16),
             TextFormField(
@@ -722,29 +857,16 @@ class _EditBeneficiaryPageState extends State<EditBeneficiaryPage> {
             // Stacks on narrow phones so neither field gets squeezed.
             LayoutBuilder(
               builder: (context, box) {
-                final genderField = DropdownButtonFormField2<String>(
-                  valueListenable: ValueNotifier<String?>(_gender),
-                  decoration: const InputDecoration(labelText: 'Gender'),
-                  isExpanded: true,
-                  items: _genderItems()
-                      .map((g) =>
-                          DropdownItem<String>(value: g, child: Text(g)))
-                      .toList(),
-                  onChanged: _loading ? null : (v) => setState(() => _gender = v),
-                  buttonStyleData: const FormFieldButtonStyleData(
-                    height: 52,
-                    padding: EdgeInsets.only(left: 16, right: 8),
+                final genderField = DropdownSearch<String>(
+                  selectedItem: _gender,
+                  items: _genderItems(),
+                  dropdownDecoratorProps: const DropDownDecoratorProps(
+                    dropdownSearchDecoration:
+                        InputDecoration(labelText: 'Gender'),
                   ),
-                  iconStyleData: const IconStyleData(iconSize: 20),
-                  dropdownStyleData: const DropdownStyleData(
-                    maxHeight: 220,
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.all(Radius.circular(12)),
-                    ),
-                  ),
-                  menuItemStyleData: const MenuItemStyleData(
-                    padding: EdgeInsets.symmetric(horizontal: 12),
-                  ),
+                  popupProps: _stringSheet('Select gender'),
+                  enabled: !_loading,
+                  onChanged: (value) => setState(() => _gender = value),
                 );
                 final dobField = GestureDetector(
                   onTap: _loading ? null : _pickDob,
@@ -779,32 +901,17 @@ class _EditBeneficiaryPageState extends State<EditBeneficiaryPage> {
               },
             ),
             const SizedBox(height: 16),
-            DropdownButtonFormField2<String>(
-              valueListenable: ValueNotifier<String?>(_beneficiaryType),
-              decoration: const InputDecoration(labelText: 'Beneficiary Type'),
-              isExpanded: true,
-              items: _beneficiaryTypeItems()
-                  .map((t) => DropdownItem<String>(
-                        value: t,
-                        child: Text(t, overflow: TextOverflow.ellipsis),
-                      ))
-                  .toList(),
-              onChanged:
-                  _loading ? null : (v) => setState(() => _beneficiaryType = v),
-              buttonStyleData: const FormFieldButtonStyleData(
-                height: 52,
-                padding: EdgeInsets.only(left: 16, right: 8),
+            DropdownSearch<String>(
+              selectedItem: _beneficiaryType,
+              items: _beneficiaryTypeItems(),
+              dropdownDecoratorProps: const DropDownDecoratorProps(
+                dropdownSearchDecoration:
+                    InputDecoration(labelText: 'Beneficiary Type'),
               ),
-              iconStyleData: const IconStyleData(iconSize: 20),
-              dropdownStyleData: const DropdownStyleData(
-                maxHeight: 280,
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.all(Radius.circular(12)),
-                ),
-              ),
-              menuItemStyleData: const MenuItemStyleData(
-                padding: EdgeInsets.symmetric(horizontal: 12),
-              ),
+              popupProps: _stringSheet('Select beneficiary type'),
+              enabled: !_loading,
+              onChanged: (value) =>
+                  setState(() => _beneficiaryType = value),
             ),
             const SizedBox(height: 16),
             TextFormField(
@@ -826,10 +933,24 @@ class _EditBeneficiaryPageState extends State<EditBeneficiaryPage> {
             ),
             const SizedBox(height: 16),
             TextFormField(
+              controller: _certNoController,
+              decoration: const InputDecoration(
+                labelText: 'UDID / Certificate No.',
+              ),
+              textCapitalization: TextCapitalization.characters,
+              enabled: !_loading,
+            ),
+            const SizedBox(height: 16),
+            TextFormField(
               controller: _locationController,
-              decoration: const InputDecoration(labelText: 'Location'),
-              textCapitalization: TextCapitalization.words,
-              maxLines: 2,
+              decoration: const InputDecoration(
+                labelText: 'Location / Description',
+                hintText: 'House, street, landmark…',
+                alignLabelWithHint: true,
+              ),
+              textCapitalization: TextCapitalization.sentences,
+              minLines: 3,
+              maxLines: 5,
               enabled: !_loading,
             ),
             const SizedBox(height: 16),
@@ -863,198 +984,188 @@ class _EditBeneficiaryPageState extends State<EditBeneficiaryPage> {
               maxLength: 6,
               enabled: !_loading,
             ),
-            const SizedBox(height: 16),
-            TextFormField(
-              controller: _neededController,
-              decoration: const InputDecoration(
-                labelText: 'Needed',
-                hintText: 'What does the beneficiary need?',
-              ),
-              textCapitalization: TextCapitalization.sentences,
-              maxLines: 2,
-              enabled: !_loading,
-            ),
-            const SizedBox(height: 16),
-            DropdownButtonFormField2<String>(
-              valueListenable: ValueNotifier<String?>(
-                _ngoIdSet().contains(_selectedNgoId) ? _selectedNgoId : null,
-              ),
-              decoration: const InputDecoration(labelText: 'NGO *'),
-              hint: const Text('Select NGO'),
-              items: _ngoItems(),
-              isExpanded: true,
-              onChanged: _loading ? null : (v) => setState(() => _selectedNgoId = v),
-              validator: (v) => v == null ? 'Please select an NGO' : null,
-              buttonStyleData: const FormFieldButtonStyleData(
-                height: 52,
-                padding: EdgeInsets.only(left: 16, right: 8),
-              ),
-              iconStyleData: const IconStyleData(iconSize: 20),
-              dropdownStyleData: const DropdownStyleData(
-                maxHeight: 240,
-                padding: EdgeInsets.symmetric(vertical: 4),
-              ),
-              menuItemStyleData: const MenuItemStyleData(
-                padding: EdgeInsets.symmetric(horizontal: 12),
-              ),
-            ),
-            const SizedBox(height: 24),
+            const SizedBox(height: 22),
 
             // Disability — optional, because an imported record may legitimately
             // not have it yet and the operator may be here for another reason.
-            DropdownButtonFormField2<String>(
-              valueListenable: ValueNotifier<String?>(_disabilityType),
-              decoration: const InputDecoration(
-                labelText: 'Disability Type',
-                helperText: 'Fill in if known',
-              ),
-              hint: const Text('Select disability type'),
-              items: _disabilityItems()
-                  .map((t) => DropdownItem<String>(
-                        value: t,
-                        child: Text(t, overflow: TextOverflow.ellipsis),
-                      ))
-                  .toList(),
-              isExpanded: true,
-              onChanged:
-                  _loading ? null : (v) => setState(() => _disabilityType = v),
-              buttonStyleData: const FormFieldButtonStyleData(
-                height: 52,
-                padding: EdgeInsets.only(left: 16, right: 8),
-              ),
-              iconStyleData: const IconStyleData(iconSize: 20),
-              dropdownStyleData: const DropdownStyleData(
-                maxHeight: 260,
-                padding: EdgeInsets.symmetric(vertical: 4),
-              ),
-              menuItemStyleData: const MenuItemStyleData(
-                padding: EdgeInsets.symmetric(horizontal: 12),
-              ),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  flex: 3,
+                  child: DropdownSearch<String>(
+                    selectedItem: _disabilityType,
+                    items: _disabilityItems(),
+                    dropdownDecoratorProps: const DropDownDecoratorProps(
+                      dropdownSearchDecoration:
+                          InputDecoration(labelText: 'Disability Type'),
+                    ),
+                    popupProps: _stringSheet('Select disability type'),
+                    enabled: !_loading,
+                    onChanged: (value) =>
+                        setState(() => _disabilityType = value),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  flex: 2,
+                  child: TextFormField(
+                    controller: _disabilityPctController,
+                    decoration: const InputDecoration(
+                      labelText: 'Percentage (%)',
+                      counterText: '',
+                    ),
+                    keyboardType: TextInputType.number,
+                    maxLength: 3,
+                    enabled: !_loading,
+                    validator: (v) {
+                      final raw = (v ?? '').trim();
+                      if (raw.isEmpty) return null;
+                      final n = int.tryParse(raw);
+                      if (n == null || n < 1 || n > 100) {
+                        return 'Enter 1-100';
+                      }
+                      return null;
+                    },
+                  ),
+                ),
+              ],
             ),
-            const SizedBox(height: 16),
-            TextFormField(
-              controller: _disabilityPctController,
-              decoration: const InputDecoration(
-                labelText: 'Disability Percentage (%)',
-                helperText: 'Fill in if known',
-                counterText: '',
-              ),
-              keyboardType: TextInputType.number,
-              maxLength: 3,
-              enabled: !_loading,
-              validator: (v) {
-                final raw = (v ?? '').trim();
-                if (raw.isEmpty) return null;
-                final n = int.tryParse(raw);
-                if (n == null || n < 1 || n > 100) {
-                  return 'Enter a percentage between 1-100';
-                }
-                return null;
-              },
-            ),
-            const SizedBox(height: 28),
-
-            // Photo
-            const SectionHeader(title: 'Photo'),
-            const SizedBox(height: 16),
-            _photoSection(),
-            const SizedBox(height: 28),
+            const SizedBox(height: 22),
 
             // Documents
-            const SectionHeader(title: 'Documents'),
-            const SizedBox(height: 16),
             ..._documentsSection(),
-            const SizedBox(height: 28),
+            const SizedBox(height: 22),
 
             // Fingerprints
-            const SectionHeader(title: 'Fingerprints'),
-            const SizedBox(height: 6),
-            const Text(
-              'Scan anything not already on file. Saved as you scan.',
-              style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
-            ),
-            const SizedBox(height: 16),
             _fingerprintsSection(),
-            const SizedBox(height: 28),
-
-            SizedBox(
-              child: ElevatedButton.icon(
-                onPressed: _loading ? null : _submit,
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.primaryBlueSoft,
-                  foregroundColor: AppColors.addBeneficiaryText,
-                  disabledBackgroundColor:
-                      AppColors.primaryBlueSoft.withValues(alpha: 0.5),
-                  disabledForegroundColor:
-                      AppColors.addBeneficiaryText.withValues(alpha: 0.5),
-                ),
-                icon: _loading
-                    ? const SkeletonBox(
-                        width: 16,
-                        height: 16,
-                        borderRadius: 5,
-                        baseColor: Color(0x262563EB),
-                        shineColor: Color(0xFF2563EB),
-                      )
-                    : const Icon(Icons.save_outlined, size: 18),
-                label: Text(_loading ? 'Saving...' : 'Save Record'),
-              ),
-            ),
+          ],
+        ),
+      ),
+      ),
+            _saveBar(),
           ],
         ),
       ),
     );
   }
 
-  Widget _identityCard() {
-    final code = _code;
+  /// Plain identity strip (no card container): photo avatar, name and code.
+  Widget _identityRow() {
+    final has = _photo != null && _photo!.isNotEmpty;
     final name = _fullNameController.text.trim();
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: AppTheme.radiusCard,
-        boxShadow: AppTheme.cardShadow,
-      ),
-      child: Row(
-        children: [
-          CircleAvatar(
-            radius: 24,
-            backgroundColor: AppColors.primaryBlueSoft,
-            child: Text(
-              name.isNotEmpty ? name[0].toUpperCase() : '?',
-              style: const TextStyle(
-                fontSize: 19,
-                fontWeight: FontWeight.w700,
-                color: AppColors.primaryBlue,
-              ),
-            ),
-          ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  name.isEmpty ? 'Name not filled' : name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 15.5,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.textPrimary,
+    final code = _code;
+    return Row(
+      children: [
+        GestureDetector(
+          onTap: _loading ? null : _pickPhoto,
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              Container(
+                width: 64,
+                height: 64,
+                padding: const EdgeInsets.all(2),
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: AppColors.primaryBlueSoft,
+                  border: Border.all(
+                    color: AppColors.statMembersBorder,
+                    width: 1.5,
                   ),
                 ),
-                const SizedBox(height: 3),
-                Text(
-                  code.isEmpty ? 'No beneficiary code' : code,
-                  style: const TextStyle(
-                      fontSize: 12.5, color: AppColors.textSecondary),
+                child: ClipOval(child: _photoPreview(size: 60)),
+              ),
+              Positioned(
+                right: -2,
+                bottom: -2,
+                child: Container(
+                  width: 24,
+                  height: 24,
+                  decoration: BoxDecoration(
+                    color: AppColors.primaryBlue,
+                    shape: BoxShape.circle,
+                    border: Border.all(color: Colors.white, width: 2),
+                  ),
+                  child: const Icon(
+                    LucideIcons.camera,
+                    size: 12,
+                    color: Colors.white,
+                  ),
                 ),
-              ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(width: 14),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                name.isEmpty ? 'Name not filled' : name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.textPrimary,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                code.isEmpty ? 'No beneficiary code' : code,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 12,
+                  color: AppColors.textSecondary,
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(width: 8),
+        TextButton(
+          onPressed: _loading ? null : _pickPhoto,
+          style: TextButton.styleFrom(
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            minimumSize: const Size(0, 34),
+            backgroundColor: AppColors.primaryBlueSoft,
+            foregroundColor: AppColors.addBeneficiaryText,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(10),
             ),
           ),
-        ],
+          child: Text(
+            has ? 'Change' : 'Add photo',
+            style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// Sticky footer so Save stays visible while the form scrolls.
+  Widget _saveBar() {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
+      color: AppColors.background,
+      child: SizedBox(
+        width: double.infinity,
+        child: ElevatedButton.icon(
+          onPressed: _loading ? null : _submit,
+          icon: _loading
+              ? const SkeletonBox(
+                  width: 16,
+                  height: 16,
+                  borderRadius: 5,
+                  baseColor: Colors.white24,
+                  shineColor: Colors.white,
+                )
+              : const Icon(Icons.save_outlined, size: 18),
+          label: Text(_loading ? 'Saving...' : 'Save Record'),
+        ),
       ),
     );
   }
@@ -1093,79 +1204,26 @@ class _EditBeneficiaryPageState extends State<EditBeneficiaryPage> {
     }
   }
 
-  Widget _photoSection() {
-    final has = _photo != null && _photo!.isNotEmpty;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(14),
-              child: has
-                  ? Image.memory(
-                      dataUrlBytes(_photo!),
-                      width: 64,
-                      height: 64,
-                      fit: BoxFit.cover,
-                      gaplessPlayback: true,
-                      errorBuilder: (_, _, _) => const PhotoPlaceholder(),
-                    )
-                  : const PhotoPlaceholder(),
-            ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'Photo',
-                    style: TextStyle(
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.textPrimary,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    has ? 'Attached to this record' : 'No photo on file',
-                    style: const TextStyle(
-                        fontSize: 11, color: AppColors.textSecondary),
-                  ),
-                  const SizedBox(height: 8),
-                  OutlinedButton.icon(
-                    onPressed: _loading || _photoBusy ? null : _pickPhoto,
-                    style: OutlinedButton.styleFrom(
-                      minimumSize: const Size(0, 36),
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                    ),
-                    icon: _photoBusy
-                        ? const SkeletonBox(
-                            width: 14,
-                            height: 14,
-                            borderRadius: 7,
-                            baseColor: Color(0x262563EB),
-                            shineColor: Color(0xFF2563EB),
-                          )
-                        : Icon(
-                            has ? LucideIcons.camera : LucideIcons.userCircle,
-                            size: 15,
-                            color: AppColors.primaryBlue,
-                          ),
-                    label: Text(
-                      has ? 'Replace photo' : 'Add photo',
-                      style: const TextStyle(fontSize: 12.5),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ],
+  /// Handles both inline data URLs and server URLs for the stored photo.
+  Widget _photoPreview({double size = 64}) {
+    final photo = _photo;
+    if (photo == null || photo.isEmpty) return PhotoPlaceholder(size: size);
+    if (isInlinePhoto(photo)) {
+      return Image.memory(
+        dataUrlBytes(photo),
+        width: size,
+        height: size,
+        fit: BoxFit.cover,
+        gaplessPlayback: true,
+        errorBuilder: (_, _, _) => PhotoPlaceholder(size: size),
+      );
+    }
+    return Image.network(
+      resolveMediaUrl(photo),
+      width: size,
+      height: size,
+      fit: BoxFit.cover,
+      errorBuilder: (_, _, _) => PhotoPlaceholder(size: size),
     );
   }
 
@@ -1286,74 +1344,275 @@ class _EditBeneficiaryPageState extends State<EditBeneficiaryPage> {
     if (_loadingFiles) {
       return const SkeletonCardRows(rows: 1, leadingSize: 32, leadingRadius: 8);
     }
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        if (_enrolledFingerLabels.isNotEmpty) ...[
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: _enrolledFingerLabels
-                .map((f) => Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 10, vertical: 6),
-                      decoration: BoxDecoration(
-                        color: AppColors.successGreenSoft,
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(LucideIcons.checkCircle,
-                              size: 13, color: AppColors.successGreen),
-                          const SizedBox(width: 6),
-                          Text(
-                            f,
-                            style: const TextStyle(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w600,
-                              color: AppColors.successGreen,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ))
-                .toList(),
-          ),
-          const SizedBox(height: 12),
+    if (_code.isEmpty) {
+      return const Text(
+        'This record has no beneficiary code, so fingerprints cannot be '
+        'enrolled against it yet.',
+        style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
+      );
+    }
+
+    final shown = _fingerprintImages.take(3).toList();
+    final leftOut = kFingerPositions
+        .where((f) => !_enrolledFingers.contains(f))
+        .toList();
+
+    return SizedBox(
+      height: 92,
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        physics: const BouncingScrollPhysics(),
+        children: [
+          for (final f in shown) ...[
+            _fingerCircle(f),
+            const SizedBox(width: 14),
+          ],
+          _addFingerCircle(leftOut),
         ],
-        if (_code.isEmpty)
-          const Text(
-            'This record has no beneficiary code, so fingerprints cannot be '
-            'enrolled against it yet.',
-            style: TextStyle(fontSize: 12, color: AppColors.textSecondary),
-          )
-        else
-          FingerprintEnrollPanel(
-            beneficiaryCode: _code,
-            beneficiaryName: _fullNameController.text.trim(),
-            alreadyEnrolledFingers: _enrolledFingers,
+      ),
+    );
+  }
+
+  Widget _fingerCircle(Map<String, dynamic> f) {
+    final image = f['image']?.toString() ?? '';
+    final label = _fingerLabel(f['finger_position']?.toString() ?? '');
+    return Column(
+      children: [
+        Container(
+          width: 62,
+          height: 62,
+          decoration: const BoxDecoration(
+            shape: BoxShape.circle,
+            color: AppColors.primaryBlueSoft,
           ),
+          child: ClipOval(
+            child: Image.memory(
+              dataUrlBytes(image),
+              fit: BoxFit.cover,
+              gaplessPlayback: true,
+              errorBuilder: (_, _, _) => const Icon(
+                LucideIcons.fingerprint,
+                size: 24,
+                color: AppColors.textTertiary,
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 6),
+        SizedBox(
+          width: 68,
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              fontSize: 10,
+              fontWeight: FontWeight.w600,
+              color: AppColors.textSecondary,
+            ),
+          ),
+        ),
       ],
+    );
+  }
+
+  Widget _addFingerCircle(List<String> leftOut) {
+    final enabled = leftOut.isNotEmpty;
+    return GestureDetector(
+      onTap: enabled ? () => _pickFingerToAdd(leftOut) : null,
+      child: Column(
+        children: [
+          Container(
+            width: 62,
+            height: 62,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: enabled
+                  ? AppColors.primaryBlueSoft
+                  : const Color(0xFFF1F3F6),
+            ),
+            child: Icon(
+              LucideIcons.userPlus,
+              size: 22,
+              color:
+                  enabled ? AppColors.primaryBlue : AppColors.textTertiary,
+            ),
+          ),
+          const SizedBox(height: 6),
+          const SizedBox(
+            width: 68,
+            child: Text(
+              'Add',
+              maxLines: 1,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 10,
+                fontWeight: FontWeight.w600,
+                color: AppColors.textSecondary,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _pickFingerToAdd(List<String> leftOut) async {
+    final finger = await showModalBottomSheet<String>(
+      context: context,
+      useSafeArea: true,
+      backgroundColor: Colors.transparent,
+      sheetAnimationStyle: kSpringSheetStyle,
+      builder: (ctx) => Material(
+        color: Colors.white,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+        clipBehavior: Clip.antiAlias,
+        child: SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 10, 20, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Center(
+                  child: Container(
+                    width: 38,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: AppColors.border,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                const Text(
+                  'Add fingerprint',
+                  style: TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                const Text(
+                  'Choose a finger to scan',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                ...leftOut.map(
+                  (f) => ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: Container(
+                      width: 38,
+                      height: 38,
+                      decoration: const BoxDecoration(
+                        color: AppColors.primaryBlueSoft,
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(
+                        LucideIcons.fingerprint,
+                        size: 18,
+                        color: AppColors.primaryBlue,
+                      ),
+                    ),
+                    title: Text(
+                      _fingerLabel(f),
+                      style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.textPrimary,
+                      ),
+                    ),
+                    trailing: const Icon(
+                      LucideIcons.chevronRight,
+                      size: 16,
+                      color: AppColors.textTertiary,
+                    ),
+                    onTap: () => Navigator.of(ctx).pop(f),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+
+    if (finger != null && mounted) {
+      await _captureFinger(finger);
+    }
+  }
+
+  Future<void> _captureFinger(String finger) async {
+    final id = widget.beneficiary['id'];
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (pageCtx) => Scaffold(
+          backgroundColor: AppColors.background,
+          appBar: AppBar(
+            title: Text('Scan ${_fingerLabel(finger)}'),
+          ),
+          body: SafeArea(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+              child: FingerprintEnrollPanel(
+                beneficiaryCode: _code,
+                beneficiaryName: _fullNameController.text.trim(),
+                alreadyEnrolledFingers: _enrolledFingers,
+                initialFinger: finger,
+                hidePicker: true,
+                onEnrolled: () {
+                  if (!_enrolledFingers.contains(finger)) {
+                    _enrolledFingers.add(finger);
+                  }
+                  Navigator.of(pageCtx).pop();
+                  if (id != null) _loadFingerprintImages(id);
+                },
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 
   // ---- NGO dropdown -------------------------------------------------------
 
-  List<DropdownItem<String>> _ngoItems() {
-    final seen = <String, String>{};
+  /// Clean, searchable bottom-sheet picker used by every dropdown (same as
+  /// the registration sheet).
+  PopupProps<String> _stringSheet(String title) {
+    return PopupProps<String>.modalBottomSheet(
+      showSearchBox: true,
+      title: Text(title),
+      searchFieldProps: const TextFieldProps(
+        decoration: InputDecoration(hintText: 'Search'),
+      ),
+      constraints: BoxConstraints(
+        maxHeight: MediaQuery.sizeOf(context).height * 0.6,
+      ),
+    );
+  }
+
+  List<String> _ngoIdItems() {
+    final ids = <String>[];
     for (final n in _ngos) {
       final id = n['id']?.toString() ?? '';
-      if (id.isEmpty) continue;
-      seen.putIfAbsent(id, () => n['name']?.toString() ?? 'NGO');
+      if (id.isNotEmpty && !ids.contains(id)) ids.add(id);
     }
-    return [
-      for (final e in seen.entries)
-        DropdownItem<String>(
-          value: e.key,
-          child: Text(e.value, overflow: TextOverflow.ellipsis),
-        ),
-    ];
+    return ids;
+  }
+
+  String _ngoName(String id) {
+    for (final n in _ngos) {
+      if (n['id']?.toString() == id) return n['name']?.toString() ?? 'NGO';
+    }
+    return id;
   }
 
   Set<String> _ngoIdSet() {
