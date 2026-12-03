@@ -45,6 +45,30 @@ export interface OpenwaStation {
   login_id?: string | null;
 }
 
+export interface OpenwaWorker {
+  id: string;
+  name?: string | null;
+  login_id?: string | null;
+  department?: string | null;
+  team?: string | null;
+  ngo_id?: string | null;
+}
+
+export interface OpenwaAccess {
+  numberId: string;
+  ngoId: string | null;
+  department: string;
+  mode: 'single' | 'multiple' | 'team' | 'all' | '';
+  teams: string[];
+  workers: Array<{
+    id: string;
+    name?: string | null;
+    loginId?: string | null;
+    department?: string | null;
+    ngoId?: string | null;
+  }>;
+}
+
 /** One station a WhatsApp number serves. A number can serve several. */
 export interface MyAssignmentStation {
   ngoId: string;
@@ -83,6 +107,8 @@ export const openwaAssignmentsApi = {
       ngos: OpenwaNgo[];
       stations: OpenwaStation[];
       teams: OpenwaTeam[];
+      workers: OpenwaWorker[];
+      departments: string[];
     }>,
 
   list: () =>
@@ -107,6 +133,29 @@ export const openwaAssignmentsApi = {
       method: 'PUT',
       body: JSON.stringify(payload),
     }) as Promise<{ assignments: OpenwaAssignment[] }>,
+
+  // Department-wise access: FRO single/multiple/team, or another department's
+  // single/multiple/all-member allocation.
+  access: (sessionId: string) =>
+    api(`/openwa-assignments/${encodeURIComponent(sessionId)}/access`, {
+      cache: 'no-store',
+    }) as Promise<{ access: OpenwaAccess }>,
+
+  replaceAccess: (
+    sessionId: string,
+    payload: {
+      sessionName?: string;
+      department: string;
+      mode: 'single' | 'multiple' | 'team' | 'all';
+      ngoId?: string;
+      workerIds?: string[];
+      teams?: string[];
+    },
+  ) =>
+    api(`/openwa-assignments/${encodeURIComponent(sessionId)}/access`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }) as Promise<{ success: boolean; access: OpenwaAccess }>,
 
   unassign: (sessionId: string) =>
     api(`/openwa-assignments/${encodeURIComponent(sessionId)}`, {

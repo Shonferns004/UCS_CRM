@@ -32,6 +32,7 @@ import ChatNavBadge from '../../components/chat/ChatNavBadge'
 import SidebarFooter from '../../components/admin-sidebar/SidebarFooter'
 import SevakPanel from '../sevak-library/SevakPanel'
 import SuperAdminTicketSection from '../../components/SuperAdminTicketSection'
+import StationWhatsApp from '../fro/pages/StationWhatsApp'
 
 const NAV = [
   { id:'overview',   path:'/hr/overview',   label:'Overview',    icon:LayoutDashboard, eyebrow:'Dashboard',   sub:'Your team at a glance' },
@@ -44,6 +45,7 @@ const NAV = [
   { id:'quizzes',    path:'/hr/quizzes',     label:'Quizzes',     icon:BookOpenCheck, eyebrow:'Recruitment',  sub:'AI-marked candidate quiz results' },
   { id:'tickets',    path:'/hr/tickets',     label:'Tickets',     icon:Ticket, eyebrow:'Corrections', sub:'Attendance correction tickets' },
   { id:'chat',       path:'/hr/chat',        label:'UCS Chat',  icon:MessageCircle, eyebrow:'Team', sub:'Company announcements — read only' },
+  { id:'whatsapp',   path:'/hr/whatsapp',    label:'WhatsApp',  icon:MessageCircle, eyebrow:'Inbox', sub:'Assigned WhatsApp numbers' },
 ]
 
 const hrSettingsViews = [
@@ -270,6 +272,7 @@ export default function HRPanel() {
         <Route path="tickets" element={<Tickets />} />
         <Route path="to-super-admin" element={<SuperAdminTicketSection panel="hr" />} />
         <Route path="chat" element={<ChatWorkspace />} />
+        <Route path="whatsapp" element={<StationWhatsApp />} />
         <Route path="library" element={<SevakPanel />} />
         <Route path="settings" element={<SettingsRoute />} />
         <Route path="*" element={<Navigate to="overview" replace />} />

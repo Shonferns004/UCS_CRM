@@ -65,6 +65,7 @@ import {
   type OpenwaNgo,
   type OpenwaStation,
   type OpenwaTeam,
+  type OpenwaWorker,
 } from '../services/crmAssignments';
 import { normalizePhoneText } from '../utils/phone';
 import { isComposingKey } from '../utils/composition';
@@ -290,10 +291,14 @@ export function Sessions() {
     ngos: OpenwaNgo[];
     stations: OpenwaStation[];
     teams: OpenwaTeam[];
+    workers: OpenwaWorker[];
+    departments: string[];
   }>({
     ngos: [],
     stations: [],
     teams: [],
+    workers: [],
+    departments: [],
   });
   const [assignments, setAssignments] = useState<Record<string, OpenwaAssignment[]>>({});
   const [createNgo, setCreateNgo] = useState('');
@@ -301,6 +306,9 @@ export function Sessions() {
   const [assignTarget, setAssignTarget] = useState<Session | null>(null);
   const [assignNgo, setAssignNgo] = useState('');
   const [assignTeams, setAssignTeams] = useState<string[]>([]);
+  const [assignDepartment, setAssignDepartment] = useState('FRO');
+  const [assignMode, setAssignMode] = useState<'single' | 'multiple' | 'team' | 'all'>('team');
+  const [assignWorkerIds, setAssignWorkerIds] = useState<string[]>([]);
   const [assignSaving, setAssignSaving] = useState(false);
   const [cloneSource, setCloneSource] = useState('');
   const [cloneSaving, setCloneSaving] = useState(false);
@@ -336,6 +344,8 @@ export function Sessions() {
         ngos: data.ngos || [],
         stations: data.stations || [],
         teams: data.teams || [],
+        workers: data.workers || [],
+        departments: data.departments || [],
       });
       setAssignMetaStatus('ready');
     } catch {
@@ -920,7 +930,72 @@ export function Sessions() {
     setAssignTeams([
       ...new Set(list.filter((row) => row.ngo_id === ngoId).flatMap((row) => row.teams || [])),
     ]);
+    setAssignDepartment('FRO');
+    setAssignMode('team');
+    setAssignWorkerIds([]);
     if (assignMetaStatus !== 'ready') void loadAssignMeta();
+    void openwaAssignmentsApi
+      .access(session.id)
+      .then(({ access }) => {
+        if (!access) return;
+        const department = access.department || 'FRO';
+        setAssignDepartment(department);
+        setAssignMode(
+          (access.mode || (department === 'FRO' ? 'team' : 'single')) as
+            | 'single'
+            | 'multiple'
+            | 'team'
+            | 'all',
+        );
+        if (access.ngoId) setAssignNgo(access.ngoId);
+        setAssignTeams(access.teams || []);
+        setAssignWorkerIds(access.workers?.map((worker) => worker.id) || []);
+      })
+      .catch(() => {
+        /* Keep the team editor usable when access metadata is unavailable. */
+      });
+  };
+
+  const saveAccess = async () => {
+    if (!assignTarget || !assignDepartment) return;
+    if (assignDepartment === 'FRO' && !assignNgo) {
+      toast.error('Select an NGO', 'FRO access belongs to one NGO.');
+      return;
+    }
+    if (assignMode !== 'team' && assignMode !== 'all' && assignWorkerIds.length === 0) {
+      toast.error('Select at least one member');
+      return;
+    }
+    setAssignSaving(true);
+    try {
+      const result = await openwaAssignmentsApi.replaceAccess(assignTarget.id, {
+        sessionName: assignTarget.name,
+        department: assignDepartment,
+        mode: assignMode,
+        ngoId: assignDepartment === 'FRO' ? assignNgo : undefined,
+        workerIds: assignWorkerIds,
+        teams: assignMode === 'team' ? assignTeams : [],
+      });
+      await reloadAssignments();
+      const saved = result?.access;
+      const count =
+        saved?.mode === 'team'
+          ? `${saved.teams.length} team${saved.teams.length === 1 ? '' : 's'}`
+          : saved?.mode === 'all'
+            ? 'all members'
+            : `${saved?.workers.length || assignWorkerIds.length} member${
+                (saved?.workers.length || assignWorkerIds.length) === 1 ? '' : 's'
+              }`;
+      toast.success(
+        'Access saved',
+        `${assignDepartment}${assignDepartment === 'FRO' ? ` · ${assignMode}` : ''} · ${count}`,
+      );
+      setAssignTarget(null);
+    } catch (err) {
+      toast.error('Could not save access', err instanceof Error ? err.message : undefined);
+    } finally {
+      setAssignSaving(false);
+    }
   };
 
   // Switching the NGO in the dialog loads that NGO's saved teams, so one number can
@@ -1174,6 +1249,13 @@ export function Sessions() {
         ),
       }));
   }, [assignments, assignTarget?.id]);
+
+  // Members offered for the selected department (FRO included).
+  const assignDepartmentWorkers = assignMeta.workers.filter(
+    (worker) =>
+      String(worker.department || '').trim().toUpperCase() ===
+      assignDepartment.trim().toUpperCase(),
+  );
 
   const pairingPhoneInvalid = pairingPhoneRefused(phoneNumber);
 
@@ -2032,7 +2114,7 @@ export function Sessions() {
         <Modal
           open
           onClose={() => setAssignTarget(null)}
-          title={`Assign teams · ${assignTarget.name}`}
+          title={`Assign access · ${assignTarget.name}`}
           className="assign-modal"
           closeLabel={t('common.close')}
           footer={
@@ -2042,37 +2124,98 @@ export function Sessions() {
               </button>
               <button
                 className="btn-primary"
-                onClick={() => void saveAssignment()}
-                disabled={assignSaving || !assignNgo}
+                onClick={() => void saveAccess()}
+                disabled={
+                  assignSaving ||
+                  (assignDepartment === 'FRO' && !assignNgo) ||
+                  (assignMode !== 'team' && assignMode !== 'all' && assignWorkerIds.length === 0)
+                }
               >
-                {assignSaving ? <Loader2 size={16} className="animate-spin" /> : 'Save assignments'}
+                {assignSaving ? <Loader2 size={16} className="animate-spin" /> : 'Save access'}
               </button>
             </>
           }
         >
           <div className="assign-ngo-row">
-            <span className="assign-ngo-label">NGO</span>
+            <span className="assign-ngo-label">Department</span>
             <select
               className="assign-ngo-select"
-              value={assignNgo}
-              onChange={(event) => selectAssignNgo(event.target.value)}
+              value={assignDepartment}
+              onChange={(event) => {
+                const department = event.target.value;
+                setAssignDepartment(department);
+                setAssignMode(department === 'FRO' ? 'team' : 'single');
+                setAssignWorkerIds([]);
+                setAssignTeams([]);
+                if (department !== 'FRO') setAssignNgo('');
+              }}
               disabled={assignSaving}
             >
-              <option value="" disabled>
-                Select NGO…
-              </option>
-              {assignNgo && !assignMeta.ngos.some((ngo) => ngo.id === assignNgo) && (
-                <option value={assignNgo}>
-                  {(assignments[assignTarget.id] || [])[0]?.ngo_name || 'Current NGO'}
-                </option>
-              )}
-              {assignMeta.ngos.map((ngo) => (
-                <option key={ngo.id} value={ngo.id}>
-                  {ngo.name || ngo.code || ngo.id}
-                </option>
-              ))}
+              <option value="FRO">FRO</option>
+              {[...new Set(assignMeta.departments)]
+                .filter((department) => String(department).toUpperCase() !== 'FRO')
+                .map((department) => (
+                  <option key={department} value={department}>
+                    {department}
+                  </option>
+                ))}
             </select>
           </div>
+
+          <div className="assign-ngo-row">
+            <span className="assign-ngo-label">Mode</span>
+            <select
+              className="assign-ngo-select"
+              value={assignMode}
+              onChange={(event) => {
+                const mode = event.target.value as 'single' | 'multiple' | 'team' | 'all';
+                setAssignMode(mode);
+                setAssignWorkerIds([]);
+                if (mode !== 'team') setAssignTeams([]);
+              }}
+              disabled={assignSaving}
+            >
+              {assignDepartment === 'FRO' ? (
+                <>
+                  <option value="team">Team assignment</option>
+                  <option value="single">Single FRO</option>
+                  <option value="multiple">Multiple FROs</option>
+                </>
+              ) : (
+                <>
+                  <option value="single">Single member</option>
+                  <option value="multiple">Multiple members</option>
+                  <option value="all">All members</option>
+                </>
+              )}
+            </select>
+          </div>
+
+          {assignDepartment === 'FRO' && (
+            <div className="assign-ngo-row">
+              <span className="assign-ngo-label">NGO</span>
+              <select
+                className="assign-ngo-select"
+                value={assignNgo}
+                onChange={(event) => selectAssignNgo(event.target.value)}
+                disabled={assignSaving}
+              >
+                <option value="" disabled>
+                  Select NGO…
+                </option>
+                {assignNgo && !assignMeta.ngos.some((ngo) => ngo.id === assignNgo) && (
+                  <option value={assignNgo}>
+                    {(assignments[assignTarget.id] || [])[0]?.ngo_name || 'Current NGO'}
+                  </option>
+                )}
+                {assignMeta.ngos.map((ngo) => (
+                  <option key={ngo.id} value={ngo.id}>
+                    {ngo.name || ngo.code || ngo.id}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           {cloneCandidates.length > 0 && (
             <div
@@ -2116,9 +2259,9 @@ export function Sessions() {
             </div>
           )}
 
-          {!assignNgo && (
+          {assignDepartment === 'FRO' && !assignNgo && (
             <p className="input-error">
-              This session has no NGO. Delete it and create a new session with an NGO to assign teams.
+              This session has no NGO. Delete it and create a new session with an NGO to assign FROs.
             </p>
           )}
 
@@ -2149,73 +2292,130 @@ export function Sessions() {
             </div>
           )}
 
-          <div className="assign-selected" aria-live="polite">
-            {assignTeams.length === 0 ? (
-              <span className="assign-selected-empty">
-                No team selected yet — saving removes access for this NGO.
-              </span>
-            ) : (
-              assignTeams.map((team) => (
-                <button
-                  type="button"
-                  key={team}
-                  className="assign-chip"
-                  disabled={assignSaving}
-                  onClick={() => setAssignTeams((current) => current.filter((value) => value !== team))}
-                  title={`Remove ${team}`}
-                >
-                  {team}
-                  <X size={12} />
-                </button>
-              ))
-            )}
-          </div>
-
-          <div className="assign-station-grid">
-            {assignMeta.teams.length === 0 ? (
-              <p className="input-hint" style={{ gridColumn: '1 / -1', margin: '0.5rem' }}>
-                No teams configured. Add UCS1–UCS4 to the team roster first.
-              </p>
-            ) : (
-              assignMeta.teams.map((team) => {
-                const checked = assignTeams.includes(team.name);
-                const withNgo = team.byNgo[assignNgo] || 0;
-                const ngoLabel =
-                  assignMeta.ngos.find((ngo) => ngo.id === assignNgo)?.name || 'this NGO';
-                return (
-                  <label
-                    key={team.name}
-                    className={`assign-station-card ${checked ? 'checked' : ''}`}
-                  >
-                    <span className="assign-station-info">
-                      <span className="assign-station-name">{team.name}</span>
-                      <span className="assign-station-fro">
-                        {withNgo} with {ngoLabel} · {team.total} member{team.total === 1 ? '' : 's'}
-                      </span>
-                    </span>
-                    <input
-                      type="checkbox"
-                      checked={checked}
+          {assignMode === 'team' && assignDepartment === 'FRO' && (
+            <>
+              <div className="assign-selected" aria-live="polite">
+                {assignTeams.length === 0 ? (
+                  <span className="assign-selected-empty">
+                    No team selected yet — saving removes access for this NGO.
+                  </span>
+                ) : (
+                  assignTeams.map((team) => (
+                    <button
+                      type="button"
+                      key={team}
+                      className="assign-chip"
                       disabled={assignSaving}
-                      onChange={(event) =>
-                        setAssignTeams((current) =>
-                          event.target.checked
-                            ? [...new Set([...current, team.name])]
-                            : current.filter((value) => value !== team.name),
-                        )
-                      }
-                    />
-                  </label>
-                );
-              })
-            )}
-          </div>
+                      onClick={() => setAssignTeams((current) => current.filter((value) => value !== team))}
+                      title={`Remove ${team}`}
+                    >
+                      {team}
+                      <X size={12} />
+                    </button>
+                  ))
+                )}
+              </div>
 
-          {assignNgo && legacyStationsForNgo.length > 0 && (
+              <div className="assign-station-grid">
+                {assignMeta.teams.length === 0 ? (
+                  <p className="input-hint" style={{ gridColumn: '1 / -1', margin: '0.5rem' }}>
+                    No teams configured. Add UCS1–UCS4 to the team roster first.
+                  </p>
+                ) : (
+                  assignMeta.teams.map((team) => {
+                    const checked = assignTeams.includes(team.name);
+                    const withNgo = team.byNgo[assignNgo] || 0;
+                    const ngoLabel =
+                      assignMeta.ngos.find((ngo) => ngo.id === assignNgo)?.name || 'this NGO';
+                    return (
+                      <label
+                        key={team.name}
+                        className={`assign-station-card ${checked ? 'checked' : ''}`}
+                      >
+                        <span className="assign-station-info">
+                          <span className="assign-station-name">{team.name}</span>
+                          <span className="assign-station-fro">
+                            {withNgo} with {ngoLabel} · {team.total} member{team.total === 1 ? '' : 's'}
+                          </span>
+                        </span>
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          disabled={assignSaving}
+                          onChange={(event) =>
+                            setAssignTeams((current) =>
+                              event.target.checked
+                                ? [...new Set([...current, team.name])]
+                                : current.filter((value) => value !== team.name),
+                            )
+                          }
+                        />
+                      </label>
+                    );
+                  })
+                )}
+              </div>
+            </>
+          )}
+
+          {(assignMode === 'single' || assignMode === 'multiple') && (
+            <div className="assign-station-grid">
+              {assignDepartmentWorkers.length === 0 ? (
+                <p className="input-hint" style={{ gridColumn: '1 / -1', margin: '0.5rem' }}>
+                  No active {assignDepartment} members.
+                </p>
+              ) : (
+                assignDepartmentWorkers.map((worker) => {
+                  const checked = assignWorkerIds.includes(worker.id);
+                  return (
+                    <label
+                      key={worker.id}
+                      className={`assign-station-card ${checked ? 'checked' : ''}`}
+                    >
+                      <span className="assign-station-info">
+                        <span className="assign-station-name">
+                          {worker.name || worker.login_id || worker.id}
+                        </span>
+                        <span className="assign-station-fro">
+                          {worker.login_id ? worker.login_id : 'Member'}
+                          {worker.team ? ` · ${worker.team}` : ''}
+                        </span>
+                      </span>
+                      <input
+                        type={assignMode === 'single' ? 'radio' : 'checkbox'}
+                        name="assign-worker"
+                        checked={checked}
+                        disabled={assignSaving}
+                        onChange={(event) => {
+                          if (assignMode === 'single') {
+                            setAssignWorkerIds([worker.id]);
+                            return;
+                          }
+                          setAssignWorkerIds((current) =>
+                            event.target.checked
+                              ? [...new Set([...current, worker.id])]
+                              : current.filter((id) => id !== worker.id),
+                          );
+                        }}
+                      />
+                    </label>
+                  );
+                })
+              )}
+            </div>
+          )}
+
+          {assignMode === 'all' && (
+            <p className="input-hint">
+              Every active {assignDepartment} member gets access to this number.
+            </p>
+          )}
+
+          {assignDepartment === 'FRO' && assignNgo && legacyStationsForNgo.length > 0 && (
             <p className="input-hint">
               This NGO still has {legacyStationsForNgo.length} direct station grant
               {legacyStationsForNgo.length === 1 ? '' : 's'} ({legacyStationsForNgo.slice(0, 4).join(', ')}
-              {legacyStationsForNgo.length > 4 ? '…' : ''}). Saving replaces them with the ticked teams.
+              {legacyStationsForNgo.length > 4 ? '…' : ''}). Saving replaces them with the selected access.
             </p>
           )}
 
