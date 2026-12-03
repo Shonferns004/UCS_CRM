@@ -1,6 +1,6 @@
 import db from '../config/db.js';
 import { istMonthKey, istMonthStartUtc } from '../utils/ist.js';
-import { COOLDOWN_ASSIGNMENT_STATUSES, PRESERVED_ASSIGNMENT_STATUSES } from '../utils/froResetPolicy.js';
+import { PRESERVED_ASSIGNMENT_STATUSES } from '../utils/froResetPolicy.js';
 import { makeNonOverlap } from '../utils/noOverlap.js';
 import cron from 'node-cron';
 
@@ -16,8 +16,9 @@ import cron from 'node-cron';
 //   • DND — a permanent do-not-contact stop. The assignment status is preserved
 //     AND donor_dnd blocks the donor, so a month boundary can never re-open it.
 //
-// The 60-day refusal cooldown (not_interested / not_interested_now) is omitted
-// from the bulk reset and runs on its own rolling schedule.
+// There is no separate refusal cooldown: not_interested / not_interested_now
+// reset with every other prior-month disposition on the 1st. Promises and DND
+// are the only things that survive.
 //
 // THE 2026-11-01 INCIDENT. The old job reset every worked status AND cleared
 // next_follow_up AND deleted the open scheduled contacts. On 2026-11-01 that
@@ -28,8 +29,8 @@ import cron from 'node-cron';
 // next_follow_up and never deletes a scheduled contact.
 //
 // What the job does now:
-//   • resets eligible prior-month statuses to 'pending' in 5k batches;
-//   • runs the rolling not_interested cooldown;
+//   • resets every eligible prior-month status (including refusals) to 'pending'
+//     in 5k batches;
 //   • archives the previous month's non-financial call log (History reads it
 //     through ?all_months=true, filtered to Promise/Follow Up after the month);
 //   • records the month in fro_month_rollover_log for audit.
@@ -37,13 +38,6 @@ import cron from 'node-cron';
 // Scope note: DND is per (donor, ngo). A donor marked DND at one NGO stays
 // callable at an unrelated NGO; that is the approved behaviour.
 export const ROLLOVER_MODE = 'reset_except_promise_followup';
-
-// A refusal resets on its own rolling clock, not on the 1st: this many days after
-// the last refusal call the lead goes back to pending and is callable again. Kept
-// out of the monthly claim so it fires on the exact day it is due, even on a day
-// when the month's bulk reset is already finished.
-export const NOT_INTERESTED_STATUSES = COOLDOWN_ASSIGNMENT_STATUSES;
-export const NOT_INTERESTED_COOLDOWN_DAYS = 60;
 
 // Batched because this touches ~100k rows. A single UPDATE of that size on the
 // 2-core RDS box holds locks long enough to stall the FRO app and can exceed
@@ -97,52 +91,6 @@ async function recordProgress(monthKey, { rowsReset, detail, finished, mode = nu
 }
 
 /**
- * Rolling cooldown for refusals.
- *
- * not_interested / not_interested_now are excluded from the monthly bulk reset;
- * this pass is built to run daily, independent of the month claim, and returns a
- * refused lead to 'pending' once NOT_INTERESTED_COOLDOWN_DAYS have passed since
- * the refusal call. That gives a rolling schedule (a lead comes back on its due
- * day, not only on the 1st) and rebadges it as a rollover reset so the FRO sees
- * "was not_interested" instead of a bare pending.
- *
- * Idempotent: a reset row is 'pending' and drops out of the WHERE clause, so a
- * same-day re-run does nothing.
- *
- * @returns {Promise<number>} rows reset to pending.
- */
-async function runNotInterestedCooldown() {
-  let cursor = 0;
-  let rowsReset = 0;
-  for (;;) {
-    const batch = await db._pool.query(
-      `SELECT id FROM public.fro_assignments
-        WHERE id > $1
-          AND status = ANY($2::text[])
-          AND COALESCE(last_contacted_at, updated_at, assigned_at, to_timestamp(0))
-              <= now() - make_interval(days => $3)
-        ORDER BY id
-        LIMIT $4`,
-      [cursor, NOT_INTERESTED_STATUSES, NOT_INTERESTED_COOLDOWN_DAYS, BATCH_SIZE]
-    );
-    const rows = batch.rows || [];
-    if (rows.length === 0) break;
-    cursor = rows[rows.length - 1].id;
-    const ids = rows.map(r => r.id);
-    // Status only — next_follow_up survives (see the header comment).
-    await db._pool.query(
-      `UPDATE public.fro_assignments
-          SET status = 'pending',
-              rollover_from_status = status, rollover_at = now()
-        WHERE id = ANY($1::int[])`,
-      [ids]
-    );
-    rowsReset += ids.length;
-  }
-  return rowsReset;
-}
-
-/**
  * Reset prior-month assignments back to 'pending'.
  *
  * Only `status` is rewritten (plus the rollover audit stamps). next_follow_up is
@@ -155,8 +103,8 @@ async function runNotInterestedCooldown() {
  *   • promise_to_pay / follow_up / scheduled — promises made to a donor. The
  *     FRO's "Follow Up" is stored as `scheduled`; office/program visits share
  *     that status.
- * The refusal statuses are skipped too; runNotInterestedCooldown owns those on a
- * rolling 60-day clock.
+ * A refusal (not_interested / not_interested_now) is NOT preserved: it resets
+ * with every other prior-month disposition on the 1st.
  *
  * Idempotent: a reset row becomes 'pending' (preserved), so a re-run cannot
  * touch it again. Batched by id cursor so a 100k-row month does not hold locks.
@@ -172,11 +120,10 @@ async function resetPriorMonthStatuses(monthStart, monthKey) {
       `SELECT id, status FROM public.fro_assignments
         WHERE id > $1
           AND status <> ALL($2::text[])
-          AND status <> ALL($3::text[])
-          AND COALESCE(last_contacted_at, updated_at, assigned_at, to_timestamp(0)) < $4
+          AND COALESCE(last_contacted_at, updated_at, assigned_at, to_timestamp(0)) < $3
         ORDER BY id
-        LIMIT $5`,
-      [cursor, PRESERVED_ASSIGNMENT_STATUSES, NOT_INTERESTED_STATUSES, monthStart, BATCH_SIZE]
+        LIMIT $4`,
+      [cursor, PRESERVED_ASSIGNMENT_STATUSES, monthStart, BATCH_SIZE]
     );
     const rows = batch.rows || [];
     if (rows.length === 0) break;
@@ -347,7 +294,7 @@ async function archivePriorMonthLogs(monthStart, monthKey) {
  * @param {string}  [opts.monthKey]  Override the month (testing / backfill).
  * @param {string}  [opts.mode]      Override ROLLOVER_MODE for a single run.
  * @returns {Promise<{skipped?:boolean, monthKey:string, mode:string,
- *                    rowsReset:number, cooldownReset:number, logsArchived?:number,
+ *                    rowsReset:number, logsArchived?:number,
  *                    detail:object}>}
  */
 export async function runMonthlyRollover(opts = {}) {
@@ -366,17 +313,11 @@ export async function runMonthlyRollover(opts = {}) {
   // eligible) and the archive boundary (logs before it belong to the old month).
   const monthStart = opts.monthStart || istMonthStartUtc();
 
-  // Refusal cooldown first and unconditional: it is a rolling daily schedule,
-  // so a refusal returns on its due day whether or not the month's claim below
-  // has already finished.
-  const cooldownReset = await runNotInterestedCooldown();
-
   if (!opts.force) {
     const { proceed, row } = await claimMonth(monthKey, mode);
     if (!proceed) {
       console.log(`FRO monthly rollover ${monthKey}: already finished, skipping.`, JSON.stringify(row || {}));
-      if (cooldownReset) console.log(`FRO refusal cooldown: reset ${cooldownReset} not_interested leads to pending`);
-      return { skipped: true, monthKey, mode, rowsReset: 0, cooldownReset, detail: {} };
+      return { skipped: true, monthKey, mode, rowsReset: 0, detail: {} };
     }
   }
 
@@ -398,8 +339,8 @@ export async function runMonthlyRollover(opts = {}) {
     detail.logsArchived = logsArchived;
 
     await recordProgress(monthKey, { rowsReset, detail, finished: true, mode });
-    console.log(`FRO monthly rollover ${monthKey} (${mode}): reset ${rowsReset} prior-month leads to pending (promises/DND preserved); archived ${logsArchived} prior-month call logs; refusal cooldown reset ${cooldownReset}`);
-    return { monthKey, mode, rowsReset, cooldownReset, logsArchived, detail };
+    console.log(`FRO monthly rollover ${monthKey} (${mode}): reset ${rowsReset} prior-month leads to pending (promises/DND preserved, refusals included); archived ${logsArchived} prior-month call logs`);
+    return { monthKey, mode, rowsReset, logsArchived, detail };
   } catch (err) {
     // Leave the claim in place with partial totals. Clearing it would let a
     // retry re-scan rows the first pass already handled.

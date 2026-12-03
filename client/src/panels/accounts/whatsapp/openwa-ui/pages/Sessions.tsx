@@ -303,6 +303,9 @@ export function Sessions() {
   const [assignments, setAssignments] = useState<Record<string, OpenwaAssignment[]>>({});
   const [createNgo, setCreateNgo] = useState('');
   const [createTeams, setCreateTeams] = useState<string[]>([]);
+  const [createDepartment, setCreateDepartment] = useState('FRO');
+  const [createMode, setCreateMode] = useState<'single' | 'multiple' | 'team' | 'all'>('team');
+  const [createWorkerIds, setCreateWorkerIds] = useState<string[]>([]);
   const [assignTarget, setAssignTarget] = useState<Session | null>(null);
   const [assignNgo, setAssignNgo] = useState('');
   const [assignTeams, setAssignTeams] = useState<string[]>([]);
@@ -933,6 +936,9 @@ export function Sessions() {
     setAssignDepartment('FRO');
     setAssignMode('team');
     setAssignWorkerIds([]);
+    setAssignDepartment('FRO');
+    setAssignMode('team');
+    setAssignWorkerIds([]);
     if (assignMetaStatus !== 'ready') void loadAssignMeta();
     void openwaAssignmentsApi
       .access(session.id)
@@ -949,7 +955,15 @@ export function Sessions() {
         );
         if (access.ngoId) setAssignNgo(access.ngoId);
         setAssignTeams(access.teams || []);
-        setAssignWorkerIds(access.workers?.map((worker) => worker.id) || []);
+        setAssignWorkerIds(
+          (access.workers || [])
+            .filter(
+              (worker) =>
+                String(worker.department || '').trim().toUpperCase() ===
+                department.trim().toUpperCase(),
+            )
+            .map((worker) => worker.id),
+        );
       })
       .catch(() => {
         /* Keep the team editor usable when access metadata is unavailable. */
@@ -1256,6 +1270,11 @@ export function Sessions() {
       String(worker.department || '').trim().toUpperCase() ===
       assignDepartment.trim().toUpperCase(),
   );
+  const createDepartmentWorkers = assignMeta.workers.filter(
+    (worker) =>
+      String(worker.department || '').trim().toUpperCase() ===
+      createDepartment.trim().toUpperCase(),
+  );
 
   const pairingPhoneInvalid = pairingPhoneRefused(phoneNumber);
 
@@ -1319,7 +1338,7 @@ export function Sessions() {
       if (!existingSessionNames.includes(candidate)) break;
     }
     setNewSessionName(candidate);
-  }, [showCreateModal, createNgo, createTeams, assignMeta.ngos, existingSessionNames]);
+  }, [showCreateModal, createNgo, createTeams, createDepartment, assignMeta.ngos, existingSessionNames]);
   // One term: isValidProxyUrl rejects '' too, so the emptiness check was redundant, and its
   // `string && boolean` shape widened this to `boolean | ""`, which the disabled prop rejects.
   const createProxyInvalid = useProxy && !isValidProxyUrl(createProxyUrl.trim());
@@ -2136,6 +2155,86 @@ export function Sessions() {
             </>
           }
         >
+          <div className="assign-ngo-row">
+            <span className="assign-ngo-label">Department</span>
+            <select
+              className="assign-ngo-select"
+              value={assignDepartment}
+              onChange={(event) => {
+                const department = event.target.value;
+                setAssignDepartment(department);
+                setAssignMode(department === 'FRO' ? 'team' : 'single');
+                setAssignWorkerIds([]);
+                setAssignTeams([]);
+                if (department !== 'FRO') setAssignNgo('');
+              }}
+              disabled={assignSaving}
+            >
+              <option value="FRO">FRO</option>
+              {[...new Set(assignMeta.departments)]
+                .filter((department) => String(department).toUpperCase() !== 'FRO')
+                .map((department) => (
+                  <option key={department} value={department}>
+                    {department}
+                  </option>
+                ))}
+            </select>
+          </div>
+
+          <div className="assign-ngo-row">
+            <span className="assign-ngo-label">Mode</span>
+            <select
+              className="assign-ngo-select"
+              value={assignMode}
+              onChange={(event) => {
+                const mode = event.target.value as 'single' | 'multiple' | 'team' | 'all';
+                setAssignMode(mode);
+                setAssignWorkerIds([]);
+                if (mode !== 'team') setAssignTeams([]);
+              }}
+              disabled={assignSaving}
+            >
+              {assignDepartment === 'FRO' ? (
+                <>
+                  <option value="team">Team assignment</option>
+                  <option value="single">Single FRO</option>
+                  <option value="multiple">Multiple FROs</option>
+                </>
+              ) : (
+                <>
+                  <option value="single">Single member</option>
+                  <option value="multiple">Multiple members</option>
+                  <option value="all">All members</option>
+                </>
+              )}
+            </select>
+          </div>
+
+          {assignDepartment === 'FRO' && (
+            <div className="assign-ngo-row">
+              <span className="assign-ngo-label">NGO</span>
+              <select
+                className="assign-ngo-select"
+                value={assignNgo}
+                onChange={(event) => selectAssignNgo(event.target.value)}
+                disabled={assignSaving}
+              >
+                <option value="" disabled>
+                  Select NGO…
+                </option>
+                {assignNgo && !assignMeta.ngos.some((ngo) => ngo.id === assignNgo) && (
+                  <option value={assignNgo}>
+                    {(assignments[assignTarget.id] || [])[0]?.ngo_name || 'Current NGO'}
+                  </option>
+                )}
+                {assignMeta.ngos.map((ngo) => (
+                  <option key={ngo.id} value={ngo.id}>
+                    {ngo.name || ngo.code || ngo.id}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
           <div className="assign-ngo-row">
             <span className="assign-ngo-label">Department</span>
             <select
