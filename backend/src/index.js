@@ -133,6 +133,7 @@ import { localDbAccess, ensureLocalDbAccess, registerLocalDbAccessCleanup } from
 import { ensureEventHeadSchema } from './bootstrap/ensureEventHeadSchema.js';
 import { ensureTicketSchema } from './bootstrap/ensureTicketSchema.js';
 import { ensureWhatsAppSessionAssignmentSchema } from './bootstrap/ensureWhatsAppSessionAssignmentSchema.js';
+import { ensureWhatsAppNumberMembersSchema } from './bootstrap/ensureWhatsAppNumberMembersSchema.js';
 import { ensureWhatsAppChatScopeSchema } from './bootstrap/ensureWhatsAppChatScopeSchema.js';
 import { ensureWhatsAppReplySchema } from './bootstrap/ensureWhatsAppReplySchema.js';
 import { ensureOpenwaTemplateSchema } from './bootstrap/ensureOpenwaTemplateSchema.js';
@@ -1440,6 +1441,7 @@ if (!process.env.VERCEL) {
     await ensureEventHeadSchema().catch(e => console.error('ensureEventHeadSchema failed:', e?.message || e));
     await ensureTicketSchema().catch(e => console.error('ensureTicketSchema failed:', e?.message || e));
     await ensureWhatsAppSessionAssignmentSchema().catch(e => console.error('ensureWhatsAppSessionAssignmentSchema failed:', e?.message || e));
+    await ensureWhatsAppNumberMembersSchema().catch(e => console.error('ensureWhatsAppNumberMembersSchema failed:', e?.message || e));
     await ensureWhatsAppChatScopeSchema().catch(e => console.error('ensureWhatsAppChatScopeSchema failed:', e?.message || e));
     import('./services/whatsappArchive.js')
       .then((m) => m.startWhatsAppArchiveJob?.())

@@ -41,7 +41,7 @@ export default function StationWhatsApp() {
       const data = await api('/openwa-assignments/mine', { cache: 'no-store' });
       const list = data?.assignments || [];
       setAssignments(list);
-      setError(list.length ? '' : 'No WhatsApp session is assigned to your station yet.');
+      setError(list.length ? '' : 'No WhatsApp session is assigned to you yet.');
     } catch (err) {
       setError(err?.message || 'Could not load your WhatsApp numbers.');
     } finally {
@@ -99,7 +99,7 @@ export default function StationWhatsApp() {
   return (
     <div className="fro-station-whatsapp fro-whatsapp-workspace">
       <style>{`
-        .panel-fro .content-body:has(.fro-whatsapp-workspace) { padding: 0; overflow: hidden; }
+        .content-body:has(.fro-whatsapp-workspace) { padding: 0; overflow: hidden; }
         .fro-whatsapp-workspace {
           height: 100%;
           min-height: 0;
@@ -205,7 +205,7 @@ export default function StationWhatsApp() {
         <div className="fwa-state">
           <WhatsAppIcon size={38} />
           <h2>WhatsApp</h2>
-          <p>{error || 'No WhatsApp session is assigned to your station yet.'}</p>
+          <p>{error || 'No WhatsApp session is assigned to you yet.'}</p>
         </div>
       ) : (
         <div className="fwa-shell">

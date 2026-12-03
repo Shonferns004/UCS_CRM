@@ -188,7 +188,6 @@ async function ngoNameMap(ids) {
 
 // Resolve the worker (and agent login) behind an authenticated FRO token.
 async function resolveFroIdentity(req) {
-  const role = normalizeRole(req.user?.role);
   const agentId = req.user?.agent_user_id || null;
 
   if (agentId) {
@@ -201,8 +200,11 @@ async function resolveFroIdentity(req) {
     return { workerId: agent.worker_id, agentId };
   }
 
-  if (role !== 'fro' || !req.user?.id) return null;
-  return { workerId: req.user.id, agentId: null };
+  if (!req.user?.id) return null;
+  // FRO and every other department worker log in with the workers.id; direct
+  // member grants are keyed by that id. Admins fall through here too and simply
+  // have no direct grant unless one was saved for them.
+  return { workerId: req.user.id, agentId: agentId || null };
 }
 
 export { resolveFroIdentity };
@@ -248,12 +250,28 @@ export async function stationAccessForWorker(workerId, agentId) {
 // GET /meta — NGOs, station directory and the team roster for the assign dialog.
 router.get('/meta', requireAdmin, async (req, res) => {
   try {
-    const [{ data: ngos }, { stations }, teams] = await Promise.all([
+    const [{ data: ngos }, { stations }, teams, { data: workers }, { rows: deptRows }] = await Promise.all([
       db.from('ngos').select('id, name, code, is_active').eq('is_active', true).order('name'),
       loadStationDirectory(),
       teamDirectory(),
+      db
+        .from('workers')
+        .select('id, name, login_id, department, team, ngo_id, is_active')
+        .eq('is_active', true)
+        .order('name'),
+      db._pool.query(
+        `SELECT DISTINCT department FROM workers
+          WHERE COALESCE(is_active, true) AND department IS NOT NULL AND BTRIM(department) <> ''
+          ORDER BY department`,
+      ),
     ]);
-    return res.json({ ngos: ngos || [], stations, teams });
+    return res.json({
+      ngos: ngos || [],
+      stations,
+      teams,
+      workers: workers || [],
+      departments: deptRows.map((row) => row.department),
+    });
   } catch (error) {
     return res.status(500).json({ message: error.message || 'Could not load assignment data' });
   }
@@ -557,6 +575,224 @@ router.get('/numbers', requireAdmin, async (_req, res) => {
 });
 
 // PUT /:sessionId — replace one NGO's assignment for this session.
+// The access selector in the Sessions dialog. One number can have:
+//   - FRO team access (whatsapp_number_teams), or
+//   - FRO single/multiple access (whatsapp_number_members with an NGO), or
+//   - department single/multiple/all-member access (members with no NGO).
+// The NGO dropdown is only meaningful for FRO, which is why the route takes the
+// department and mode explicitly.
+async function accessShape(sessionId) {
+  const number = await numberForSession(sessionId, { refresh: true });
+  if (!number?.id) return null;
+
+  const { rows } = await db._pool.query(
+    `SELECT m.worker_id, m.ngo_id, m.department, m.mode, w.name, w.login_id
+       FROM whatsapp_number_members m
+       LEFT JOIN workers w ON w.id = m.worker_id
+      WHERE m.number_id = $1
+      ORDER BY w.name NULLS LAST`,
+    [number.id],
+  );
+  const { data: teamRows } = await db
+    .from('whatsapp_number_teams')
+    .select('ngo_id, team')
+    .eq('number_id', number.id);
+
+  const teams = [...new Set((teamRows || []).map((row) => row.team).filter(Boolean))];
+  const fro = rows.filter((row) => row.ngo_id);
+  const dept = rows.filter((row) => !row.ngo_id);
+  return {
+    numberId: number.id,
+    ngoId: fro[0]?.ngo_id || (teamRows || [])[0]?.ngo_id || null,
+    department: dept[0]?.department || (fro.length || teams.length ? 'FRO' : ''),
+    mode: teams.length
+      ? 'team'
+      : fro.length
+        ? fro.length > 1
+          ? 'multiple'
+          : 'single'
+        : dept[0]?.mode || '',
+    teams,
+    workers: rows.map((row) => ({
+      id: row.worker_id,
+      name: row.name || null,
+      loginId: row.login_id || null,
+      department: row.department || (row.ngo_id ? 'FRO' : null),
+      ngoId: row.ngo_id || null,
+    })),
+  };
+}
+
+router.get('/:sessionId/access', requireAdmin, async (req, res) => {
+  const sessionId = String(req.params.sessionId || '').trim();
+  if (!sessionId) return res.status(400).json({ message: 'sessionId is required' });
+  try {
+    const access = await accessShape(sessionId);
+    if (!access) return res.status(409).json({ message: 'This session has no number yet' });
+    return res.json({ access });
+  } catch (error) {
+    return res.status(500).json({ message: error.message || 'Could not load the access' });
+  }
+});
+
+router.put('/:sessionId/access', requireAdmin, async (req, res) => {
+  const sessionId = String(req.params.sessionId || '').trim();
+  const sessionName = String(req.body?.sessionName || '').trim() || null;
+  const department = String(req.body?.department || '').trim();
+  const mode = String(req.body?.mode || '').trim();
+  const ngoId = String(req.body?.ngoId || '').trim();
+  const workerIds = [
+    ...new Set((Array.isArray(req.body?.workerIds) ? req.body.workerIds : []).map(String).filter(Boolean)),
+  ];
+  const teams = [
+    ...new Set((Array.isArray(req.body?.teams) ? req.body.teams : []).map(normalizeTeam).filter(Boolean)),
+  ];
+
+  if (!sessionId) return res.status(400).json({ message: 'sessionId is required' });
+  if (!department) return res.status(400).json({ message: 'department is required' });
+  if (!['single', 'multiple', 'team', 'all'].includes(mode)) {
+    return res.status(400).json({ message: 'mode must be single, multiple, team or all' });
+  }
+
+  try {
+    const isFro = department.toUpperCase() === 'FRO';
+    if (isFro && !ngoId) return res.status(400).json({ message: 'ngoId is required for FRO access' });
+
+    // Admin/accounts tokens can carry an integer id; created_by/assigned_by are uuid.
+    const actorId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+      String(req.user?.id || ''),
+    )
+      ? req.user.id
+      : null;
+
+    const number = await numberForSession(sessionId, { refresh: true });
+    if (!number?.id) return res.status(409).json({ message: 'This session has no number yet' });
+
+    if (isFro) {
+      const { data: ngo } = await db.from('ngos').select('id').eq('id', ngoId).maybeSingle();
+      if (!ngo) return res.status(400).json({ message: 'Unknown NGO' });
+
+      if (mode === 'team') {
+        if (!teams.length) return res.status(400).json({ message: 'Select at least one team' });
+        const roster = new Set(await configuredTeams());
+        const invalid = teams.find((team) => !roster.has(team));
+        if (invalid) return res.status(400).json({ message: `${invalid} is not a configured team` });
+
+        await replaceNumberTeams(number.id, ngoId, teams, actorId);
+        // Teams replace every other grant for this number + NGO.
+        await db._pool.query(
+          'DELETE FROM whatsapp_number_members WHERE number_id = $1 AND ngo_id = $2',
+          [number.id, ngoId],
+        );
+        await db._pool.query(
+          'DELETE FROM whatsapp_number_stations WHERE number_id = $1 AND ngo_id = $2',
+          [number.id, ngoId],
+        );
+        await db.from('whatsapp_session_assignments').delete().eq('session_id', sessionId).eq('ngo_id', ngoId);
+      } else {
+        if (mode === 'single' && workerIds.length !== 1) {
+          return res.status(400).json({ message: 'Single assignment needs exactly one FRO' });
+        }
+        if (mode === 'multiple' && workerIds.length < 2) {
+          return res.status(400).json({ message: 'Multiple assignment needs at least two FROs' });
+        }
+        if (!workerIds.length) return res.status(400).json({ message: 'Select at least one FRO' });
+
+        const { rows: workers } = await db._pool.query(
+          `SELECT id, department FROM workers
+            WHERE id = ANY($1::uuid[]) AND COALESCE(is_active, true)`,
+          [workerIds],
+        );
+        if (workers.length !== workerIds.length) {
+          return res.status(400).json({ message: 'One of the selected workers is not active' });
+        }
+        const notFro = workers.find((row) => String(row.department || '').trim().toUpperCase() !== 'FRO');
+        if (notFro) return res.status(400).json({ message: 'Every selected worker must be in the FRO department' });
+
+        // Single/multiple replaces team access for this number + NGO.
+        await db.from('whatsapp_number_teams').delete().eq('number_id', number.id).eq('ngo_id', ngoId);
+        await db._pool.query(
+          'DELETE FROM whatsapp_number_stations WHERE number_id = $1 AND ngo_id = $2',
+          [number.id, ngoId],
+        );
+        await db._pool.query(
+          'DELETE FROM whatsapp_number_members WHERE number_id = $1 AND ngo_id = $2',
+          [number.id, ngoId],
+        );
+        await db.from('whatsapp_session_assignments').delete().eq('session_id', sessionId).eq('ngo_id', ngoId);
+        await db.from('whatsapp_session_assignments').insert({
+          session_id: sessionId,
+          session_name: sessionName,
+          ngo_id: ngoId,
+          station: null,
+          assigned_by: actorId,
+          updated_at: new Date().toISOString(),
+        });
+        await db._pool.query(
+          `INSERT INTO whatsapp_number_members (number_id, worker_id, ngo_id, department, mode, created_by)
+           SELECT $1, t.worker_id, $2, 'FRO', $3, $4
+             FROM unnest($5::uuid[]) AS t(worker_id)`,
+          [number.id, ngoId, mode, actorId, workerIds],
+        );
+      }
+    } else {
+      if (mode === 'team') {
+        return res.status(400).json({ message: 'Team assignment is only available for the FRO department' });
+      }
+
+      let selected = workerIds;
+      if (mode === 'all') {
+        const { rows } = await db._pool.query(
+          `SELECT id FROM workers
+            WHERE COALESCE(is_active, true)
+              AND UPPER(BTRIM(COALESCE(department, ''))) = UPPER(BTRIM($1))`,
+          [department],
+        );
+        selected = rows.map((row) => row.id);
+        if (!selected.length) return res.status(400).json({ message: 'No active members in this department' });
+      } else {
+        if (mode === 'single' && selected.length !== 1) {
+          return res.status(400).json({ message: 'Single allocation needs exactly one member' });
+        }
+        if (mode === 'multiple' && selected.length < 2) {
+          return res.status(400).json({ message: 'Multiple allocation needs at least two members' });
+        }
+        if (!selected.length) return res.status(400).json({ message: 'Select at least one member' });
+
+        const { rows: workers } = await db._pool.query(
+          `SELECT id FROM workers
+            WHERE id = ANY($1::uuid[])
+              AND COALESCE(is_active, true)
+              AND UPPER(BTRIM(COALESCE(department, ''))) = UPPER(BTRIM($2))`,
+          [selected, department],
+        );
+        if (workers.length !== selected.length) {
+          return res.status(400).json({ message: `Every selected member must be in ${department}` });
+        }
+      }
+
+      // A department save replaces only that department's direct grants; FRO
+      // team/member access on the same number is left untouched.
+      await db._pool.query(
+        `DELETE FROM whatsapp_number_members
+          WHERE number_id = $1 AND ngo_id IS NULL
+            AND UPPER(BTRIM(COALESCE(department, ''))) = UPPER(BTRIM($2))`,
+        [number.id, department],
+      );
+      await db._pool.query(
+        `INSERT INTO whatsapp_number_members (number_id, worker_id, ngo_id, department, mode, created_by)
+         SELECT $1, t.worker_id, NULL, $2, $3, $4
+           FROM unnest($5::uuid[]) AS t(worker_id)`,
+        [number.id, department, mode, actorId, selected],
+      );
+    }
+
+    return res.json({ success: true, access: await accessShape(sessionId) });
+  } catch (error) {
+    return res.status(500).json({ message: error.message || 'Could not save the access' });
+  }
+});
+
 // The dialog now sends `teams` (UCS1..UCS4). `stations` is still accepted for
 // older callers and for a number that predates the team model.
 router.put('/:sessionId', requireAdmin, async (req, res) => {
@@ -651,6 +887,9 @@ router.delete('/:sessionId', requireAdmin, async (req, res) => {
       );
       if (rows[0]?.id) {
         await db.from('whatsapp_number_teams').delete().eq('number_id', rows[0].id);
+        await db._pool
+          .query('DELETE FROM whatsapp_number_members WHERE number_id = $1', [rows[0].id])
+          .catch(() => undefined);
       }
     } catch {
       // Table missing on an old deployment: the legacy rows above are the assignment.
@@ -795,7 +1034,17 @@ router.get('/mine', authenticate, async (req, res) => {
       identity.agentId,
     );
     const allowed = new Set([...permanent, ...temporary]);
-    if (allowed.size === 0) return res.json({ assignments: [] });
+    // Direct member grants (FRO single/multiple, or a department member) are
+    // independent of the team/station pairs, so they are read even when the
+    // worker holds no station.
+    const { rows: directRows } = await db._pool.query(
+      `SELECT m.ngo_id, m.department, m.mode, n.session_id, n.label AS session_name
+         FROM whatsapp_number_members m
+         JOIN whatsapp_numbers n ON n.id = m.number_id
+        WHERE m.worker_id = $1 AND n.session_id IS NOT NULL`,
+      [identity.workerId],
+    );
+    if (allowed.size === 0 && directRows.length === 0) return res.json({ assignments: [] });
 
     const { data } = await db
       .from('whatsapp_session_assignments')
@@ -829,6 +1078,38 @@ router.get('/mine', authenticate, async (req, res) => {
       rows.push(row);
     }
 
+    for (const direct of directRows) {
+      if (direct.ngo_id) {
+        const stations = [...permanent, ...temporary]
+          .filter((key) => key.startsWith(`${direct.ngo_id}\u0000`))
+          .map((key) => key.split('\u0000')[1])
+          .filter(Boolean);
+        const list = stations.length ? stations : [''];
+        for (const station of list) {
+          const key = `${direct.session_id}\u0000${direct.ngo_id}\u0000${station}`;
+          if (seenPairs.has(key)) continue;
+          seenPairs.add(key);
+          rows.push({
+            session_id: direct.session_id,
+            session_name: direct.session_name,
+            ngo_id: direct.ngo_id,
+            station,
+          });
+        }
+      } else {
+        const key = `${direct.session_id}\u0000department\u0000${direct.department || ''}`;
+        if (seenPairs.has(key)) continue;
+        seenPairs.add(key);
+        rows.push({
+          session_id: direct.session_id,
+          session_name: direct.session_name,
+          ngo_id: null,
+          station: '',
+          department: direct.department || null,
+        });
+      }
+    }
+
     // Permanent grants first, temporary grants after them (BSCT, MANN, then BOD-1 (temp)).
     const isTemporary = (row) =>
       !permanent.has(stationKey(row.ngo_id, row.station)) &&
@@ -855,6 +1136,8 @@ router.get('/mine', authenticate, async (req, res) => {
       if (entry) {
         entry.stations.push(station);
         entry.viaTemporaryAccess = entry.viaTemporaryAccess && station.viaTemporaryAccess;
+        if (row.department) entry.department = row.department;
+        if (!row.station) entry.direct = true;
         continue;
       }
       grouped.set(row.session_id, {
@@ -862,6 +1145,8 @@ router.get('/mine', authenticate, async (req, res) => {
         sessionName: row.session_name,
         stations: [station],
         teams: [],
+        department: row.department || null,
+        direct: !row.station,
         viaTemporaryAccess: station.viaTemporaryAccess,
       });
     }
@@ -895,10 +1180,14 @@ router.get('/mine', authenticate, async (req, res) => {
       return {
         ...entry,
         // Back-compat for callers that read the single-station fields.
-        station: primary.station,
-        ngoId: primary.ngoId,
-        ngoName: primary.ngoName,
-        stationLabel: [...new Set(entry.stations.map((row) => row.station))].join(' · '),
+        station: primary?.station || '',
+        ngoId: primary?.ngoId || null,
+        ngoName: primary?.ngoName || null,
+        stationLabel: entry.stations.length
+          ? [...new Set(entry.stations.map((row) => row.station).filter(Boolean))].join(' · ')
+          : entry.department || '',
+        direct: Boolean(entry.direct),
+        department: entry.department || null,
         phone: session?.phone || null,
         pushName: session?.pushName || null,
         status: session?.status || null,

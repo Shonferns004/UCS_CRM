@@ -35,6 +35,7 @@ import NoticePopup from '../../components/NoticePopup'
 import ChatWorkspace from '../../components/chat/ChatWorkspace'
 import ChatNavBadge from '../../components/chat/ChatNavBadge'
 import { ChatIcon } from '../../components/chat/chatIcons'
+import StationWhatsApp from '../fro/pages/StationWhatsApp'
 
 const NAV = [
   { id:'dashboard',      path:'/event-head/dashboard',        label:'Dashboard',             icon:Grid, section:'Overview' },
@@ -50,6 +51,7 @@ const NAV = [
   { id:'all-tickets',    path:'/event-head/all-tickets',      label:'All Tickets',           icon:FileTxt, section:'Reporting' },
   { id:'to-super-admin', path:'/event-head/to-super-admin',  label:'To Super Admin',        icon:Bell, section:'Reporting' },
   { id:'chat',           path:'/event-head/chat',             label:'UCS Chat',             icon:ChatIcon, section:'Community' },
+  { id:'whatsapp',       path:'/event-head/whatsapp',         label:'WhatsApp',             icon:ChatIcon, section:'Community' },
 ]
 
 const SECTIONS = [
@@ -375,6 +377,7 @@ export default function EventHeadPanel() {
             <Route path="all-tickets" element={<AllTicketsDashboard />} />
             <Route path="to-super-admin" element={<SuperAdminTicketSection panel="event_head" />} />
             <Route path="chat" element={<ChatWorkspace />} />
+        <Route path="whatsapp" element={<StationWhatsApp />} />
             <Route path="*" element={<Navigate to="dashboard" replace />} />
           </Routes>
         </div>
