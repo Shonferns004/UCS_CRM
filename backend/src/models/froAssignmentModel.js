@@ -102,6 +102,31 @@ export const updateAssignmentStatus = async (id, updates) => {
   return data;
 };
 
+// A donor can be held under several NGOs, and the same (donor, ngo) pair can
+// still be duplicated by older data (the 22k cross-station twins). A
+// disposition belongs to the pair, so write it onto EVERY live row of that
+// pair. Without this only the row the save happened to resolve kept the new
+// status; the other row stayed 'pending' and re-surfaced the lead the next day
+// once the same-day suppression expired. Deliberately never crosses ngo_id:
+// a BSCT disposition must leave the AFLF copy untouched.
+export const updateAssignmentStatusForPair = async (donorId, ngoId, updates) => {
+  if (donorId == null || !ngoId) return 0;
+  const patch = { ...updates, updated_at: new Date().toISOString() };
+  if (updates.status && updates.status !== 'pending') {
+    patch.rollover_from_status = null;
+    patch.rollover_at = null;
+  }
+  const { data, error } = await db
+    .from('fro_assignments')
+    .update(patch)
+    .eq('donor_id', donorId)
+    .eq('ngo_id', ngoId)
+    .or('status.is.null,status.neq.reassigned')
+    .select('id');
+  if (error) throw error;
+  return (data || []).length;
+};
+
 export const getActiveAssignmentDonorIds = async (ngoId, donorIds) => {
   const ids = Array.isArray(donorIds) ? donorIds : [donorIds];
   const activeSet = new Set();

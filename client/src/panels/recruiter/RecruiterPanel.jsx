@@ -21,6 +21,7 @@ import { ChatIcon } from '../../components/chat/chatIcons'
 
 const TechnicalTickets = lazy(() => import('../../components/TechnicalTickets'))
 const SuperAdminTicketSection = lazy(() => import('../../components/SuperAdminTicketSection'))
+const StationWhatsApp = lazy(() => import('../fro/pages/StationWhatsApp'))
 
 const NAV = [
   { id:'dashboard',  path:'/recruiter/dashboard',  label:'Dashboard',  icon:Grid,   eyebrow:'Overview',  sub:'Your hiring at a glance' },
@@ -28,7 +29,8 @@ const NAV = [
   { id:'candidates', path:'/recruiter/candidates', label:'Candidates', icon:Users,  eyebrow:'People',    sub:'Search and filter every applicant' },
   { id:'daily-report', path:'/recruiter/daily-report', label:'Daily Report', icon:FileTxt, eyebrow:'Daily', sub:'Your hiring report for the day' },
   { id:'tickets',    path:'/recruiter/tickets',    label:'Tickets',    icon:FileTxt, eyebrow:'Support',   sub:'Raise and track your tickets' },
-  { id:'chat',       path:'/recruiter/chat',       label:'UCS Chat',  icon:ChatIcon, eyebrow:'Team', sub:'Company announcements — read only' },
+  { id:'chat',       path:'/recruiter/chat',       label:'UCS Chat',  icon:ChatIcon, eyebrow:'Team', sub:'Company announcements - read only' },
+  { id:'whatsapp',   path:'/recruiter/whatsapp',   label:'WhatsApp',  icon:ChatIcon, eyebrow:'Inbox', sub:'Assigned WhatsApp numbers' },
 ]
 
 function Sidebar({ open, onClose, onOpenSettings }) {
@@ -184,6 +186,7 @@ function AppShell() {
             <Route path="tickets" element={<TechnicalTickets panel="recruiter" />} />
             <Route path="to-super-admin" element={<SuperAdminTicketSection panel="recruiter" />} />
             <Route path="chat" element={<ChatWorkspace />} />
+            <Route path="whatsapp" element={<StationWhatsApp />} />
             <Route path="*" element={<Navigate to="dashboard" replace />} />
           </Routes>
           </Suspense>

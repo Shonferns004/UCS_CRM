@@ -5,7 +5,7 @@
  *   • every worked lead resets to pending at the month boundary;
  *   • Promise to Pay and Follow Up carry over;
  *   • DND never re-opens;
- *   • refusals keep their own 60-day rolling cooldown;
+ *   • refusals (not_interested) also reset on the 1st — no separate cooldown;
  *   • History shows the current month in full and, from older months, only
  *     Promise to Pay / Follow Up.
  */
@@ -14,7 +14,6 @@ import assert from 'node:assert/strict';
 
 import {
   PRESERVED_ASSIGNMENT_STATUSES,
-  COOLDOWN_ASSIGNMENT_STATUSES,
   CARRY_OVER_DISPOSITIONS,
   shouldResetAssignmentStatus,
   isCarryOverDisposition,
@@ -35,9 +34,9 @@ test('promises, DND and pending survive the monthly reset', () => {
   assert.ok(PRESERVED_ASSIGNMENT_STATUSES.includes('dnd'));
 });
 
-test('refusals are left to the 60-day rolling cooldown', () => {
-  for (const status of COOLDOWN_ASSIGNMENT_STATUSES) {
-    assert.equal(shouldResetAssignmentStatus(status), false, `${status} must not reset on the 1st`);
+test('refusals reset on the month boundary (no separate cooldown)', () => {
+  for (const status of ['not_interested', 'not_interested_now', 'NOT_INTERESTED']) {
+    assert.equal(shouldResetAssignmentStatus(status), true, `${status} must reset on the 1st`);
   }
 });
 

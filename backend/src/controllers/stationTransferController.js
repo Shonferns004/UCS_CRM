@@ -5,12 +5,14 @@ import { invalidateFroCaches } from './froController.js';
 
 const FILTERS = new Set(['all', 'premium', 'high', 'medium', 'low', 'below']);
 const FREQUENCY_FILTERS = new Set([
-  'all', 'one_time', 'monthly', 'two_month', 'quarterly',
+  'all', 'one_time', 'monthly', 'sub_monthly', 'monthly_or_less', 'two_month', 'quarterly',
   'half_yearly', 'yearly', 'more_than_yearly', 'no_donation', 'not_available',
 ]);
 const FREQUENCY_LABELS = {
   one_time: 'One-Time Donor',
   monthly: '1 Month Donor',
+  sub_monthly: 'Sub-Monthly Donor',
+  monthly_or_less: 'Monthly / Sub-Monthly',
   two_month: '2 Month Donor',
   quarterly: 'Quarterly Donor (3 Months)',
   half_yearly: 'Half-Yearly Donor (6 Months)',
@@ -41,14 +43,34 @@ const frequencyLabel = (count, firstDate, lastDate) => {
   return `${rounded} Month Donor`;
 };
 
+const gapMonthsOf = (r) => {
+  const n = Number(r.cnt) || 0;
+  if (n < 2 || !r.first_date || !r.last_date) return null;
+  const first = new Date(r.first_date).getTime();
+  const last = new Date(r.last_date).getTime();
+  if (!Number.isFinite(first) || !Number.isFinite(last) || last <= first) return null;
+  return (last - first) / 86400000 / 30.4375 / (n - 1);
+};
+
 const decorateFrequency = (rows) => rows.map(r => ({
   ...r,
+  gap_months: gapMonthsOf(r),
   frequency_label: frequencyLabel(r.cnt, r.first_date, r.last_date),
 }));
 
-const applyFrequency = (rows, frequency) => (
-  frequency === 'all' ? rows : rows.filter(r => r.frequency_label === FREQUENCY_LABELS[frequency])
-);
+const applyFrequency = (rows, frequency) => {
+  if (frequency === 'all') return rows;
+  // "Less than a month" is an explicit transfer filter: donors who give more
+  // often than once a month (raw gap below 1). The normal "Monthly" label
+  // already includes them because it rounds to 1 month.
+  if (frequency === 'sub_monthly') {
+    return rows.filter(r => Number.isFinite(r.gap_months) && r.gap_months < 1);
+  }
+  if (frequency === 'monthly_or_less') {
+    return rows.filter(r => Number.isFinite(r.gap_months) && r.gap_months <= 1.5);
+  }
+  return rows.filter(r => r.frequency_label === FREQUENCY_LABELS[frequency]);
+};
 
 const frequencyCounts = (rows) => {
   const counts = { all: rows.length };
@@ -56,6 +78,8 @@ const frequencyCounts = (rows) => {
     const key = FREQUENCY_KEYS[r.frequency_label] || 'not_available';
     counts[key] = (counts[key] || 0) + 1;
   }
+  counts.sub_monthly = rows.filter(r => Number.isFinite(r.gap_months) && r.gap_months < 1).length;
+  counts.monthly_or_less = rows.filter(r => Number.isFinite(r.gap_months) && r.gap_months <= 1.5).length;
   return counts;
 };
 const parseList = (v) => [...new Set(

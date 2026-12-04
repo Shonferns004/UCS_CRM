@@ -462,7 +462,6 @@ export default function MyDonors({ embedded = false, portalEl = null, onDetailSt
   const [donationCategoryFilter, setDonationCategoryFilter] = useState(savedView?.donationCategoryFilter || 'all');
   const [donationFrequencyFilter, setDonationFrequencyFilter] = useState(savedView?.donationFrequencyFilter || 'all');
   const filterRailRef = useRef(null);
-  const [filterRailScroll, setFilterRailScroll] = useState({ left: false, right: false });
   // MY LEADS list view: the currently opened lead (null = showing the list).
   const [activeDonor, setActiveDonor] = useState(null);
   // Deep link from the topbar bell: /fro/my-leads?alert=<assignmentId>.
@@ -476,35 +475,6 @@ export default function MyDonors({ embedded = false, portalEl = null, onDetailSt
   // until the FRO asks for it, so the header stays one clean line.
   const [waLeads, setWaLeads] = useState([]);
   const [showWaLeads, setShowWaLeads] = useState(false);
-
-  const updateFilterRail = useCallback(() => {
-    const el = filterRailRef.current;
-    if (!el) return;
-    setFilterRailScroll({
-      left: el.scrollLeft > 2,
-      right: el.scrollLeft + el.clientWidth < el.scrollWidth - 2,
-    });
-  }, []);
-
-  useEffect(() => {
-    const el = filterRailRef.current;
-    if (!el) return;
-    updateFilterRail();
-    el.addEventListener('scroll', updateFilterRail, { passive: true });
-    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updateFilterRail) : null;
-    if (ro) ro.observe(el);
-    window.addEventListener('resize', updateFilterRail);
-    return () => {
-      el.removeEventListener('scroll', updateFilterRail);
-      if (ro) ro.disconnect();
-      window.removeEventListener('resize', updateFilterRail);
-    };
-  }, [updateFilterRail]);
-
-  useEffect(() => {
-    const t = setTimeout(updateFilterRail, 0);
-    return () => clearTimeout(t);
-  }, [listView, dataTab, selectedNgo, selectedStation, donationStatusFilter, donationCategoryFilter, donationFrequencyFilter, showWaLeads, updateFilterRail]);
 
   // PC mice have a vertical wheel only: over the filter rail, translate it to
   // horizontal scroll so the controls can be reached without a touchpad.
@@ -522,12 +492,6 @@ export default function MyDonors({ embedded = false, portalEl = null, onDetailSt
     return () => el.removeEventListener('wheel', onWheel);
   }, []);
 
-  const scrollFilterRail = (direction) => {
-    const el = filterRailRef.current;
-    if (!el) return;
-    const delta = Math.max(160, Math.round(el.clientWidth * 0.7)) * direction;
-    el.scrollBy({ left: delta, behavior: 'smooth' });
-  };
   const [waSource, setWaSource] = useState('whatsapp');
 
   // Deep link from the topbar bell: /fro/my-leads?alert=<assignmentId>.
@@ -947,16 +911,17 @@ export default function MyDonors({ embedded = false, portalEl = null, onDetailSt
     })();
 
     return () => { cancelled = true; };
-  }, [dataTab, selectedStation, selectedNgo, donationStatusFilter, donationCategoryFilter, monthlyView]);
+  }, [dataTab, selectedStation, selectedNgo, donationStatusFilter, donationCategoryFilter, donationFrequencyFilter, monthlyView]);
 
   // Monthly Allocation: a separate filter inside My Leads. The backend already
   // resolves the queue by the FRO's current station, so a station handover
-  // automatically moves the same monthly book to the new FRO.
+  // automatically moves the same monthly book to the new FRO. Poll + focus
+  // refresh so an admin's assign/revert cannot leave a stale list open.
   useEffect(() => {
     if (!monthlyView) return;
     let cancelled = false;
-    setLoading(true);
-    (async () => {
+    const loadMonthly = async (showLoading = false) => {
+      if (showLoading) setLoading(true);
       try {
         const rows = await api('/fro/monthly-assigned', { _prefix: 'ucs' });
         if (cancelled) return;
@@ -983,7 +948,7 @@ export default function MyDonors({ embedded = false, portalEl = null, onDetailSt
           donor_type: r.donor_type || '',
           donation_category: CATEGORY_LABEL[r.category] || '',
           donation_frequency_label: r.frequency_label || '',
-          donation_status_label: 'Active',
+          donation_status_label: r.active === false ? 'Inactive' : 'Active',
           donor_amount: r.total_amount || 0,
           total_donated: r.total_amount || 0,
           _monthly: true,
@@ -1005,8 +970,16 @@ export default function MyDonors({ embedded = false, portalEl = null, onDetailSt
       } finally {
         if (!cancelled) setLoading(false);
       }
-    })();
-    return () => { cancelled = true; };
+    };
+    loadMonthly(true);
+    const timer = setInterval(() => loadMonthly(false), 60 * 1000);
+    const onFocus = () => loadMonthly(false);
+    window.addEventListener('focus', onFocus);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+      window.removeEventListener('focus', onFocus);
+    };
   }, [monthlyView, historyRefresh]);
 
   useEffect(() => {
@@ -1095,7 +1068,16 @@ export default function MyDonors({ embedded = false, portalEl = null, onDetailSt
   }, []);
 
   const stationOpts = (tab, station) => {
-    const opts = { newOnly: tab === 'new', oldOnly: tab === 'old', highTierOnly: tab === 'high_tier' };
+    // A frequency filter is a property of the donor, not of the allotment
+    // batch. New/Old split the queue by how the donor arrived, so a monthly
+    // filter limited to one tab showed just the handful of monthly donors in
+    // that batch (often one) while the transferred monthly book sat in Old.
+    // While a frequency is selected, ask for both batches at once.
+    const filterByFrequency = !!donationFrequencyFilter && donationFrequencyFilter !== 'all';
+    const opts = {
+      ...(filterByFrequency ? {} : { newOnly: tab === 'new', oldOnly: tab === 'old' }),
+      highTierOnly: tab === 'high_tier',
+    };
     // Ask the backend for the FULL allotted list. It returns every assigned donor
     // and flags the suppressed ones (is_suppressed / suppress_reason) rather than
     // deleting them, so the list can show everything behind the "Show
@@ -1106,6 +1088,9 @@ export default function MyDonors({ embedded = false, portalEl = null, onDetailSt
     if (selectedNgo) opts.ngoId = selectedNgo;
     if (donationStatusFilter && donationStatusFilter !== 'all') opts.donationStatus = donationStatusFilter;
     if (donationCategoryFilter && donationCategoryFilter !== 'all') opts.donationCategory = donationCategoryFilter;
+    // Filter on the server too: the list is capped at `limit`, so a client-only
+    // pass would filter the first page and miss donors further down the queue.
+    if (donationFrequencyFilter && donationFrequencyFilter !== 'all') opts.donationFrequency = donationFrequencyFilter;
     return opts;
   };
 
@@ -1154,7 +1139,7 @@ export default function MyDonors({ embedded = false, portalEl = null, onDetailSt
       setTotal(rTotal);
       if (r && !Array.isArray(r) && r.counts?.allotted) setAllottedTotal(r.counts.allotted);
     }).catch((err) => { console.error('API error:', err.message); });
-  }, [dataTab, selectedStation, selectedNgo, donationStatusFilter, donationCategoryFilter, monthlyView]);
+  }, [dataTab, selectedStation, selectedNgo, donationStatusFilter, donationCategoryFilter, donationFrequencyFilter, monthlyView]);
 
   const debouncedReload = useCallback(() => {
     if (debounceReloadRef.current) clearTimeout(debounceReloadRef.current);
@@ -2254,6 +2239,17 @@ export default function MyDonors({ embedded = false, portalEl = null, onDetailSt
     // is_suppressed, so it sits behind the "Hidden" toggle and the counts
     // reconcile with the batch the admin distributed. A lead the FRO worked
     // today stays visible, badged "DONE TODAY".
+    // Frequency buckets are label strings. The Monthly option deliberately
+    // covers both the rounded "1 Month Donor" bucket and the sub-monthly bucket
+    // used by the monthly book, so one choice means "monthly or more often".
+    const matchesFrequency = (label) => {
+      if (donationFrequencyFilter === 'all') return true;
+      const value = String(label || '');
+      if (donationFrequencyFilter === '1 Month Donor') {
+        return value === '1 Month Donor' || value === 'Sub-Monthly Donor';
+      }
+      return value === donationFrequencyFilter;
+    };
     const suppressedCount = donors.filter(d => d.is_suppressed).length;
     const closedCount = donors.filter(d => !d.is_suppressed && d.suppress_reason).length;
     const visible = donors.filter(d => {
@@ -2262,7 +2258,7 @@ export default function MyDonors({ embedded = false, portalEl = null, onDetailSt
         if (selectedStation !== 'all' && (d._monthly_station || d.station) !== selectedStation) return false;
         if (selectedNgo && d.ngo_id !== selectedNgo) return false;
       }
-      if (donationFrequencyFilter !== 'all' && String(d.donation_frequency_label || '') !== donationFrequencyFilter) return false;
+      if (!matchesFrequency(d.donation_frequency_label)) return false;
       return true;
     });
 
@@ -2352,7 +2348,7 @@ export default function MyDonors({ embedded = false, portalEl = null, onDetailSt
       + (showHistoryFallback ? historyFallbackLeads.length : historyInlineItems.length);
     const historyScoped = historyLeads.filter(d => inActiveBucket(d, dataTab));
     const historyFiltered = isHistory ? historyScoped.filter(d => {
-      if (donationFrequencyFilter !== 'all' && String(d.donation_frequency_label || '') !== donationFrequencyFilter) return false;
+      if (!matchesFrequency(d.donation_frequency_label)) return false;
       // Do NOT hide a lead that produced a donation this month: it is used, and
       // History is exactly where it belongs. (Hiding it made donated leads look
       // like they had vanished from both Leads and History.)
@@ -2446,6 +2442,11 @@ export default function MyDonors({ embedded = false, portalEl = null, onDetailSt
 
     const viewFilterValue = isOverdueTab ? 'overdue' : listView;
     const dataFilterValue = monthlyView ? 'monthly' : (showWaLeads ? 'ss' : dataTab);
+    // Status/category/frequency narrow the allotment itself. While one is on,
+    // the footer must count the filtered rows, not the whole allotment.
+    const donorAttrFiltered = donationStatusFilter !== 'all'
+      || donationCategoryFilter !== 'all'
+      || donationFrequencyFilter !== 'all';
     const viewFilterOptions = [
       { value: 'leads', label: 'Leads', badge: leadsBadgeCount },
       { value: 'followups', label: 'Follow Ups', badge: followUpActive.length },
@@ -2467,6 +2468,11 @@ export default function MyDonors({ embedded = false, portalEl = null, onDetailSt
     const frequencyOptions = [
       { value: 'all', label: 'All freq.' },
       { value: 'One-Time Donor', label: 'One-time' },
+      // The FRO frequency labeller rounds every gap below 1.5 months to
+      // "1 Month Donor", so this one option covers monthly + less-than-a-month
+      // donors. The list is the FRO's whole pending allotment (New + Old), not
+      // just the selected batch.
+      { value: '1 Month Donor', label: 'Monthly (incl. less than a month)' },
       { value: '2 Month Donor', label: '2 Month' },
       { value: 'Quarterly Donor (3 Months)', label: 'Quarterly' },
       { value: 'Half-Yearly Donor (6 Months)', label: 'Half-Yearly' },
@@ -2490,8 +2496,8 @@ export default function MyDonors({ embedded = false, portalEl = null, onDetailSt
 
     return (
       <div className="detail-card" style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', ...(embedded ? { border: 'none' } : {}) }}>
-        {/* Filter bar — search, view, data set and every narrowing filter share
-            one line. The old segmented pills are now premium dropdowns. */}
+        {/* Filter bar — a full-width search line, then the view, data set and
+            every narrowing dropdown on one line beneath it. */}
         <div style={{ position: 'relative', padding: isCompact ? '10px 10px 6px' : '14px 18px 8px', flexShrink: 0 }}>
           <div className="fro-filter-bar" aria-label="Lead filters">
             <div className="fro-filter-search">
@@ -2514,19 +2520,6 @@ export default function MyDonors({ embedded = false, portalEl = null, onDetailSt
                 </button>
               )}
             </div>
-
-            {(filterRailScroll.left || filterRailScroll.right) && (
-              <button
-                type="button"
-                className="fro-filter-scroll-btn"
-                onClick={() => scrollFilterRail(-1)}
-                disabled={!filterRailScroll.left}
-                aria-label="Scroll filters left"
-                title="Scroll filters left"
-              >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><polyline points="15 18 9 12 15 6" /></svg>
-              </button>
-            )}
 
             <div className="fro-filter-scroll" ref={filterRailRef}>
             <Dropdown
@@ -2591,19 +2584,6 @@ export default function MyDonors({ embedded = false, portalEl = null, onDetailSt
             </button>
 
             </div>
-
-            {(filterRailScroll.left || filterRailScroll.right) && (
-              <button
-                type="button"
-                className="fro-filter-scroll-btn"
-                onClick={() => scrollFilterRail(1)}
-                disabled={!filterRailScroll.right}
-                aria-label="Scroll filters right"
-                title="Scroll filters right"
-              >
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round"><polyline points="9 18 15 12 9 6" /></svg>
-              </button>
-            )}
           </div>
 
 
@@ -2921,17 +2901,17 @@ export default function MyDonors({ embedded = false, portalEl = null, onDetailSt
                       display: 'flex', alignItems: 'center', gap: isCompact ? 10 : 14,
                       padding: isCompact ? '11px 11px' : '14px 16px',
                     }}>
-                    <div className={`fro-lead-avatar${d.is_disposed ? ' is-disposed' : ''}`} style={{ width: isCompact ? 36 : 42, height: isCompact ? 36 : 42, borderRadius: '50%', color: d.is_disposed ? '#64748b' : '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: isCompact ? 12 : 14, fontWeight: 700, flexShrink: 0 }}>
+                    <div className={`fro-lead-avatar${d.is_disposed ? ' is-disposed' : ''}${d.donation_status_label === 'Active' ? ' is-active' : d.donation_status_label === 'Inactive' ? ' is-inactive' : ''}`} style={{ width: isCompact ? 36 : 42, height: isCompact ? 36 : 42, borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: isCompact ? 12 : 14, fontWeight: 700, flexShrink: 0 }}>
                       {initials(d.donor_name || '')}
                     </div>
-                    <div style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: isCompact ? 6 : 8 }}>
-                      <div style={{ minWidth: 0 }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
-                          <span className="fro-lead-name" style={{ fontSize: isCompact ? 13 : 14, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{titleCaseName(d.donor_name) || 'Unknown'}</span>
+                    <div className="fro-lead-body">
+                      <div className="fro-lead-main">
+                        <div className="fro-lead-title-row">
+                          <span className="fro-lead-name" style={{ fontSize: isCompact ? 13 : 14 }}>{titleCaseName(d.donor_name) || 'Unknown'}</span>
                           {d.is_new && dataTab !== 'high_tier' && (
                             <span style={{ flexShrink: 0, padding: '1px 6px', borderRadius: 999, background: '#16a34a', color: '#fff', fontSize: isCompact ? 8 : 9, fontWeight: 700 }}>NEW</span>
                           )}
-                          <span className="fro-lead-station" style={{ flexShrink: 0, whiteSpace: 'nowrap' }}>
+                          <span className="fro-lead-station">
                             {d.ngo_name || '—'} <span style={{ color: '#cfd8e5' }}>|</span> {d.station || '—'}
                           </span>
                         </div>
@@ -2939,7 +2919,6 @@ export default function MyDonors({ embedded = false, portalEl = null, onDetailSt
                           <div className="fro-lead-chips" style={{ display: 'flex', gap: 5, flexWrap: 'wrap', marginTop: 5 }}>
                             {d.donation_category && donationChip(categoryLabelWithRange(d.donation_category), categoryTone(d.donation_category))}
                             {d.donation_frequency_label && donationChip(d.donation_frequency_label, 'freq')}
-                            {d.donation_status_label && donationChip(d.donation_status_label, d.donation_status_label === 'Active' ? 'active' : 'inactive')}
                             {d.last_donation_age_label && donationChip(
                               d.last_donation_age_label === 'Date Not Available'
                                 ? 'Last Donation: Date Not Available'
@@ -2950,9 +2929,9 @@ export default function MyDonors({ embedded = false, portalEl = null, onDetailSt
                           </div>
                         )}
                       </div>
-                      <div className="fro-lead-status" style={{ flexShrink: 0, display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4, minWidth: isCompact ? 96 : 116 }}>
+                      <div className="fro-lead-status">
                         <span className="fro-lead-phone" style={{ whiteSpace: 'nowrap' }}>{d.donor_mobile || '—'}</span>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                        <div className="fro-lead-status-chips">
                         {d.type ? (
                           <>
                             <span style={{ padding: `1px 7px`, borderRadius: 999, fontSize: 9, fontWeight: 700, whiteSpace: 'nowrap', background: d.type === 'promise' ? '#ede9fe' : d.type === 'callback' ? '#dbeafe' : '#dcfce7', color: d.type === 'promise' ? '#7e22ce' : d.type === 'callback' ? '#1d4ed8' : '#166534' }}>
@@ -3060,7 +3039,7 @@ export default function MyDonors({ embedded = false, portalEl = null, onDetailSt
                   : historyInlineItems.length
                     ? `Showing ${renderedItems.length} of ${listItems.length} (${visibleForLeads.length} pending + ${historyInlineItems.length} history)`
                       + (hasMoreRef.current ? ' · scroll for more' : ' · all shown')
-                    : `Showing ${renderedItems.length} of ${allottedTotal || total || donors.length} allotted lead(s)`
+                    : `Showing ${renderedItems.length} of ${donorAttrFiltered ? (listItems.length || total || donors.length) : (allottedTotal || total || donors.length)} allotted lead(s)`
                     + (hasMoreRef.current ? ' · scroll for more' : ' · all shown')
                     + (closedCount ? ` · ${closedCount} already worked${dataTab === 'high_tier' ? '' : ' — filter by status'}` : '')
                     + (suppressedCount ? ` \u00b7 ${suppressedCount} held back (${dataTab === 'high_tier' ? 'DND, donated, completed' : 'DND, donated this month'})` : '')

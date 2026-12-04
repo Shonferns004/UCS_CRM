@@ -41,7 +41,7 @@ export default function StationWhatsApp() {
       const data = await api('/openwa-assignments/mine', { cache: 'no-store' });
       const list = data?.assignments || [];
       setAssignments(list);
-      setError(list.length ? '' : 'No WhatsApp session is assigned to your station yet.');
+      setError(list.length ? '' : 'No WhatsApp session is assigned to you yet.');
     } catch (err) {
       setError(err?.message || 'Could not load your WhatsApp numbers.');
     } finally {
@@ -99,7 +99,35 @@ export default function StationWhatsApp() {
   return (
     <div className="fro-station-whatsapp fro-whatsapp-workspace">
       <style>{`
-        .panel-fro .content-body:has(.fro-whatsapp-workspace) { padding: 0; overflow: hidden; }
+        /* HR, Recruiter and NGO Admin normally let the window scroll. The WhatsApp
+           workspace needs a definite-height flex shell, exactly like FRO, or the
+           chat grows past the viewport and pushes the composer below the fold. */
+        .panel-hr:has(.fro-whatsapp-workspace) .app,
+        .panel-recruiter:has(.fro-whatsapp-workspace) .app,
+        .panel-ngo-admin:has(.fro-whatsapp-workspace) .app {
+          height: 100vh;
+          height: 100dvh;
+          min-height: 0;
+          overflow: hidden;
+        }
+        .panel-hr:has(.fro-whatsapp-workspace) .main,
+        .panel-recruiter:has(.fro-whatsapp-workspace) .main,
+        .panel-ngo-admin:has(.fro-whatsapp-workspace) .main {
+          display: flex;
+          flex-direction: column;
+          min-width: 0;
+          min-height: 0;
+          overflow: hidden;
+        }
+        .panel-hr:has(.fro-whatsapp-workspace) .content-body,
+        .panel-recruiter:has(.fro-whatsapp-workspace) .content-body,
+        .panel-ngo-admin:has(.fro-whatsapp-workspace) .content-body {
+          flex: 1;
+          min-height: 0;
+          overflow: hidden;
+          padding: 0;
+        }
+        .content-body:has(.fro-whatsapp-workspace) { padding: 0; overflow: hidden; }
         .fro-whatsapp-workspace {
           height: 100%;
           min-height: 0;
@@ -205,7 +233,7 @@ export default function StationWhatsApp() {
         <div className="fwa-state">
           <WhatsAppIcon size={38} />
           <h2>WhatsApp</h2>
-          <p>{error || 'No WhatsApp session is assigned to your station yet.'}</p>
+          <p>{error || 'No WhatsApp session is assigned to you yet.'}</p>
         </div>
       ) : (
         <div className="fwa-shell">

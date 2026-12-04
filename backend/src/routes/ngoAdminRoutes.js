@@ -49,7 +49,9 @@ import {
   listMonthlyStations,
   assignMonthlyDonors,
   revertMonthlyAllocations,
+  getMonthlyDonorReport,
 } from '../controllers/monthlyAllocationController.js';
+import { getReactivationMaster } from '../controllers/reactivationMasterController.js';
 import {
   getFroWorkers,
   getAccessibleNgos,
@@ -391,6 +393,9 @@ router.post('/followup-loans/:id/revoke', revokeFollowUpLoan);
 // Snapshot per (month, NGO) + exclusive routing to a chosen FRO. Donor
 // ownership in fro_assignments is never rewritten; revert only flips the
 // allocation status so the station FRO sees the donor again.
+router.get('/monthly-donors/report', getMonthlyDonorReport);
+// Station-level reactivation prediction + fair target-balanced workload plan.
+router.get('/reactivation-master', getReactivationMaster);
 router.get('/monthly-runs', listMonthlyRuns);
 router.post('/monthly-runs', generateMonthlyRun);
 router.get('/monthly-fros', listMonthlyFros);

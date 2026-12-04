@@ -145,20 +145,28 @@ export async function markAllLeadAlertsSeen(workerId) {
 }
 
 // Opening a lead from the normal queue (not from the bell) is the same "seen"
-// signal. Keyed by donor because that is what the FRO screen knows.
-export async function markAlertsSeenForDonor(workerId, donorId) {
+// signal. Keyed by donor because that is what the FRO screen knows, but scoped
+// to the NGO when the caller has it: the same donor can sit in another NGO's
+// queue, and reading the BSCT copy must not clear the AFLF alert.
+export async function markAlertsSeenForDonor(workerId, donorId, ngoId = null) {
   if (!workerId || !donorId) return 0;
+  const params = [workerId, donorId];
+  let ngoClause = '';
+  if (ngoId) {
+    params.push(ngoId);
+    ngoClause = ` and fa.ngo_id = $${params.length}`;
+  }
   const { rows } = await db._pool.query(
     `update fro_lead_alerts a
         set seen_at = now()
        from fro_assignments fa
       where fa.id = a.assignment_id
-        and fa.donor_id = $2
+        and fa.donor_id = $2${ngoClause}
         and a.worker_id = $1
         and a.seen_at is null
         and a.attended_at is null
       returning a.id`,
-    [workerId, donorId],
+    params,
   );
   return rows.length;
 }

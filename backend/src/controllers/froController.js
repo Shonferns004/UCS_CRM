@@ -13,6 +13,7 @@ import {
   batchCreateAssignments,
   findAssignmentById,
   updateAssignmentStatus,
+  updateAssignmentStatusForPair,
   getDashboardStats,
   createScheduledContact,
   completeAllScheduledByAssignment,
@@ -146,7 +147,7 @@ const FRO_DONORS_REDIS_MAX_BYTES = 512 * 1024;
 const FRO_DONORS_KEY_PARAMS = [
   'status', 'status_group', 'ngo_id', 'station', 'new_only', 'old_only', 'high_tier_only',
   'verified_only', 'active_only', 'inactive_only', 'include_suppressed', 'all_statuses',
-  'period', 'limit', 'offset', 'donation_status', 'donation_category',
+  'period', 'limit', 'offset', 'donation_status', 'donation_category', 'donation_frequency',
 ];
 
 /**
@@ -356,6 +357,41 @@ async function monthlyAllocatedOutDonorKeys(workerId) {
     return new Set((rows || []).map(r => `${r.donor_id}|${r.ngo_id}`));
   } catch (e) {
     console.warn('[monthly] out-allocation lookup skipped:', e?.message || String(e));
+    return new Set();
+  }
+}
+
+// Donors routed to a station this worker does NOT own. Used by history /
+// search / timeline so the source station stops showing a donor that has been
+// handed to another station for the month. The target station's FRO (permanent
+// or temporary full-station access) keeps it.
+async function monthlyAllocatedAwayKeys(workerId) {
+  try {
+    const { rows } = await db._pool.query(
+      `SELECT a.donor_id, a.ngo_id
+         FROM monthly_allocations a
+         JOIN monthly_runs r ON r.id = a.run_id
+        WHERE a.status = 'ACTIVE'
+          AND r.month = $1
+          AND NOT (
+            EXISTS (
+              SELECT 1 FROM fro_station_assignments fsa
+               WHERE fsa.ngo_id = a.ngo_id AND fsa.station = a.owner_station
+                 AND fsa.fro_worker_id = $2
+            )
+            OR EXISTS (
+              SELECT 1 FROM temporary_data_assignments t
+               WHERE t.ngo_id = a.ngo_id AND t.station = a.owner_station
+                 AND t.working_fro_worker_id = $2
+                 AND t.status IN ('ACTIVE', 'SCHEDULED')
+                 AND now() >= t.starts_at AND now() < t.expires_at
+            )
+          )`,
+      [istMonthKey(), workerId],
+    );
+    return new Set((rows || []).map(r => `${r.donor_id}|${r.ngo_id}`));
+  } catch (e) {
+    console.warn('[monthly] away-allocation lookup skipped:', e?.message || String(e));
     return new Set();
   }
 }
@@ -3873,16 +3909,27 @@ export const getMyDonors = async (req, res) => {
     // pending twin must never shadow a disposed/worked row, otherwise a lead
     // that was legally disposed (e.g. 'others') resurfaces with stale
     // 'pending' status. Rank: terminal disposition > money done
-    // > not-connected terminal > everything else.
+    // > scheduled / retryable not-connected > everything else.
+    const DEDUP_WORKED_STATUSES = new Set([
+      'scheduled', 'callback', 'follow_up', 'office_program_visit',
+      'office_visit_scheduled', 'program_visit_scheduled', 'contacted',
+    ]);
     const dedupRank = (x) => {
       if (TERMINAL_DISPOSITIONS.has(x.status)) return 0;
       if (MONEY_DONE_STATUSES.has(x.status)) return 1;
+      if (DEDUP_WORKED_STATUSES.has(x.status)) return 2;
       if (NOT_CONNECTED_DISPOSITION_DETAILS.has(x.status)) return 2;
+      if (RETRYABLE_NOT_CONNECTED_DETAILS.has(x.status)) return 2;
       return 3;
     };
     assignments.sort((x, y) => {
       const r = dedupRank(x) - dedupRank(y);
       if (r !== 0) return r;
+      // Prefer the row that was actually worked (has a contact stamp) over a
+      // never-touched twin, then keep the older assignment for stability.
+      const xTouched = x.last_contacted_at ? 1 : 0;
+      const yTouched = y.last_contacted_at ? 1 : 0;
+      if (xTouched !== yTouched) return yTouched - xTouched;
       return (x.assigned_at || '').localeCompare(y.assigned_at || '');
     });
 
@@ -4023,31 +4070,35 @@ export const getMyDonors = async (req, res) => {
     const nowISO = now.toISOString();
 
     // Latest disposition per donor for THIS worker via a single DISTINCT ON
-    // query. Must be scoped to fro_worker_id — donor_ids are global and the
-    // same donor can be allotted to several FROs/stations, so another FRO's
-    // wrong_number/terminal disposition must never hide this FRO's lead.
+    // query. Scoped to fro_worker_id — donor_ids are global and the same donor
+    // can be allotted to several FROs/stations, so another FRO's wrong_number /
+    // terminal disposition must never hide this FRO's lead. Also scoped to the
+    // NGO: the same donor can be live under BSCT and AFLF, and a BSCT
+    // disposition must not hide or close the AFLF copy.
     const notConnectedForeverIds = new Set();
     const terminalForeverIds = new Set();
-    // Latest disposition detail + timestamp per donor: the detail decides whether
-    // a donor is terminal-forever, and the timestamp lets a monthly rollover that
-    // re-opened a soft refusal be told apart from one that is still genuinely
-    // terminal.
-    const latestDispByDonor = {};
+    // Latest disposition per (donor, NGO), with its assignment id and timestamp.
+    // Keys are `${donor_id}|${ngo_id}`.
+    const pairKeyOf = (row) => `${row.donor_id}|${row.ngo_id}`;
+    const latestDispByPair = {};
     if (donorIds.length > 0) {
       const { rows: latestDisps } = await db._pool.query(
-        `SELECT DISTINCT ON (donor_id) donor_id, disposition_detail, created_at
-         FROM fro_donor_logs
-         WHERE donor_id = ANY($1) AND action = 'disposition' AND fro_worker_id = $2
-         ORDER BY donor_id, created_at DESC`,
+        `SELECT DISTINCT ON (l.donor_id, fa.ngo_id)
+                l.donor_id, fa.ngo_id, l.assignment_id, l.disposition_detail, l.created_at
+           FROM fro_donor_logs l
+           JOIN fro_assignments fa ON fa.id = l.assignment_id
+          WHERE l.donor_id = ANY($1) AND l.action = 'disposition' AND l.fro_worker_id = $2
+          ORDER BY l.donor_id, fa.ngo_id, l.created_at DESC`,
         [donorIds, workerId]
       );
       for (const log of latestDisps || []) {
-        latestDispByDonor[log.donor_id] = log;
+        const key = `${log.donor_id}|${log.ngo_id}`;
+        latestDispByPair[key] = log;
         if (NOT_CONNECTED_DISPOSITION_DETAILS.has(log.disposition_detail)) {
-          notConnectedForeverIds.add(log.donor_id);
+          notConnectedForeverIds.add(key);
         }
         if (TERMINAL_DISPOSITIONS.has(log.disposition_detail)) {
-          terminalForeverIds.add(log.donor_id);
+          terminalForeverIds.add(key);
         }
       }
     }
@@ -4058,8 +4109,9 @@ export const getMyDonors = async (req, res) => {
     // Hard terminals (wrong_number, dnd, …) are not in the soft-refusal set, so
     // they stay blocked even if a rollover marker happens to be present.
     const isRolloverReopenedRefusal = (r) => {
-      if (!r.rollover_at || !terminalForeverIds.has(r.donor_id)) return false;
-      const d = latestDispByDonor[r.donor_id];
+      const key = pairKeyOf(r);
+      if (!r.rollover_at || !terminalForeverIds.has(key)) return false;
+      const d = latestDispByPair[key];
       if (d && !NOT_INTERESTED_DISPOSITION_DETAILS.has(d.disposition_detail)) return false;
       return !d || new Date(r.rollover_at) > new Date(d.created_at);
     };
@@ -4069,18 +4121,40 @@ export const getMyDonors = async (req, res) => {
     // THIS worker, it must not be selectable again today — even for a retryable
     // disposition (ringing/busy). Tomorrow, retryability is recalculated by the
     // existing rules. Scoped to fro_worker_id (this worker) so disposing a donor
-    // under FRO-1 never blocks it for FRO-2.
+    // under FRO-1 never blocks it for FRO-2, and to the NGO so it never hides
+    // the same donor's copy under a different NGO.
     const disposedTodayIds = new Set();
     if (donorIds.length > 0) {
       const { start, end } = istDayBounds();
       const { rows: todayRows } = await db._pool.query(
-        `SELECT DISTINCT donor_id FROM fro_donor_logs
-         WHERE donor_id = ANY($1) AND fro_worker_id = $2
-           AND action = 'disposition'
-           AND created_at >= $3 AND created_at < $4`,
+        `SELECT DISTINCT l.donor_id, fa.ngo_id
+           FROM fro_donor_logs l
+           JOIN fro_assignments fa ON fa.id = l.assignment_id
+          WHERE l.donor_id = ANY($1) AND l.fro_worker_id = $2
+            AND l.action = 'disposition'
+            AND l.created_at >= $3 AND l.created_at < $4`,
         [donorIds, workerId, start.toISOString(), end.toISOString()]
       );
-      for (const log of todayRows || []) disposedTodayIds.add(log.donor_id);
+      for (const log of todayRows || []) disposedTodayIds.add(`${log.donor_id}|${log.ngo_id}`);
+    }
+
+    // The row surfaced for a pair can be the "pending twin" while the real
+    // disposition sits on another row of the same pair. Derive the effective
+    // status from the pair's latest disposition so yesterday's work can never
+    // reappear as a fresh pending lead today. NGO-scoped: the other NGO's copy
+    // keeps its own status.
+    for (const r of result) {
+      const d = latestDispByPair[pairKeyOf(r)];
+      if (!d) continue;
+      // A rollover that happened after the disposition intentionally re-opened
+      // the pair; keep it pending.
+      if (r.rollover_at && new Date(r.rollover_at) > new Date(d.created_at)) continue;
+      // Never let an older log overwrite a later real contact.
+      if (r.last_contacted_at && new Date(r.last_contacted_at) > new Date(d.created_at)) continue;
+      const effective = dispositionDetailToStatus(d.disposition_detail);
+      if (!effective) continue;
+      r.status = effective;
+      if (!r.last_contacted_at) r.last_contacted_at = d.created_at;
     }
 
     const SCHEDULE_CALLBACK_DISPOSITIONS = new Set([
@@ -4167,12 +4241,12 @@ export const getMyDonors = async (req, res) => {
     const suppressedReasonFor = (r) => {
       if (isDndRow(r)) return SUPPRESS_REASONS.DND;
       if (monthDonatedSet.has(r.assignment_id)) return SUPPRESS_REASONS.DONATED_THIS_MONTH;
-      if (disposedTodayIds.has(r.donor_id)) return SUPPRESS_REASONS.DISPOSED_TODAY;
+      if (disposedTodayIds.has(pairKeyOf(r))) return SUPPRESS_REASONS.DISPOSED_TODAY;
       if (HARD_TERMINAL_STATUSES.has(r.status)) return SUPPRESS_REASONS.HARD_TERMINAL;
       if (MONEY_DONE_STATUSES.has(r.status)) return SUPPRESS_REASONS.MONEY_DONE;
       if (SCHEDULE_CALLBACK_DISPOSITIONS.has(r.status)) return SUPPRESS_REASONS.SCHEDULED;
-      if (terminalForeverIds.has(r.donor_id) && !isRolloverReopenedRefusal(r)) return SUPPRESS_REASONS.TERMINAL_FOREVER;
-      if (notConnectedForeverIds.has(r.donor_id) && !MONEY_DONE_STATUSES.has(r.status)) {
+      if (terminalForeverIds.has(pairKeyOf(r)) && !isRolloverReopenedRefusal(r)) return SUPPRESS_REASONS.TERMINAL_FOREVER;
+      if (notConnectedForeverIds.has(pairKeyOf(r)) && !MONEY_DONE_STATUSES.has(r.status)) {
         return SUPPRESS_REASONS.NOT_CONNECTED_FOREVER;
       }
       return null;
@@ -4252,7 +4326,7 @@ export const getMyDonors = async (req, res) => {
         //     batch the admin distributed.
         for (const r of result) {
           const isDone = HIGH_TIER_DONE_STATUSES.has(r.status);
-          if (disposedTodayIds.has(r.donor_id) && !isDone) highTierDisposedToday += 1;
+          if (disposedTodayIds.has(pairKeyOf(r)) && !isDone) highTierDisposedToday += 1;
           if (isDone) {
             highTierCompleted += 1;
             r.is_suppressed = true;
@@ -4270,7 +4344,7 @@ export const getMyDonors = async (req, res) => {
           // already applies this same disposedTodayIds exclusion; the list must
           // match it or a "DONE TODAY" lead keeps sitting in the Leads tab.
           if (!isPendingStatus) return false;
-          if (disposedTodayIds.has(r.donor_id)) return false;
+          if (disposedTodayIds.has(pairKeyOf(r))) return false;
           return true;
         });
       }
@@ -4285,12 +4359,12 @@ export const getMyDonors = async (req, res) => {
     const workableFiltered = result.filter(r => {
       // NULL/empty status rows are never-worked assignments; treat as pending.
       if (!isQueueableStatus(r)) return false;
-      if (disposedTodayIds.has(r.donor_id)) return false;
+      if (disposedTodayIds.has(pairKeyOf(r))) return false;
       if (HARD_TERMINAL_STATUSES.has(r.status)) return false;
       if (MONEY_DONE_STATUSES.has(r.status)) return false;
       if (SCHEDULE_CALLBACK_DISPOSITIONS.has(r.status)) return false;
-      if (terminalForeverIds.has(r.donor_id) && !isRolloverReopenedRefusal(r)) return false;
-      if (notConnectedForeverIds.has(r.donor_id) && !MONEY_DONE_STATUSES.has(r.status)) return false;
+      if (terminalForeverIds.has(pairKeyOf(r)) && !isRolloverReopenedRefusal(r)) return false;
+      if (notConnectedForeverIds.has(pairKeyOf(r)) && !MONEY_DONE_STATUSES.has(r.status)) return false;
       return true;
     });
 
@@ -4405,13 +4479,16 @@ export const getMyDonors = async (req, res) => {
       }
     }
 
-    // Per-NGO labels power the new Active/Inactive and Category filters. When
-    // either filter is used we must label the whole scope before slicing; when
-    // they are not used, only the returned page is labelled (cheaper).
+    // Per-NGO labels power the Active/Inactive, Category and Frequency filters.
+    // When any of them is used we must label the whole scope before slicing;
+    // when they are not used, only the returned page is labelled (cheaper).
     const donationStatus = String(req.query.donation_status || '').toLowerCase();
     const donationCategory = String(req.query.donation_category || '').trim().toLowerCase();
+    const donationFrequency = String(req.query.donation_frequency || '').trim();
+    const hasFrequencyFilter = !!donationFrequency && donationFrequency !== 'all';
     const needsLabelFilter = (donationStatus === 'active' || donationStatus === 'inactive')
-      || (donationCategory && donationCategory !== 'all');
+      || (donationCategory && donationCategory !== 'all')
+      || hasFrequencyFilter;
 
     if (needsLabelFilter) {
       await attachDonorNgoLabels(filtered);
@@ -4429,6 +4506,18 @@ export const getMyDonors = async (req, res) => {
         };
         const wantCategory = categoryByKey[donationCategory] || req.query.donation_category;
         filtered = filtered.filter(r => r.donation_category === wantCategory);
+      }
+      if (hasFrequencyFilter) {
+        // The UI's single "Monthly (incl. less than a month)" bucket covers
+        // both the rounded 1-month label and the monthly book's sub-monthly
+        // label, mirroring the client-side match in MyDonors.
+        const wantMonthly = donationFrequency === '1 Month Donor';
+        filtered = filtered.filter(r => {
+          const label = String(r.donation_frequency_label || '');
+          return wantMonthly
+            ? (label === '1 Month Donor' || label === 'Sub-Monthly Donor')
+            : label === donationFrequency;
+        });
       }
     }
 
@@ -4687,6 +4776,12 @@ export const updateDonorStatus = async (req, res) => {
     }
 
     const result = await updateAssignmentStatus(assignment.id, updates);
+    // Mirror onto every live row of this (donor, ngo) pair. A twin row left on
+    // its old status would re-surface the lead tomorrow; other NGOs are never
+    // touched because the pair is ngo-scoped.
+    await updateAssignmentStatusForPair(donorId, resolvedNgo || result?.ngo_id, updates).catch((syncErr) => {
+      console.warn('pair status sync skipped for donor', donorId, ':', syncErr.message);
+    });
     // A status change moves the lead in/out of the workable stack and can flip
     // its suppressed flag, so the cached dashboard, target and search payloads
     // are now wrong.
@@ -5004,6 +5099,19 @@ export const createDonorLogHandler = async (req, res) => {
     if (!assignment) return denyWithTempAccessCode(res, workerId, donorId, 404, 'Donor not found or no NGO assigned');
     if (await blockedByLoan(res, workerId, assignment.id)) return;
 
+    // The pair this save belongs to. A disposition is per (donor, ngo), never
+    // per donor alone: the same donor can be live under BSCT and AFLF, and the
+    // other NGO's copy must stay untouched.
+    let pairNgoId = ngo_id || assignment.ngo_id || null;
+    if (!pairNgoId) {
+      const { data: row } = await db
+        .from('fro_assignments')
+        .select('ngo_id')
+        .eq('id', assignment.id)
+        .maybeSingle();
+      pairNgoId = row?.ngo_id || null;
+    }
+
     const logData = {
       assignment_id: assignment.id,
       donor_id: donorId,
@@ -5093,8 +5201,12 @@ export const createDonorLogHandler = async (req, res) => {
       }
 
       // Any logged interaction means the worker attempted this donor — clear
-      // the NEW flag so it stops counting/pinning as fresh data.
+      // the NEW flag so it stops counting/pinning as fresh data. Do it on every
+      // live row of the pair so a twin cannot keep showing as NEW.
       await db.from('fro_assignments').update({ is_new: false }).eq('id', assignment.id);
+      await updateAssignmentStatusForPair(donorId, pairNgoId, { is_new: false }).catch((syncErr) => {
+        console.warn('pair is_new sync skipped for donor', donorId, ':', syncErr.message);
+      });
       // The bell alert is done the moment the lead is actually worked.
       void markAlertsAttended(assignment.id).catch(() => {});
 
@@ -5113,6 +5225,12 @@ export const createDonorLogHandler = async (req, res) => {
         await updateAssignmentStatus(assignment.id, {
           status: 'donation_collected',
           last_contacted_at: now,
+        });
+        await updateAssignmentStatusForPair(donorId, pairNgoId, {
+          status: 'donation_collected',
+          last_contacted_at: now,
+        }).catch((syncErr) => {
+          console.warn('pair donation sync skipped for donor', donorId, ':', syncErr.message);
         });
       } else if (action === 'disposition' && disposition_detail) {
         await completeAllScheduledByAssignment(assignment.id);
@@ -5135,10 +5253,19 @@ export const createDonorLogHandler = async (req, res) => {
         }
 
         await updateAssignmentStatus(assignment.id, statusUpdates);
+        await updateAssignmentStatusForPair(donorId, pairNgoId, statusUpdates).catch((syncErr) => {
+          console.warn('pair disposition sync skipped for donor', donorId, ':', syncErr.message);
+        });
       } else if (action === 'call' || action === 'visit') {
         await updateAssignmentStatus(assignment.id, {
           status: 'contacted',
           last_contacted_at: now,
+        });
+        await updateAssignmentStatusForPair(donorId, pairNgoId, {
+          status: 'contacted',
+          last_contacted_at: now,
+        }).catch((syncErr) => {
+          console.warn('pair contact sync skipped for donor', donorId, ':', syncErr.message);
         });
       }
 
@@ -5412,10 +5539,17 @@ export const scheduleContact = async (req, res) => {
       created_by: workerId,
     });
 
-    await updateAssignmentStatus(assignment.id, {
+    const updated = await updateAssignmentStatus(assignment.id, {
       status: 'scheduled',
       last_contacted_at: new Date().toISOString(),
       next_follow_up: istDateString(scheduled_at),
+    });
+    await updateAssignmentStatusForPair(donorId, updated?.ngo_id || ngo_id, {
+      status: 'scheduled',
+      last_contacted_at: new Date().toISOString(),
+      next_follow_up: istDateString(scheduled_at),
+    }).catch((syncErr) => {
+      console.warn('pair schedule sync skipped for donor', donorId, ':', syncErr.message);
     });
 
     return res.json({ message: 'Contact scheduled', data: contact });
@@ -6583,6 +6717,15 @@ export const getMyHistory = async (req, res) => {
       if (allowed && !allowed.has(Number(fa.id))) return false;
       return true;
     });
+
+    // Monthly Allocation: a donor handed to another station for the month is
+    // removed from the source FRO's timeline too.
+    const monthlyAwayHistory = await monthlyAllocatedAwayKeys(workerId);
+    if (monthlyAwayHistory.size > 0) {
+      visibleLogs = visibleLogs.filter(l => !monthlyAwayHistory.has(
+        `${l.fro_assignments?.donor_id}|${l.fro_assignments?.ngo_id}`,
+      ));
+    }
 
     // A lead that has since moved to a station where this FRO's temporary
     // access was revoked/expired is not this station's work anymore, so it must
@@ -8580,7 +8723,10 @@ export const searchDonors = async (req, res) => {
           });
         }
       }
-      return res.json(result);
+      const away = await monthlyAllocatedAwayKeys(workerId);
+      return res.json(away.size > 0
+        ? result.filter(r => !away.has(`${r.donor_id}|${r.ngo_id}`))
+        : result);
     }
 
     // Default: search all donors in scope (not disposed-filtered)
@@ -8617,7 +8763,12 @@ export const searchDonors = async (req, res) => {
     const scopeKey = `fro:search:${workerId}:${[...scopePairs].sort().join(',')}`;
     const resultKey = `${scopeKey}:${searchTerm}`;
     const hitResult = cacheGet(resultKey, FRO_SEARCH_TTL_MS);
-    if (hitResult !== undefined) return res.json(hitResult);
+    if (hitResult !== undefined) {
+      const away = await monthlyAllocatedAwayKeys(workerId);
+      return res.json(away.size > 0
+        ? hitResult.filter(r => !away.has(`${r.donor_id}|${r.ngo_id}`))
+        : hitResult);
+    }
 
     let donorIdsInScope = cacheGet(scopeKey, FRO_SEARCH_SCOPE_TTL_MS);
     if (donorIdsInScope === undefined) {
@@ -8757,8 +8908,12 @@ export const searchDonors = async (req, res) => {
       }
     }
 
-    cacheSet(resultKey, result);
-    return res.json(result);
+    const awaySearch = await monthlyAllocatedAwayKeys(workerId);
+    const searchResult = awaySearch.size > 0
+      ? result.filter(r => !awaySearch.has(`${r.donor_id}|${r.ngo_id}`))
+      : result;
+    cacheSet(resultKey, searchResult);
+    return res.json(searchResult);
   } catch (error) {
     return res.status(500).json({ message: error.message });
   }
@@ -9338,6 +9493,15 @@ export const getMyDisposedLeads = async (req, res) => {
         result.push(...filtered);
       }
     } catch (e) { console.warn('[disposed] workable-lead filter skipped:', e?.message); }
+
+    // Monthly Allocation: hide donors routed to another station for the month.
+    // The target station's FRO sees them in the Monthly queue instead.
+    const monthlyAwayDisposed = await monthlyAllocatedAwayKeys(workerId);
+    if (monthlyAwayDisposed.size > 0) {
+      const kept = result.filter(r => !monthlyAwayDisposed.has(`${r.donor_id}|${r.ngo_id}`));
+      result.length = 0;
+      result.push(...kept);
+    }
 
     // Oldest disposition first, with every DND lead at the very end. DND is a
     // terminal "do not contact" outcome; keeping those interleaved buried the

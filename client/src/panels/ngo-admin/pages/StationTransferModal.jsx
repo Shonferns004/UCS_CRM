@@ -16,7 +16,7 @@ const FILTERS = [
 const FREQUENCY_OPTIONS = [
   { key: 'all', label: 'All frequencies' },
   { key: 'one_time', label: 'One-Time Donor' },
-  { key: 'monthly', label: 'Monthly (1 Month)' },
+  { key: 'monthly', label: 'Monthly (includes less than a month)' },
   { key: 'two_month', label: '2 Month Donor' },
   { key: 'quarterly', label: 'Quarterly (3 Months)' },
   { key: 'half_yearly', label: 'Half-Yearly (6 Months)' },
@@ -125,6 +125,7 @@ export default function StationTransferModal({ stations = [], allNgos = [], onCl
 
   const counts = preview?.counts || {};
   const bsctCounts = preview?.bsct_counts || {};
+  const freqCounts = preview?.frequency_counts || {};
   const eligible = preview?.eligible ?? 0;
   const matched = preview?.matched ?? 0;
   const skipped = preview?.skipped_at_target ?? 0;
@@ -213,10 +214,14 @@ export default function StationTransferModal({ stations = [], allNgos = [], onCl
           <label className="field">
             Donation frequency
             <select value={frequency} onChange={e => setFrequency(e.target.value)} disabled={sources.length === 0}>
-              {FREQUENCY_OPTIONS.map(f => <option key={f.key} value={f.key}>{f.label}</option>)}
+              {FREQUENCY_OPTIONS.map(f => {
+                const n = f.key === 'all' ? freqCounts.all : freqCounts[f.key];
+                return <option key={f.key} value={f.key}>{f.label}{n != null ? ` — ${Number(n).toLocaleString('en-IN')}` : ''}</option>;
+              })}
             </select>
             <span style={{ fontSize: 10.5, color: 'var(--ink-soft)' }}>
-              Monthly = average gap between donations is about 1 month (2+ receipts).
+              Monthly includes donors giving once a month or more often — less-than-a-month donors are included.
+              Active and inactive donors are both included.
             </span>
           </label>
 

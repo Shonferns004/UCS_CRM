@@ -87,7 +87,7 @@ export default function MyLeadsSuspense() {
   // leads/suspense split stays a single hairline between the two panes.
   return (
     <div ref={shellRef} className="my-leads-shell" style={{ height: '100%', position: 'relative', display: 'flex', flexDirection: 'column', padding: 0, boxSizing: 'border-box', minHeight: 0 }}>
-      <div className="my-leads-bottom" style={{ flex: '1 1 0', minHeight: isMobile ? 680 : 0, display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '3fr 2fr', gap: 0, minWidth: 0 }}>
+      <div className="my-leads-bottom" style={{ flex: '1 1 0', minHeight: isMobile ? 680 : 0, display: 'grid', gridTemplateColumns: isMobile ? '1fr' : 'minmax(420px, 2.6fr) minmax(0, 1fr)', gap: 0, minWidth: 0 }}>
         <div className="my-leads-pane" style={{
           minWidth: 0, minHeight: 0,
           position: 'relative',

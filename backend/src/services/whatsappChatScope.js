@@ -62,12 +62,44 @@ export async function stationScopeForRequest(req) {
     return { admin: false, pairs: new Set(), workerId: null, agentId: null, role };
   }
   const { permanent, temporary } = await stationAccessForWorker(identity.workerId, identity.agentId);
+  const pairs = new Set([...permanent, ...temporary]);
+  // Direct member grants are outside the station/team model: FRO single/multiple
+  // access, and department members who hold no station. A department grant gets
+  // the whole session; an FRO grant is narrowed to their stations when they hold
+  // one for that NGO, otherwise it is also a full inbox.
+  let directSessions = new Set();
+  let fullNumbers = new Set();
+  try {
+    const { rows } = await db._pool.query(
+      `SELECT m.ngo_id, m.department, n.id AS number_id, n.session_id
+         FROM whatsapp_number_members m
+         JOIN whatsapp_numbers n ON n.id = m.number_id
+        WHERE m.worker_id = $1`,
+      [identity.workerId],
+    );
+    for (const row of rows) {
+      if (row.session_id) directSessions.add(row.session_id);
+      if (!row.number_id) continue;
+      if (!row.ngo_id) {
+        fullNumbers.add(row.number_id);
+        continue;
+      }
+      const hasStationForNgo = [...pairs].some((key) => key.startsWith(`${row.ngo_id}\u0000`));
+      if (!hasStationForNgo) fullNumbers.add(row.number_id);
+    }
+  } catch {
+    // The members table is created on boot; an older deployment keeps station access.
+    directSessions = new Set();
+    fullNumbers = new Set();
+  }
   return {
     admin: false,
-    pairs: new Set([...permanent, ...temporary]),
+    pairs,
     workerId: identity.workerId,
     agentId: identity.agentId,
     role,
+    directSessions,
+    fullNumbers,
   };
 }
 
@@ -351,9 +383,9 @@ export async function mirroredStationsForSession(sessionId) {
 /** Gateway sessions the caller may open, or null for an admin (all sessions). */
 export async function sessionIdsForScope(scope) {
   if (!scope || scope.admin) return null;
-  if (scope.pairs.size === 0) return new Set();
+  const ids = new Set(scope.directSessions || []);
+  if (scope.pairs.size === 0) return ids;
 
-  const ids = new Set();
   try {
     // Direct station grants plus the current members of the number's teams.
     const rows = await effectiveStationRows();
@@ -883,6 +915,8 @@ export async function visibleChatKeys(numberId, scope, lidMap = new Map()) {
 /** Same, but resolves the LID aliases present in a gateway chat list. */
 export async function visibleChatKeysForList(numberId, scope, chatIds) {
   if (!scope || scope.admin) return null;
+  // A department grant is a full inbox: no station filter on any chat.
+  if (scope.fullNumbers?.has(numberId)) return null;
   const lidMap = await lidMapFor(chatIds);
   return visibleChatKeys(numberId, scope, lidMap);
 }
@@ -908,6 +942,8 @@ async function assertChatVisibleInner(req, scope, sessionId, chatId) {
 
   const number = await getNumberForSession(sessionId);
   if (!number) return false;
+  // Department members hold the whole number, not one station's chats.
+  if (scope.fullNumbers?.has(number.id)) return true;
 
   // Groups are shared across every station that can use this number. They are
   // never station-owned and never become Leads.

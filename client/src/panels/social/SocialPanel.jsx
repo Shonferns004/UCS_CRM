@@ -29,6 +29,7 @@ const MediaManagement = lazy(() => import('../event-head/pages/MediaManagement')
 // the Event Manager's Event Reports screen; surfaced here for the Social team,
 // opening straight on the Monthly tab.
 const EventReports = lazy(() => import('../event-head/pages/EventReports'))
+const StationWhatsApp = lazy(() => import('../fro/pages/StationWhatsApp'))
 
 // Social Media Manager workspace. Mirrors the Developer panel's self-contained
 // shell (inline styles, own toast host) and hosts the report, the shared monthly
@@ -48,6 +49,7 @@ const NAV = [
   // from members because the review is her call (see canAssign below).
   { id: 'approvals', path: '/social/approvals', label: 'Report Approvals', icon: 'approvals', headOnly: true },
   { id: 'chat', path: '/social/chat', label: 'Community', icon: 'chat' },
+  { id: 'whatsapp', path: '/social/whatsapp', label: 'WhatsApp', icon: 'chat' },
 ]
 
 const ICONS = {
@@ -184,6 +186,7 @@ export default function SocialPanel() {
             <Route path="leads" element={<SocialLeadsReport />} />
             <Route path="approvals" element={<SocialReportApprovals />} />
             <Route path="chat" element={<ChatWorkspace />} />
+            <Route path="whatsapp" element={<StationWhatsApp />} />
             <Route path="*" element={<Navigate to="/social/daily-report" replace />} />
           </Routes>
         </div>

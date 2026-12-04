@@ -17,6 +17,7 @@ import SidebarFooter from '../../components/admin-sidebar/SidebarFooter';
 
 const TechnicalTickets = lazy(() => import('../../components/TechnicalTickets'));
 const SuperAdminTicketSection = lazy(() => import('../../components/SuperAdminTicketSection'));
+const StationWhatsApp = lazy(() => import('../fro/pages/StationWhatsApp'));
 
 const NAV = [
   { id: 'dashboard', path: '/dev-panel', label: 'Dashboard', icon: 'dashboard' },
@@ -26,6 +27,7 @@ const NAV = [
   { id: 'daily-report', path: '/dev-panel/daily-report', label: 'Daily Report', icon: 'description' },
   { id: 'qr', path: '/dev-panel/qr', label: 'QR Codes', icon: 'qr_code' },
   { id: 'chat', path: '/dev-panel/chat', label: 'UCS Chat', icon: 'chat' },
+  { id: 'whatsapp', path: '/dev-panel/whatsapp', label: 'WhatsApp', icon: 'chat' },
 ];
 
 const ICONS = {
@@ -106,6 +108,7 @@ export default function DevPanel() {
             <Route path="daily-report" element={<DevDailyReport />} />
             <Route path="qr" element={<GenerateQR />} />
             <Route path="chat" element={<ChatWorkspace />} />
+        <Route path="whatsapp" element={<StationWhatsApp />} />
             <Route path="tickets/:id" element={<TicketDetail />} />
             <Route path="tickets/new" element={<Suspense fallback={<div style={{ textAlign: 'center', padding: 40, color: 'var(--ink-soft)', fontSize: 13 }}>Loading...</div>}><TechnicalTickets panel="dev_panel" /></Suspense>} />
             <Route path="to-super-admin" element={<Suspense fallback={<div style={{ textAlign: 'center', padding: 40, color: 'var(--ink-soft)', fontSize: 13 }}>Loading...</div>}><SuperAdminTicketSection panel="dev_panel" /></Suspense>} />

@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { createPortal } from 'react-dom'
 import { Routes, Route, NavLink, useNavigate, useLocation, Navigate } from 'react-router-dom'
-import { LayoutDashboard, Users, Gift, Ticket, MessagesSquare, Trophy } from 'lucide-react'
+import { LayoutDashboard, Users, Gift, Ticket, MessagesSquare, Trophy, PanelLeftClose, PanelLeftOpen } from 'lucide-react'
 import { useUcs } from '../../store'
 import { themes, applyTheme } from '../hr/theme'
 import { getScheduled, getCallbacks } from './api/donors'
@@ -535,6 +535,16 @@ function WorkAnniversaryPopup() {
 
 function Sidebar({ open, onClose, si, onOpenSettings, user, onOpenIncentive, onOpenRace, onOpenStats }) {
   const location = useLocation()
+  // The FRO rail starts pinned open; this small control collapses it to the
+  // 64px icon rail (hover still opens it) and remembers the choice.
+  const [railPinned, setRailPinned] = useState(() => {
+    try { return localStorage.getItem('fro_rail_pinned') !== '0' } catch { return true }
+  })
+  const toggleRail = () => setRailPinned((value) => {
+    const next = !value
+    try { localStorage.setItem('fro_rail_pinned', next ? '1' : '0') } catch { /* storage unavailable */ }
+    return next
+  })
   const nav = [...NAV_BASE]
   // One sidebar entry for WhatsApp. The assigned numbers are a small switcher inside the
   // WhatsApp page, next to the chat, instead of a separate sidebar tab per number.
@@ -573,10 +583,20 @@ function Sidebar({ open, onClose, si, onOpenSettings, user, onOpenIncentive, onO
   return (
     <>
       {open && <div className="sidebar-overlay" onClick={onClose} />}
-      <aside className={`sidebar rail-pinned${open ? ' open' : ''}`}>
+      <aside className={`sidebar${railPinned ? ' rail-pinned' : ''}${open ? ' open' : ''}`}>
         <div className="sb-header">
           <div className="sb-mark">FRO</div>
           <div className="sb-brand"><h1>UFS</h1></div>
+          <button
+            type="button"
+            className="sb-pin"
+            onClick={toggleRail}
+            aria-label={railPinned ? 'Collapse sidebar' : 'Expand sidebar'}
+            aria-expanded={railPinned}
+            title={railPinned ? 'Collapse sidebar' : 'Expand sidebar'}
+          >
+            {railPinned ? <PanelLeftClose size={12} /> : <PanelLeftOpen size={12} />}
+          </button>
           <button className="sidebar-close" onClick={onClose} aria-label="Close menu">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
           </button>

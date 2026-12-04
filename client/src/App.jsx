@@ -115,9 +115,12 @@ function PanelWrapper({ roleKey }) {
       played = true
       if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return true
       ctx = gsap.context(() => {
+        // clearProps is essential: a non-none transform on `.main` turns it
+        // into the containing block for position:fixed descendants, which
+        // pushes panel modals (centered in the full page height) off-screen.
         gsap.fromTo(el,
           { autoAlpha: 0, y: 10 },
-          { autoAlpha: 1, y: 0, duration: 0.45, ease: 'power3.out', overwrite: 'auto' },
+          { autoAlpha: 1, y: 0, duration: 0.45, ease: 'power3.out', overwrite: 'auto', clearProps: 'transform' },
         )
       }, el)
       return true

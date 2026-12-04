@@ -169,7 +169,7 @@ router.put('/donors/:id/mark-seen', async (req, res) => {
     if (error) throw error;
     // Opening a lead from the queue is the same "seen" as opening it from the
     // bell, so the alert badge clears either way.
-    void markAlertsSeenForDonor(req.user.id, donorId).catch(() => {});
+    void markAlertsSeenForDonor(req.user.id, donorId, ngo_id).catch(() => {});
     return res.json({ message: 'Marked as seen' });
   } catch (error) {
     return res.status(500).json({ message: error.message });

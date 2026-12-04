@@ -9,9 +9,9 @@
 //   • a Promise to Pay and a Follow Up are promises made to a donor, so they
 //     survive the boundary;
 //   • DND is a permanent do-not-contact stop and is never re-opened;
-//   • not_interested / not_interested_now use their own 60-day rolling cooldown,
-//     so the month boundary must not short-circuit them;
-//   • everything else (callback, ringing, busy, done, …) resets.
+//   • everything else — including a refusal (not_interested / not_interested_now)
+//     — resets at the boundary. There is no separate 60-day refusal cooldown:
+//     the business asked for one rule, the first of the month.
 
 // Previous-month dispositions that stay visible in History.
 // "Follow Up" in the FRO picker is stored as `scheduled` (see
@@ -37,20 +37,19 @@ export const PRESERVED_ASSIGNMENT_STATUSES = [
   'office_visit_scheduled', 'program_visit_scheduled', 'office_program_visit',
 ];
 
-// Refusals return on their own rolling clock (NOT_INTERESTED_COOLDOWN_DAYS),
-// never on the 1st. Excluded from the monthly bulk reset.
-export const COOLDOWN_ASSIGNMENT_STATUSES = ['not_interested', 'not_interested_now'];
-
 const normalise = (value) => String(value ?? '').trim().toLowerCase();
 
 /**
  * Should this assignment status be reset to 'pending' at the month boundary?
  * NULL/empty status already means pending, so it is preserved.
+ *
+ * Refusals (not_interested / not_interested_now) are NOT special-cased: the
+ * monthly boundary is the only reset clock, so a prior-month refusal comes back
+ * with every other prior-month disposition.
  */
 export function shouldResetAssignmentStatus(status) {
   const s = normalise(status) || 'pending';
-  return !PRESERVED_ASSIGNMENT_STATUSES.includes(s)
-    && !COOLDOWN_ASSIGNMENT_STATUSES.includes(s);
+  return !PRESERVED_ASSIGNMENT_STATUSES.includes(s);
 }
 
 /** Is this disposition one of the promises that carries across months? */

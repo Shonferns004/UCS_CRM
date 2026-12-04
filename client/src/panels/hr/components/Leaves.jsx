@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useHR } from '../store';
 import { Pill, SkeletonRows } from './ui';
 import { Check, X } from '../icons';
@@ -149,7 +150,10 @@ export default function Leaves() {
       </div>
 
       {/* ==================== DETAIL MODAL ==================== */}
-      {selectedLeave && (
+      {/* Portal to <body> so the fixed overlay is never trapped inside a
+          transformed page element (the panel entrance animation transforms
+          `.main`, which otherwise throws the card far off-screen). */}
+      {selectedLeave && createPortal(
         <div 
           onClick={() => setSelectedLeave(null)}
           style={{
@@ -165,9 +169,10 @@ export default function Leaves() {
               background: '#FFFFFF',
               width: '100%',
               maxWidth: '420px',
+              maxHeight: '90vh',
               borderRadius: '16px',
               boxShadow: '0 25px 60px rgba(0,0,0,0.12), 0 4px 20px rgba(0,0,0,0.06)',
-              overflow: 'hidden',
+              overflowY: 'auto',
             }}
           >
             {/* ── Header ── */}
@@ -433,7 +438,8 @@ export default function Leaves() {
             </div>
 
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </>
   );
