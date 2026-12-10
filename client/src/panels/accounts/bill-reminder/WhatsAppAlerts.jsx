@@ -631,8 +631,8 @@ export default function WhatsAppAlerts() {
               <span>Auto-mark paid from WhatsApp replies (AI)</span>
             </label>
             <div style={{ fontSize: 11.5, color: 'var(--rem-ink-soft)', marginTop: 2 }}>
-              Contact reminder message ko quote karke “paid” / “ho gaya” / “bhugtan kar diya” likhe,
-              to AI wahi reminder paid mark karega aur next due advance ho jayega.
+              Quote the reminder message and reply “paid” / “done” / “settled”. AI will mark that
+              reminder paid and advance its next due date automatically.
             </div>
           </div>
 

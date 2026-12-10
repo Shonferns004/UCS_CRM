@@ -144,6 +144,24 @@ const DELIVERY_COLUMNS = `
   r.day_of_month, r.month_of_year, r.notes, r.completed_at
 `;
 
+async function resolveChatPhone(chatId) {
+  const raw = String(chatId || '');
+  if (!raw) return '';
+  if (raw.endsWith('@lid')) {
+    const lid = raw.split('@')[0].split(':')[0];
+    try {
+      const { rows } = await db._pool.query(
+        `SELECT phone FROM openwa.lid_mappings WHERE lid = $1 LIMIT 1`,
+        [lid],
+      );
+      if (rows[0]?.phone) return normalizePhoneNumber(rows[0].phone);
+    } catch {
+      // fall through to the digits in the id
+    }
+  }
+  return normalizePhoneNumber(raw);
+}
+
 async function findDelivery({ quotedMessageId, chatId, quotedBody, config }) {
   if (quotedMessageId) {
     const { rows } = await db._pool.query(
@@ -160,8 +178,9 @@ async function findDelivery({ quotedMessageId, chatId, quotedBody, config }) {
 
   // Legacy fallback: a message sent before wa_message_id was stored still has
   // its reminder text on the recipient's phone. Match that text against this
-  // phone's recent reminder deliveries.
-  const digits = normalizePhoneNumber(chatId);
+  // phone's recent reminder deliveries. A @lid chat resolves through the
+  // gateway's lid_mappings row to the real phone first.
+  const digits = await resolveChatPhone(chatId);
   const quoted = normText(quotedBody);
   if (!digits || !quoted) return null;
 
@@ -276,6 +295,23 @@ async function releasePaidMark(deliveryId) {
   );
 }
 
+async function sendConfirmation({ config, row, digits, text }) {
+  try {
+    // A @lid chat is not always sendable by the gateway; the resolved phone JID
+    // is the same chat and always is.
+    const targetChatId = String(row.chat_id || '').endsWith('@lid') && digits
+      ? `${digits}@c.us`
+      : row.chat_id;
+    await sendChatText({
+      sessionId: config.session_id,
+      chatId: targetChatId,
+      text,
+    });
+  } catch (error) {
+    console.warn('[reminder whatsapp ai] confirmation send failed:', error?.message || error);
+  }
+}
+
 async function processInbound(row, inboundId, config) {
   const delivery = await findDelivery({
     quotedMessageId: row.quoted_message_id,
@@ -310,6 +346,8 @@ async function processInbound(row, inboundId, config) {
     return { status: 'ignored', reason: 'not a paid reply' };
   }
 
+  const digits = await resolveChatPhone(row.chat_id);
+
   if (delivery.completed_at) {
     await finishInbound(inboundId, {
       status: 'ignored',
@@ -318,6 +356,12 @@ async function processInbound(row, inboundId, config) {
       confidence: classification.confidence,
       deliveryId: delivery.delivery_id,
       reminderId: delivery.reminder_id,
+    });
+    await sendConfirmation({
+      config,
+      row,
+      digits,
+      text: `✅ Already marked as paid: ${delivery.title}`,
     });
     return { status: 'ignored', reason: 'reminder already completed' };
   }
@@ -332,10 +376,15 @@ async function processInbound(row, inboundId, config) {
       deliveryId: delivery.delivery_id,
       reminderId: delivery.reminder_id,
     });
+    await sendConfirmation({
+      config,
+      row,
+      digits,
+      text: `✅ Already marked as paid: ${delivery.title}`,
+    });
     return { status: 'ignored', reason: 'reminder already marked paid' };
   }
 
-  const digits = normalizePhoneNumber(row.chat_id);
   const payer = String(row.chat_name || '').trim() || (digits ? `+${digits}` : 'WhatsApp contact');
   const options = { paid_by: payer };
   if (Number(delivery.amount) > 0) options.amount = delivery.amount;
@@ -362,17 +411,9 @@ async function processInbound(row, inboundId, config) {
   });
 
   const confirmation = result.nextDue
-    ? `✅ Payment recorded: ${delivery.title}\nNext due: ${formatDate(result.nextDue)}`
-    : `✅ Paid mark ho gaya: ${delivery.title}`;
-  try {
-    await sendChatText({
-      sessionId: config.session_id,
-      chatId: row.chat_id,
-      text: confirmation,
-    });
-  } catch (error) {
-    console.warn('[reminder whatsapp ai] confirmation send failed:', error?.message || error);
-  }
+    ? `✅ Marked as paid: ${delivery.title}\nNext due: ${formatDate(result.nextDue)}`
+    : `✅ Marked as paid: ${delivery.title}`;
+  await sendConfirmation({ config, row, digits, text: confirmation });
 
   return { status: 'processed', reminderId: delivery.reminder_id, title: delivery.title };
 }
@@ -442,7 +483,15 @@ async function runReplyPoll() {
               )
               OR EXISTS (
                 SELECT 1 FROM reminder_whatsapp_deliveries d
-                 WHERE d.phone = regexp_replace(m."chatId", '[^0-9]', '', 'g')
+                 WHERE d.phone = CASE
+                         WHEN m."chatId" LIKE '%@lid' THEN (
+                           SELECT regexp_replace(lm.phone, '[^0-9]', '', 'g')
+                             FROM openwa.lid_mappings lm
+                            WHERE lm.lid = split_part(m."chatId", '@', 1)
+                            LIMIT 1
+                         )
+                         ELSE regexp_replace(m."chatId", '[^0-9]', '', 'g')
+                       END
                    AND d.sent_at > now() - interval '14 days'
               )
             )

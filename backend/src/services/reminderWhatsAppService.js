@@ -630,9 +630,9 @@ export async function sendTestReminderWhatsApp({ phones, text } = {}) {
   const istTime = new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' });
   const body = String(text || '').trim() || [
     '✅ Bill Reminder WhatsApp test',
-    'CRM se ye test message hai.',
+    'This is a test message from the CRM.',
     `Time: ${istTime}`,
-    'Due / overdue reminders isi number par aayenge.',
+    'Due and overdue reminders will arrive on this number.',
   ].join('\n');
 
   const results = [];
