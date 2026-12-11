@@ -1,5 +1,13 @@
 import db from '../config/db.js';
 import groq, { GROQ_CHAT_MODEL } from '../config/groq.js';
+import {
+  claimDigestItem,
+  findDigestByQuote,
+  findLatestDigestForChat,
+  parseDigestPositions,
+  releaseDigestItem,
+  resolveChatPhone,
+} from './reminderWhatsAppDigestService.js';
 import { completeReminderRecord } from './reminderCompletionService.js';
 import {
   buildReminderMessage,
@@ -143,24 +151,6 @@ const DELIVERY_COLUMNS = `
   r.category, r.owner, r.frequency_type, r.frequency_interval,
   r.day_of_month, r.month_of_year, r.notes, r.completed_at
 `;
-
-async function resolveChatPhone(chatId) {
-  const raw = String(chatId || '');
-  if (!raw) return '';
-  if (raw.endsWith('@lid')) {
-    const lid = raw.split('@')[0].split(':')[0];
-    try {
-      const { rows } = await db._pool.query(
-        `SELECT phone FROM openwa.lid_mappings WHERE lid = $1 LIMIT 1`,
-        [lid],
-      );
-      if (rows[0]?.phone) return normalizePhoneNumber(rows[0].phone);
-    } catch {
-      // fall through to the digits in the id
-    }
-  }
-  return normalizePhoneNumber(raw);
-}
 
 async function findDelivery({ quotedMessageId, chatId, quotedBody, config }) {
   if (quotedMessageId) {
@@ -312,7 +302,158 @@ async function sendConfirmation({ config, row, digits, text }) {
   }
 }
 
+function looksLikeDigest(text) {
+  const t = String(text || '');
+  return /bill reminders/i.test(t) || /reply with the bill number/i.test(t);
+}
+
+async function processDigestReply(row, inboundId, config, match) {
+  const { digest, items } = match;
+  if (!digest || !Array.isArray(items) || !items.length) {
+    await finishInbound(inboundId, { status: 'ignored', intent: 'no_match', source: 'system' });
+    return { status: 'ignored', reason: 'empty digest' };
+  }
+
+  const classification = await classifyPaidReply({
+    replyText: row.body,
+    quotedBody: digest.message_text,
+  });
+
+  if (!classification.paid) {
+    await finishInbound(inboundId, {
+      status: 'ignored',
+      intent: 'not_paid',
+      source: classification.source,
+      confidence: classification.confidence,
+    });
+    return { status: 'ignored', reason: 'not a paid reply' };
+  }
+
+  const digits = await resolveChatPhone(row.chat_id);
+  const payer = String(row.chat_name || '').trim() || (digits ? `+${digits}` : 'WhatsApp contact');
+  const positions = parseDigestPositions(row.body, items);
+
+  if (!positions.length) {
+    await finishInbound(inboundId, {
+      status: 'ignored',
+      intent: 'needs_number',
+      source: classification.source,
+      confidence: classification.confidence,
+    });
+    await sendConfirmation({
+      config,
+      row,
+      digits,
+      text: 'Please reply with the bill number(s), e.g. "1 paid" or "1,3 paid".',
+    });
+    return { status: 'ignored', reason: 'no bill number in reply' };
+  }
+
+  const marked = [];
+  const already = [];
+  const failedItems = [];
+
+  for (const position of positions) {
+    const item = items.find((rowItem) => Number(rowItem.position) === position);
+    if (!item) continue;
+
+    if (item.completed_at) {
+      already.push(item);
+      continue;
+    }
+
+    const claimed = await claimDigestItem(digest.id, position);
+    if (!claimed) {
+      already.push(item);
+      continue;
+    }
+
+    const options = { paid_by: payer };
+    if (Number(item.amount) > 0) options.amount = item.amount;
+
+    try {
+      const result = await completeReminderRecord(item.reminder_id, options, {
+        changedBy: `WhatsApp · ${payer}`,
+      });
+      marked.push({ ...item, nextDue: result.nextDue });
+    } catch (error) {
+      await releaseDigestItem(digest.id, position).catch(() => {});
+      failedItems.push({ ...item, error: error?.message || String(error) });
+    }
+  }
+
+  const status = marked.length ? 'processed' : failedItems.length ? 'failed' : 'ignored';
+  const intent = marked.length ? 'paid' : already.length ? 'already_paid' : 'failed';
+  const first = marked[0] || already[0] || failedItems[0] || null;
+
+  await finishInbound(inboundId, {
+    status,
+    intent,
+    source: classification.source,
+    confidence: classification.confidence,
+    reminderId: first?.reminder_id || null,
+    error: failedItems.length
+      ? failedItems.map((item) => `${item.position}: ${item.error}`).join('; ')
+      : null,
+  });
+
+  const lines = [];
+  if (marked.length) {
+    lines.push('✅ Marked as paid:');
+    for (const item of marked) lines.push(`${item.position}. ${item.title}`);
+  }
+  if (already.length) {
+    if (lines.length) lines.push('');
+    lines.push('ℹ️ Already marked as paid:');
+    for (const item of already) lines.push(`${item.position}. ${item.title}`);
+  }
+  if (failedItems.length) {
+    if (lines.length) lines.push('');
+    lines.push('⚠️ Could not mark:');
+    for (const item of failedItems) lines.push(`${item.position}. ${item.title}`);
+  }
+
+  if (lines.length) {
+    await sendConfirmation({ config, row, digits, text: lines.join('\n') });
+  }
+
+  return {
+    status,
+    marked: marked.length,
+    already: already.length,
+    failed: failedItems.length,
+  };
+}
+
 async function processInbound(row, inboundId, config) {
+  const bodyText = String(row.body || '').trim();
+
+  // Never treat our own digest or confirmation as a reply — the digest footer
+  // contains the word "paid" and all the serial numbers.
+  if (/^✅\s*(Marked as paid|Already marked as paid|Could not mark)/i.test(bodyText)) {
+    await finishInbound(inboundId, { status: 'ignored', intent: 'self_message', source: 'system' });
+    return { status: 'ignored', reason: 'own confirmation message' };
+  }
+  if (bodyText.length > 500 && looksLikeDigest(bodyText)) {
+    await finishInbound(inboundId, { status: 'ignored', intent: 'self_digest', source: 'system' });
+    return { status: 'ignored', reason: 'own digest message' };
+  }
+
+  if (!row.quoted_message_id) {
+    const digest = await findLatestDigestForChat(row.chat_id);
+    if (digest) return processDigestReply(row, inboundId, config, digest);
+  } else {
+    const digest = await findDigestByQuote(row.quoted_message_id);
+    if (digest) return processDigestReply(row, inboundId, config, digest);
+
+    // A digest sent while the gateway did not return an id can still be quoted;
+    // recognise its text instead of falling through to a single-reminder match.
+    if (looksLikeDigest(row.quoted_body)) {
+      const latest = await findLatestDigestForChat(row.chat_id);
+      if (latest) return processDigestReply(row, inboundId, config, latest);
+    }
+  }
+
   const delivery = await findDelivery({
     quotedMessageId: row.quoted_message_id,
     chatId: row.chat_id,
@@ -470,12 +611,14 @@ async function runReplyPoll() {
                 m."createdAt" AS created_at
            FROM openwa.messages m
           WHERE m."sessionId" = $1
-            AND m.direction IN ('incoming', 'outgoing')
+            AND m.direction = 'incoming'
             AND m.body IS NOT NULL
             AND btrim(m.body) <> ''
-            AND m.metadata IS NOT NULL
-            AND NULLIF(m.metadata, '')::jsonb->'quotedMessage'->>'id' IS NOT NULL
             AND m."createdAt" > now() - interval '7 days'
+            AND (
+              NULLIF(m.metadata, '')::jsonb->'quotedMessage'->>'id' IS NOT NULL
+              OR m.body ~* '(paid|done|settled|bhugtan|bhara|kar diya|ho gaya|chuka|ચૂકવ|ભરી|भुगतान|हो गया|कर दिया)'
+            )
             AND (
               EXISTS (
                 SELECT 1 FROM reminder_whatsapp_deliveries d
@@ -493,6 +636,23 @@ async function runReplyPoll() {
                          ELSE regexp_replace(m."chatId", '[^0-9]', '', 'g')
                        END
                    AND d.sent_at > now() - interval '14 days'
+              )
+              OR EXISTS (
+                SELECT 1 FROM reminder_whatsapp_digests g
+                 WHERE g.wa_message_id = NULLIF(m.metadata, '')::jsonb->'quotedMessage'->>'id'
+              )
+              OR EXISTS (
+                SELECT 1 FROM reminder_whatsapp_digests g
+                 WHERE g.recipient_phone = CASE
+                         WHEN m."chatId" LIKE '%@lid' THEN (
+                           SELECT regexp_replace(lm.phone, '[^0-9]', '', 'g')
+                             FROM openwa.lid_mappings lm
+                            WHERE lm.lid = split_part(m."chatId", '@', 1)
+                            LIMIT 1
+                         )
+                         ELSE regexp_replace(m."chatId", '[^0-9]', '', 'g')
+                       END
+                   AND g.created_at > now() - interval '30 days'
               )
             )
             AND NOT EXISTS (
