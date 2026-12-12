@@ -23,12 +23,14 @@ const BASE = import.meta.env.DEV
 
 async function request(path, options = {}) {
   const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), 30000)
+  const timeoutMs = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : 45000
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  const { timeoutMs: _ignored, ...fetchOptions } = options
   try {
     const res = await fetch(`${BASE}${path}`, {
-      ...options,
+      ...fetchOptions,
       signal: controller.signal,
-      headers: { ...(options.headers || {}), 'ngrok-skip-browser-warning': '1' },
+      headers: { ...(fetchOptions.headers || {}), 'ngrok-skip-browser-warning': '1' },
     })
     const j = await res.json().catch(() => ({}))
     if (!res.ok) {
@@ -62,6 +64,31 @@ export function generateRef() {
   return `SL-${ymd}-${rand}`
 }
 
+// Phone cameras produce 4-12 MB JPEGs. Compressing before upload keeps a
+// mobile-data submission well under the request timeout (the backend caps each
+// file at 15 MB anyway).
+async function compressImage(file, maxSide = 1600, quality = 0.82) {
+  if (!(file instanceof File) || !/^image\//.test(file.type || '')) return file
+  if (file.size <= 700 * 1024) return file
+  try {
+    const bitmap = await createImageBitmap(file)
+    const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height))
+    const w = Math.max(1, Math.round(bitmap.width * scale))
+    const h = Math.max(1, Math.round(bitmap.height * scale))
+    const canvas = document.createElement('canvas')
+    canvas.width = w
+    canvas.height = h
+    canvas.getContext('2d').drawImage(bitmap, 0, 0, w, h)
+    if (typeof bitmap.close === 'function') bitmap.close()
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', quality))
+    if (!blob || blob.size >= file.size) return file
+    const name = (file.name || 'photo').replace(/\.[^.]+$/, '') + '.jpg'
+    return new File([blob], name, { type: 'image/jpeg', lastModified: Date.now() })
+  } catch {
+    return file
+  }
+}
+
 export async function submitApplication(values) {
   const fd = new FormData()
   const signature = typeof values.applicantSignature === 'string' ? values.applicantSignature : ''
@@ -73,14 +100,15 @@ export async function submitApplication(values) {
     if (key === 'applicantSignature') continue
     fd.append(key, value == null ? '' : String(value))
   }
-  if (values.passportPhoto instanceof File) fd.append('passport', values.passportPhoto)
-  if (values.identityProofPhoto instanceof File) fd.append('identity', values.identityProofPhoto)
+  if (values.passportPhoto instanceof File) fd.append('passport', await compressImage(values.passportPhoto))
+  if (values.identityProofPhoto instanceof File) fd.append('identity', await compressImage(values.identityProofPhoto))
   if (hasSignature) {
     const blob = await (await fetch(signature)).blob()
     fd.append('signature', blob, 'signature.png')
   }
 
-  const j = await request('/applications', { method: 'POST', body: fd })
+  // Mobile uploads (three images) can take minutes on a weak connection.
+  const j = await request('/applications', { method: 'POST', body: fd, timeoutMs: 180000 })
   return j.data
 }
 
@@ -115,9 +143,9 @@ export async function updateApplication(id, data, transactionId, photos = {}) {
     const fd = new FormData()
     fd.append('data', JSON.stringify(data))
     if (transactionId) fd.append('transactionId', transactionId)
-    if (photos.passport instanceof File) fd.append('passport', photos.passport)
-    if (photos.identity instanceof File) fd.append('identity', photos.identity)
-    const j = await request(`/applications/${id}`, { method: 'PUT', headers: authHeaders(), body: fd })
+    if (photos.passport instanceof File) fd.append('passport', await compressImage(photos.passport))
+    if (photos.identity instanceof File) fd.append('identity', await compressImage(photos.identity))
+    const j = await request(`/applications/${id}`, { method: 'PUT', headers: authHeaders(), body: fd, timeoutMs: 180000 })
     return j.data
   }
   const j = await request(`/applications/${id}`, {
