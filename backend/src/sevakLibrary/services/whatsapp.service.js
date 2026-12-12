@@ -540,6 +540,74 @@ export async function sendManual(applicationId) {
   return { ok: true, result }
 }
 
+// Payment confirmation sent right after a YouPI payment settles (application
+// or renewal). Best-effort: the payment must never fail because WhatsApp is
+// offline. Every attempt is written to sevak_whatsapp_log.
+export async function sendPaymentConfirmation({
+  applicationId, name, phone, ref, kind, endDate, amount, transactionId,
+} = {}) {
+  if (!isWhatsAppGatewayConfigured()) return { ok: false, skipped: 'gateway-not-configured' }
+  const config = await getConfig()
+  if (!config.session_id) return { ok: false, skipped: 'no-session' }
+
+  const digits = normalizePhone(phone)
+  if (!digits) return { ok: false, skipped: 'invalid-phone' }
+
+  const isRenewal = kind !== 'application'
+  const fee = Number(amount)
+  const feeText = Number.isFinite(fee)
+    ? fee.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+    : ''
+  const endText = endDate
+    ? new Date(`${dateOnly(endDate)}T00:00:00Z`).toLocaleDateString('en-IN', {
+        day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC',
+      })
+    : ''
+
+  const message = [
+    `Hi ${name || 'there'},`,
+    '',
+    'Payment received ✅',
+    feeText ? `Amount: Rs. ${feeText}` : null,
+    transactionId ? `UTR: ${transactionId}` : null,
+    '',
+    isRenewal
+      ? `Your Sevak Library membership is renewed.${endText ? ` New expiry: ${endText}.` : ''}`
+      : `Your application${ref ? ` (${ref})` : ''} is now under verification. We will send your Membership ID on WhatsApp once it is approved.`,
+    '',
+    'Thank you,',
+    'Sevak Library',
+  ].filter((line) => line !== null).join('\n')
+
+  const logKind = isRenewal ? 'PAYMENT_RENEWAL' : 'PAYMENT_APPLICATION'
+  try {
+    const gatewayId = await sendToPhone(config.session_id, digits, message)
+    await logAttempt({
+      applicationId: applicationId ?? null,
+      ref: ref || null,
+      phone: digits,
+      kind: logKind,
+      periodEnd: endDate ? dateOnly(endDate) : null,
+      status: 'SENT',
+      message,
+      gatewayId,
+    })
+    return { ok: true, phone: digits }
+  } catch (err) {
+    await logAttempt({
+      applicationId: applicationId ?? null,
+      ref: ref || null,
+      phone: digits,
+      kind: logKind,
+      periodEnd: endDate ? dateOnly(endDate) : null,
+      status: 'FAILED',
+      error: err.message,
+      message,
+    })
+    return { ok: false, error: err.message }
+  }
+}
+
 export async function sendTest(phone, text) {
   const config = await getConfig({ fresh: true })
   if (!config.session_id) throw new AppError('Connect a WhatsApp number first.', 400)

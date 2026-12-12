@@ -3,6 +3,7 @@ import db, { sql } from '../../config/db.js'
 import { AppError } from '../middleware/errorHandler.js'
 import { renewApplication, recordPayment } from './application.service.js'
 import { planFeeMap } from './plan.service.js'
+import { sendPaymentConfirmation } from './whatsapp.service.js'
 
 // ---------------------------------------------------------------------------
 // Sevak Library online renewal payments (YouPI, separate you-backend).
@@ -447,7 +448,8 @@ async function settlePayment(row, { utr, amountPaise, paymentId } = {}) {
 
   const txn = String(utr || '').trim() || `YOUPI-${paymentId || row.provider_payment_id || row.provider_order_id}`
   const appRows = await sql(
-    `SELECT id, end_date, status, transaction_id, renewal_payments FROM public.applications WHERE id = $1`,
+    `SELECT id, ref, full_name, mobile, end_date, status, transaction_id, renewal_payments
+       FROM public.applications WHERE id = $1`,
     [row.application_id],
   )
   const app = appRows[0]
@@ -456,6 +458,7 @@ async function settlePayment(row, { utr, amountPaise, paymentId } = {}) {
   let renewed = null
   let applicationStatus = app.status
   let alreadyRecorded = false
+  let didSettle = false
 
   if (row.kind === 'application') {
     // Initial application payment: mirror record_payment() so the admin can
@@ -465,6 +468,7 @@ async function settlePayment(row, { utr, amountPaise, paymentId } = {}) {
       try {
         const recorded = await recordPayment(row.ref, txn)
         applicationStatus = recorded.status
+        didSettle = true
       } catch (err) {
         await sql(
           `UPDATE public.sevak_payments
@@ -486,6 +490,7 @@ async function settlePayment(row, { utr, amountPaise, paymentId } = {}) {
           fee: Number(row.base_amount_minor) / 100,
           transactionId: txn,
         })
+        didSettle = true
       } catch (err) {
         await sql(
           `UPDATE public.sevak_payments
@@ -513,6 +518,25 @@ async function settlePayment(row, { utr, amountPaise, paymentId } = {}) {
   const endRows = renewed
     ? [renewed]
     : await sql(`SELECT end_date, status FROM public.applications WHERE id = $1`, [row.application_id])
+
+  // Tell the member on WhatsApp that the payment landed (best-effort, never
+  // blocks or fails the settlement).
+  if (didSettle) {
+    try {
+      await sendPaymentConfirmation({
+        applicationId: row.application_id,
+        name: app.full_name,
+        phone: app.mobile,
+        ref: app.ref || row.ref,
+        kind: row.kind,
+        endDate: endRows[0]?.end_date,
+        amount: Number(row.amount_minor) / 100,
+        transactionId: txn,
+      })
+    } catch (err) {
+      console.error('[youpi] payment WhatsApp confirmation failed:', err?.message || err)
+    }
+  }
 
   return {
     verified: true,
