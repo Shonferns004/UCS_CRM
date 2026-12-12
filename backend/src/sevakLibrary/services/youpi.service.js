@@ -29,6 +29,39 @@ const UPI_ID = String(process.env.YOUPI_UPI_ID || '8879035035@okbizaxis')
 const PAYEE_NAME = String(process.env.YOUPI_PAYEE_NAME || 'Sevak Library')
 const OPEN_TTL_MINUTES = 6
 
+// The gateway owns the receiving accounts (its admin panel is the source of
+// truth). Cache the active one so the public pay page shows exactly the VPA
+// the gateway will use — env vars are only a fallback.
+let accountCache = { at: 0, upiId: UPI_ID, payeeName: PAYEE_NAME }
+async function refreshActiveAccount() {
+  if (accountCache.at && Date.now() - accountCache.at < 30000) return accountCache
+  try {
+    const rows = await sql(
+      `SELECT upi_id, payee_name
+         FROM youpi.payment_receiving_accounts
+        WHERE merchant_id = $1 AND is_active = true
+        ORDER BY updated_at DESC
+        LIMIT 1`,
+      [MERCHANT_ID],
+    )
+    if (rows[0]) {
+      accountCache = {
+        at: Date.now(),
+        upiId: rows[0].upi_id || UPI_ID,
+        payeeName: rows[0].payee_name || PAYEE_NAME,
+      }
+    } else {
+      accountCache = { ...accountCache, at: Date.now() }
+    }
+  } catch {
+    accountCache = { ...accountCache, at: Date.now() }
+  }
+  return accountCache
+}
+function currentAccount() {
+  return accountCache
+}
+
 function toMinor(value) {
   const n = Number(value)
   if (!Number.isFinite(n) || n <= 0) throw new AppError('Invalid payment amount', 400)
@@ -190,8 +223,8 @@ function serializeOrder(row, session, app) {
     amountMinor: Number(row.amount_minor),
     baseAmountMinor: Number(row.base_amount_minor),
     currency: row.currency || 'INR',
-    upiId: UPI_ID,
-    payeeName: PAYEE_NAME,
+    upiId: currentAccount().upiId || UPI_ID,
+    payeeName: currentAccount().payeeName || PAYEE_NAME,
     ref: row.ref || source.ref,
     member: {
       name: source.full_name || '',
@@ -208,6 +241,7 @@ function serializeOrder(row, session, app) {
 }
 
 export async function createOrder(ref) {
+  await refreshActiveAccount()
   const app = await findApplication(ref)
   const isApplication = app.status === 'SUBMITTED'
   if (!isApplication && app.status !== 'APPROVED') {
@@ -414,6 +448,7 @@ export async function createOrder(ref) {
 }
 
 export async function getCheckoutState(paymentId) {
+  await refreshActiveAccount()
   const row = await findPaymentByProviderId(paymentId)
   if (!row) throw new AppError('Payment not found', 404)
 
@@ -435,9 +470,9 @@ export async function getCheckoutState(paymentId) {
     status: state?.status || row.status,
     timeRemainingSeconds: state?.timeRemainingSeconds ?? null,
     expiresAt: state?.expiresAt || null,
-    payeeVpa: state?.payeeVpa || UPI_ID,
-    payeeName: state?.payeeName || PAYEE_NAME,
-    merchantName: state?.merchantName || PAYEE_NAME,
+    payeeVpa: state?.payeeVpa || currentAccount().upiId || UPI_ID,
+    payeeName: state?.payeeName || currentAccount().payeeName || PAYEE_NAME,
+    merchantName: state?.merchantName || currentAccount().payeeName || PAYEE_NAME,
     ref: row.ref,
     member: {
       name: row.full_name,
