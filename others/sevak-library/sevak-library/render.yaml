@@ -1,0 +1,28 @@
+services:
+  - type: web
+    name: sevak-library
+    runtime: static
+    buildCommand: npm ci --include=dev && npm run build
+    staticPublishPath: ./dist
+    pullRequestPreviewsEnabled: false
+    envVars:
+      # Render serves the app at the root, so the Vite base must be "/".
+      - key: VITE_BASE
+        value: /
+      # CRM API (absolute; a relative base would 404 on a static host).
+      - key: VITE_API_BASE
+        value: https://crm.acticosinfotech.com/api/sevak-library
+      - key: NODE_VERSION
+        value: "24"
+    routes:
+      # HashRouter handles client-side routes, but this keeps direct hits safe.
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    headers:
+      - path: /sw.js
+        name: Cache-Control
+        value: no-cache
+      - path: /manifest.webmanifest
+        name: Cache-Control
+        value: no-cache

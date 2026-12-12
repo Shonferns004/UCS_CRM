@@ -159,6 +159,26 @@ async function findPaymentByOrderId(orderId) {
   return rows[0] || null
 }
 
+function checkoutWithIdentity(url, app) {
+  if (!url) return url
+  try {
+    const u = new URL(url)
+    // The vendor checkout gates guests behind a WhatsApp OTP. Library members
+    // are already known to us, so hand the identity over and open the QR
+    // directly (same handoff the movie app uses).
+    u.searchParams.set('skipAuth', '1')
+    const name = app?.full_name || app?.name
+    const phone = app?.mobile || app?.mobileNumber
+    const email = app?.email
+    if (name) u.searchParams.set('customerName', String(name))
+    if (phone) u.searchParams.set('customerPhone', String(phone))
+    if (email) u.searchParams.set('customerEmail', String(email))
+    return u.toString()
+  } catch {
+    return url
+  }
+}
+
 function serializeOrder(row, session, app) {
   const source = app || row
   return {
@@ -183,7 +203,7 @@ function serializeOrder(row, session, app) {
       endDate: row.period_end,
     },
     expiresAt: session?.expiresAt || null,
-    hostedCheckoutUrl: session?.checkoutUrl || row.checkout_url || null,
+    hostedCheckoutUrl: checkoutWithIdentity(session?.checkoutUrl || row.checkout_url || null, source),
   }
 }
 
