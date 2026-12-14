@@ -41,14 +41,22 @@ async function clientPrintBaseUrl() {
       const app = express();
       app.use(express.static(dist));
       app.use((_req, res) => res.sendFile(path.join(dist, 'index.html')));
-      await new Promise((resolve, reject) => {
-        const server = app.listen(PRINT_SERVER_PORT, '127.0.0.1', () => resolve(null));
-        server.on('error', (error) => {
-          if (error?.code === 'EADDRINUSE') resolve(null);
-          else reject(error);
+
+      const listenOnce = (port) =>
+        new Promise((resolve, reject) => {
+          const server = app.listen(port, '127.0.0.1', () => resolve(true));
+          server.on('error', (error) => {
+            if (error?.code === 'EADDRINUSE') resolve(false);
+            else reject(error);
+          });
         });
-      });
-      return `http://127.0.0.1:${PRINT_SERVER_PORT}`;
+
+      // Do not adopt another process's listener on a fixed port: a dev test or
+      // a second backend could hold it and silently serve a different app.
+      for (let port = PRINT_SERVER_PORT; port < PRINT_SERVER_PORT + 20; port += 1) {
+        if (await listenOnce(port)) return `http://127.0.0.1:${port}`;
+      }
+      throw new Error('No free port for the HR form print server');
     })().catch((error) => {
       // A failed first attempt must not poison every later render.
       printServerPromise = null;

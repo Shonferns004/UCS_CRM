@@ -25,9 +25,16 @@ export async function ensureHrFormSchema() {
       email_sent_at    TIMESTAMPTZ,
       email_message_id TEXT,
       email_error      TEXT,
+      share_payload    JSONB,
       created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       updated_at       TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
+  `);
+
+  // Already-created tables get the background-PDF status column too.
+  await db._pool.query(`
+    ALTER TABLE hr_form_submissions
+      ADD COLUMN IF NOT EXISTS share_payload JSONB;
   `);
 
   await db._pool.query(`

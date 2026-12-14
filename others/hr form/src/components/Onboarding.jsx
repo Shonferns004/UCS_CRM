@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback, Fragment } from 'react'
+﻿import { useState, useEffect, useRef, useCallback, Fragment } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api } from '../api'
 
@@ -165,6 +165,52 @@ export default function Onboarding() {
   }, [step, form, capturedPhoto, capturedDocs, capturedSignature, policies])
 
   useEffect(() => { saveState() }, [step, form, capturedPhoto, capturedDocs, capturedSignature])
+
+  // The submit response returns immediately; the signed PDF is prepared in the
+  // background. Poll until it is ready so the success screen can fill the mail.
+  useEffect(() => {
+    if (!submitted || !submissionId) return
+    if (shareInfo?.ready || shareInfo?.error) return
+
+    let cancelled = false
+    const check = async () => {
+      try {
+        const status = await api.formStatus(submissionId)
+        if (cancelled || !status) return
+        if (status.ready || status.error) {
+          setShareInfo((prev) => ({
+            ...(prev || {}),
+            ...status,
+            hr_mail_to: status.hr_mail_to || prev?.hr_mail_to || hrMailTo,
+          }))
+        }
+      } catch {
+        // keep polling; a transient network error is not a PDF failure
+      }
+    }
+
+    check()
+    const interval = setInterval(check, 2500)
+    const stop = setTimeout(() => {
+      if (cancelled) return
+      clearInterval(interval)
+      setShareInfo((prev) => {
+        if (prev?.ready || prev?.error) return prev
+        return {
+          ...(prev || {}),
+          ready: false,
+          pending: false,
+          error: 'PDF generation is taking longer than usual. Please press Retry PDF.',
+        }
+      })
+    }, 120000)
+
+    return () => {
+      cancelled = true
+      clearInterval(interval)
+      clearTimeout(stop)
+    }
+  }, [submitted, submissionId, shareInfo?.ready, shareInfo?.error, hrMailTo])
 
   const update = (path, val) => {
     const keys = path.split('.')
@@ -425,8 +471,13 @@ export default function Onboarding() {
         previous_organizations: objToArr(form.experience),
         submission_id: sid,
       })
-      setShareInfo({ ...result, hr_mail_to: result.hr_mail_to || hrMailTo })
-      if (result.share_error) showToast('Form saved. PDF link could not be prepared.', 'error')
+      setShareInfo({
+        ...result,
+        hr_mail_to: result.hr_mail_to || hrMailTo,
+        ready: Boolean(result.pdf_link),
+        pending: Boolean(result.share_pending),
+        error: result.error || result.share_error || null,
+      })
       setSubmitted(true)
     } catch (err) { showToast('Failed: ' + err.message, 'error') } finally { setLoading(false) }
   }
@@ -453,10 +504,14 @@ export default function Onboarding() {
     if (!submissionId) return
     setLoading(true)
     try {
-      const result = await api.submitOnboarding({ submission_id: submissionId })
-      setShareInfo({ ...result, hr_mail_to: result.hr_mail_to || hrMailTo })
-      if (result.share_error) showToast(result.share_error, 'error')
-      else showToast('PDF ready')
+      await api.prepareForm(submissionId)
+      setShareInfo((prev) => ({
+        ...(prev || {}),
+        ready: false,
+        pending: true,
+        error: null,
+        hr_mail_to: prev?.hr_mail_to || hrMailTo,
+      }))
     } catch (e) {
       showToast(e.message, 'error')
     } finally {
@@ -947,29 +1002,39 @@ export default function Onboarding() {
               <svg className="w-10 h-10 text-emerald-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round"><polyline points="20 6 9 17 4 12"/></svg>
             </div>
             <h2 className="text-xl font-bold text-gray-900 mb-2">All Done!</h2>
-            <p className="text-sm text-gray-500 max-w-sm mx-auto leading-relaxed">
-              Your form is saved. Now send a copy to HR from your own email.
-            </p>
-            {shareInfo?.share_error && (
-              <div className="max-w-sm mx-auto mt-2">
-                <p className="text-xs text-amber-600 leading-relaxed">{shareInfo.share_error}</p>
+            {shareInfo?.error ? (
+              <div className="max-w-sm mx-auto">
+                <p className="text-sm text-gray-500 leading-relaxed">Your form is saved, but the signed PDF could not be prepared.</p>
+                <p className="text-xs text-amber-600 mt-2 leading-relaxed">{shareInfo.error}</p>
                 <button onClick={retryShare} disabled={loading}
-                  className="mt-2 rounded-lg border border-amber-300 bg-amber-50 text-amber-700 text-xs font-medium px-4 py-2 hover:bg-amber-100 transition-colors disabled:opacity-50 cursor-pointer">
+                  className="mt-3 rounded-lg border border-amber-300 bg-amber-50 text-amber-700 text-xs font-medium px-4 py-2 hover:bg-amber-100 transition-colors disabled:opacity-50 cursor-pointer">
                   Retry PDF
                 </button>
               </div>
+            ) : !shareInfo?.ready || !shareInfo?.pdf_link ? (
+              <div className="max-w-sm mx-auto">
+                <p className="text-sm text-gray-500 leading-relaxed">Your form is saved. Preparing your signed PDF now...</p>
+                <div className="mt-4 flex items-center justify-center gap-2 text-blue-600 text-sm font-medium">
+                  <svg className="w-4 h-4 animate-spin" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" className="opacity-25"/><path d="M4 12a8 8 0 018-8" stroke="currentColor" strokeWidth="4" strokeLinecap="round" className="opacity-75"/></svg>
+                  Preparing PDF...
+                </div>
+                <p className="text-xs text-gray-400 mt-3">This takes a few seconds. You can leave this page -- your form is already submitted.</p>
+              </div>
+            ) : (
+              <>
+                <p className="text-sm text-gray-500 max-w-sm mx-auto leading-relaxed">Your form is saved. Now send a copy to HR from your own email.</p>
+                {shareInfo?.reference ? <p className="text-xs text-gray-400 mt-2">Reference: {shareInfo.reference}</p> : null}
+                <div className="mt-6 space-y-3 max-w-sm mx-auto">
+                  <button onClick={openGmail} disabled={!(shareInfo?.hr_mail_to || hrMailTo) || !shareInfo?.pdf_link}
+                    className="w-full rounded-xl bg-red-500 text-white font-semibold text-sm py-2.5 hover:bg-red-600 transition-colors disabled:opacity-50 min-h-[44px] cursor-pointer">
+                    Send from my Gmail
+                  </button>
+                </div>
+                <p className="text-xs text-gray-400 max-w-sm mx-auto mt-5 leading-relaxed">
+                  In the mail window, check the message and press Send. The signed PDF link is already in the message.
+                </p>
+              </>
             )}
-            <div className="mt-6 space-y-3 max-w-sm mx-auto">
-              <button onClick={openGmail} disabled={!(shareInfo?.hr_mail_to || hrMailTo) || !shareInfo?.pdf_link}
-                className="w-full rounded-xl bg-red-500 text-white font-semibold text-sm py-2.5 hover:bg-red-600 transition-colors disabled:opacity-50 min-h-[44px] cursor-pointer">
-                Send from my Gmail
-              </button>
-            </div>
-            <p className="text-xs text-gray-400 max-w-sm mx-auto mt-5 leading-relaxed">
-              {shareInfo?.share_error
-                ? 'The PDF could not be prepared yet. Press Retry PDF above, then send.'
-                : 'In the mail window, check the message and press Send. The signed PDF link is already in the message.'}
-            </p>
           </div>
         ) : (
           <div id="step-content" className="anim">{renderStep()}</div>

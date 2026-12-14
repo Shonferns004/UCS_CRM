@@ -4,6 +4,7 @@ import {
   getHrFormSubmission,
   getHrFormSubmissionById,
   attachSubmissionFiles,
+  saveSubmissionSharePayload,
 } from '../models/hrFormModel.js';
 import { buildHrFormPdf } from './hrFormPdf.js';
 import { signSubmissionId } from './hrFormPdfLink.js';
@@ -233,6 +234,7 @@ export async function prepareHrFormSubmission({ workerId, submissionId, apiBase 
     )}.pdf`;
 
     return {
+      ready: true,
       pdf_link: pdfLink,
       pdf_download_link: pdfDownloadLink,
       pdf_filename: filename,
@@ -248,13 +250,65 @@ export async function prepareHrFormSubmission({ workerId, submissionId, apiBase 
   } catch (e) {
     console.warn('[hr-form share] prepare failed:', e?.message || e);
     return {
+      ready: false,
       error: String(e?.message || e),
       code: 'share_failed',
       // Even when the PDF fails, the UI must know whether the recipient is
       // configured, so it can show the right message instead of blaming it.
       hr_mail_to: hrMailTo,
+      reference: referenceNumber(consent),
     };
   }
+}
+
+const preparing = new Set();
+
+/**
+ * Kicks off PDF generation without blocking the submit response. The result is
+ * written to hr_form_submissions.share_payload and polled by the success screen.
+ */
+export function startHrFormPreparation({ workerId, submissionId, apiBase }) {
+  const key = String(submissionId);
+  if (preparing.has(key)) return;
+
+  const hrMailTo = String(process.env.HR_FORMS_MAIL_TO || '').trim();
+  preparing.add(key);
+  saveSubmissionSharePayload(submissionId, {
+    ready: false,
+    pending: true,
+    hr_mail_to: hrMailTo,
+  }).catch(() => {});
+
+  setImmediate(async () => {
+    try {
+      const payload = await prepareHrFormSubmission({ workerId, submissionId, apiBase });
+      await saveSubmissionSharePayload(submissionId, payload);
+    } catch (e) {
+      console.warn('[hr-form share] background prepare failed:', e?.message || e);
+      await saveSubmissionSharePayload(submissionId, {
+        ready: false,
+        pending: false,
+        error: String(e?.message || e),
+        code: 'share_failed',
+        hr_mail_to: hrMailTo,
+      }).catch(() => {});
+    } finally {
+      preparing.delete(key);
+    }
+  });
+}
+
+/** Polled by the success screen. */
+export async function getHrFormShareStatus({ workerId, submissionId }) {
+  const consent = await getHrFormSubmission(submissionId, workerId);
+  if (!consent) return null;
+  if (consent.share_payload) return consent.share_payload;
+  return {
+    ready: false,
+    pending: true,
+    hr_mail_to: String(process.env.HR_FORMS_MAIL_TO || '').trim(),
+    reference: referenceNumber(consent),
+  };
 }
 
 /** Public config the form reads before/after submit. */

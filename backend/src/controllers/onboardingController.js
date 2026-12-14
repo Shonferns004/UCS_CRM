@@ -16,7 +16,15 @@ import {
 } from '../models/onboardingModel.js';
 import { presignSignatureUrl, presignPhotoUrl } from '../services/signatureMediaLink.js';
 import { createHrFormConsent } from '../models/hrFormModel.js';
-import { prepareHrFormSubmission, publicBaseUrl, readSubmissionPdf, getShareConfig } from '../services/hrFormSubmission.js';
+import {
+  startHrFormPreparation,
+  getHrFormShareStatus,
+  publicBaseUrl,
+  readSubmissionPdf,
+  getShareConfig,
+} from '../services/hrFormSubmission.js';
+import { referenceNumber } from '../services/hrFormReference.js';
+import { getHrFormSubmission } from '../models/hrFormModel.js';
 import { verifySubmissionToken } from '../services/hrFormPdfLink.js';
 
 const BUCKET_NAME = 'worker-documents';
@@ -68,31 +76,69 @@ export const submitOnboarding = async (req, res) => {
     // 2. Mark onboarding as complete
     await markOnboardingComplete(workerId);
 
-    // 3. Prepare the frozen PDF + the "send it from your own email" details.
-    //    The form is already saved, so a share failure must not turn a
-    //    successful submission into an error.
-    let share = { error: 'Terms & conditions acceptance was not recorded', code: 'consent_missing' };
+    // 3. The form is already saved. Kick off the PDF/email preparation in the
+    //    background and return immediately, so a slow browser render can never
+    //    leave the volunteer staring at a "Submitting..." spinner.
+    const hrMailTo = String(process.env.HR_FORMS_MAIL_TO || '').trim();
     if (submission_id) {
-      share = await prepareHrFormSubmission({
+      startHrFormPreparation({
         workerId,
         submissionId: submission_id,
         apiBase: publicBaseUrl(req),
-      }).catch((e) => ({ error: String(e?.message || e), code: 'share_failed' }));
+      });
     }
+
+    const consent = submission_id
+      ? await getHrFormSubmission(submission_id, workerId).catch(() => null)
+      : null;
 
     return res.json({
       message: 'Onboarding completed successfully',
       success: true,
-      share_error: share.error || null,
-      pdf_link: share.pdf_link || null,
-      pdf_download_link: share.pdf_download_link || null,
-      pdf_filename: share.pdf_filename || null,
-      hr_mail_to: share.hr_mail_to || null,
-      mail_subject: share.mail_subject || null,
-      mail_body: share.mail_body || null,
-      employee_email: share.employee_email || null,
-      reference: share.reference || null,
+      share_pending: Boolean(submission_id),
+      submission_id: submission_id || null,
+      hr_mail_to: hrMailTo,
+      reference: consent ? referenceNumber(consent) : null,
     });
+  } catch (error) {
+    return res.status(500).json({ message: error.message });
+  }
+};
+
+// ---- Poll the background PDF preparation ----
+export const getHrFormStatus = async (req, res) => {
+  try {
+    const workerId = req.user?.id;
+    if (!workerId) return res.status(401).json({ message: 'Not authenticated' });
+    const submissionId = String(req.params.submissionId || '');
+    if (!/^\d+$/.test(submissionId)) return res.status(400).json({ message: 'Invalid submission' });
+
+    const status = await getHrFormShareStatus({ workerId, submissionId });
+    if (!status) return res.status(404).json({ message: 'Submission not found' });
+    return res.json(status);
+  } catch (error) {
+    return res.status(500).json({ message: error.message });
+  }
+};
+
+// ---- Re-run PDF preparation (Retry button) ----
+export const prepareHrFormAgain = async (req, res) => {
+  try {
+    const workerId = req.user?.id;
+    if (!workerId) return res.status(401).json({ message: 'Not authenticated' });
+    const submissionId = String(req.params.submissionId || '');
+    if (!/^\d+$/.test(submissionId)) return res.status(400).json({ message: 'Invalid submission' });
+
+    const consent = await getHrFormSubmission(submissionId, workerId);
+    if (!consent) return res.status(404).json({ message: 'Submission not found' });
+
+    startHrFormPreparation({
+      workerId,
+      submissionId,
+      apiBase: publicBaseUrl(req),
+    });
+
+    return res.json({ pending: true, hr_mail_to: String(process.env.HR_FORMS_MAIL_TO || '').trim() });
   } catch (error) {
     return res.status(500).json({ message: error.message });
   }

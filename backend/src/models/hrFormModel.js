@@ -88,3 +88,14 @@ export const markSubmissionEmailError = async (id, message) => {
     [id, String(message || 'send failed').slice(0, 1000)],
   );
 };
+
+// The submit request no longer waits for the PDF. The background job writes its
+// result here, and the success screen polls it.
+export const saveSubmissionSharePayload = async (id, payload) => {
+  await db._pool.query(
+    `UPDATE hr_form_submissions
+        SET share_payload = $2::jsonb, updated_at = NOW()
+      WHERE id = $1::bigint`,
+    [id, JSON.stringify(payload ?? {})],
+  );
+};
