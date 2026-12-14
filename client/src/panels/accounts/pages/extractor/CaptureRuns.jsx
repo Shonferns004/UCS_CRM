@@ -54,9 +54,30 @@ function StatusPill({ status }) {
   return <span className={`capture-status is-${status || "queued"}`}>{style.label}</span>;
 }
 
-function ProgressBar({ run }) {
+function ProgressBar({ run, now }) {
   const total = Math.max(0, Number(run.totalJobs) || 0);
   const done = Math.min(total, Number(run.doneJobs) || 0);
+  const waiting = run.status === "queued" || (run.status === "claimed" && total === 0);
+
+  if (waiting) {
+    const created = new Date(run.createdAt).getTime();
+    const elapsedMs = Number.isFinite(created) ? Math.max(0, now - created) : 0;
+    const pct = Math.min(90, Math.round((elapsedMs / 30000) * 100));
+    const seconds = Math.min(30, Math.floor(elapsedMs / 1000));
+    return (
+      <div className="capture-progress is-waiting">
+        <div className="capture-progress-track">
+          <div className="capture-progress-fill" style={{ width: `${Math.max(4, pct)}%` }} />
+        </div>
+        <div className="capture-progress-label">
+          {elapsedMs < 30000
+            ? `Waiting for extension · ${pct}% · ${seconds}s`
+            : "Extension hasn't picked this up yet — keep Chrome open."}
+        </div>
+      </div>
+    );
+  }
+
   const pct = total > 0 ? Math.round((done / total) * 100) : 0;
   return (
     <div className="capture-progress">
@@ -73,7 +94,7 @@ function ProgressBar({ run }) {
   );
 }
 
-export default function CaptureRuns({ onViewLeads }) {
+export default function CaptureRuns({ onViewLeads, onViewAll }) {
   const [runs, setRuns] = useState([]);
   const [devices, setDevices] = useState([]);
   const [online, setOnline] = useState(false);
@@ -84,6 +105,7 @@ export default function CaptureRuns({ onViewLeads }) {
   const [notice, setNotice] = useState("");
   const [expanded, setExpanded] = useState({});
   const [jobsByRun, setJobsByRun] = useState({});
+  const [now, setNow] = useState(Date.now());
   const timer = useRef(null);
 
   const [site, setSite] = useState("google_maps");
@@ -94,6 +116,7 @@ export default function CaptureRuns({ onViewLeads }) {
   const [deepMaps, setDeepMaps] = useState(true);
   const [activeTab, setActiveTab] = useState(false);
   const [targetPhones, setTargetPhones] = useState(0);
+  const [targetEmails, setTargetEmails] = useState(0);
 
   const activeRun = useMemo(
     () => runs.find((run) => run.status === "claimed" || run.status === "running") || null,
@@ -127,6 +150,12 @@ export default function CaptureRuns({ onViewLeads }) {
       if (timer.current) clearInterval(timer.current);
     };
   }, [activeRun, queued, load]);
+
+  // Keep the queued wait bar moving even between three-second polls.
+  useEffect(() => {
+    const tick = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(tick);
+  }, []);
 
   const toggleExpand = async (runId) => {
     const next = !expanded[runId];
@@ -180,6 +209,7 @@ export default function CaptureRuns({ onViewLeads }) {
           deepMaps,
           activeTab,
           targetPhones: Number(targetPhones) || 0,
+          targetEmails: Number(targetEmails) || 0,
         },
       });
       const count = data?.run?.totalJobs ?? 0;
@@ -244,258 +274,271 @@ export default function CaptureRuns({ onViewLeads }) {
   };
 
   return (
-    <div style={{ marginTop: 8 }}>
-      <div
-        style={{
-          display: "flex",
-          gap: 8,
-          alignItems: "center",
-          justifyContent: "space-between",
-          flexWrap: "wrap",
-          border: "1px solid #e5e7eb",
-          borderRadius: 10,
-          padding: "10px 14px",
-          background: online ? "#ecfdf5" : "#fef3c7",
-        }}
-      >
-        <div style={{ fontSize: 13 }}>
-          {online ? (
-            <>
-              <b>Extension connected.</b> Queued searches start automatically, even if you close
-              this tab.
-            </>
-          ) : devices.length > 0 ? (
-            <>
-              <b>Extension not responding.</b> Open Chrome (it was last seen{" "}
-              {fmtAgo(devices[0]?.lastSeenAt)}). The run stays queued until then.
-            </>
-          ) : (
-            <>
-              <b>No extension installed yet.</b> Install it once from the Extension Setup tab.
-            </>
-          )}
-        </div>
-        <button className="btn btn-outline" onClick={() => { void load(); }} disabled={loading}>
-          {loading ? "Refreshing…" : "Refresh"}
-        </button>
-      </div>
+    <div className="capture-stack">
+      {error && <div className="extractor-banner is-error">{error}</div>}
+      {notice && !error && <div className="extractor-banner is-notice">{notice}</div>}
 
-      {error && (
-        <div style={{ color: "#991b1b", background: "#fee2e2", border: "1px solid #fecaca", borderRadius: 8, padding: 10, marginTop: 10, fontSize: 13 }}>
-          {error}
-        </div>
-      )}
-      {notice && !error && (
-        <div style={{ color: "#065f46", background: "#ecfdf5", border: "1px solid #a7f3d0", borderRadius: 8, padding: 10, marginTop: 10, fontSize: 13 }}>
-          {notice}
-        </div>
-      )}
-
-      <div style={{ border: "1px solid #e5e7eb", borderRadius: 10, padding: 16, marginTop: 12 }}>
-        <h3 style={{ margin: 0, fontSize: 15 }}>New capture</h3>
-        <p style={{ fontSize: 12.5, color: "var(--ink-soft)", marginTop: 4 }}>
-          One search per line. Add <code>| City</code> on a line to override the city for that
-          search. Up to {maxJobs} searches per run.
-        </p>
-
-        <div style={{ display: "grid", gap: 10, marginTop: 10 }}>
-          <textarea
-            value={raw}
-            onChange={(e) => setRaw(e.target.value)}
-            rows={5}
-            placeholder={
-              site === "custom"
-                ? "https://www.justdial.com/Mumbai/Restaurants\nhttps://example.com/search?q={q}&city={region}"
-                : "restaurants\ndentists\ngyms | Pune"
-            }
-            style={{ width: "100%", padding: 10, fontFamily: "inherit", fontSize: 13, borderRadius: 8, border: "1px solid #d1d5db" }}
-          />
-
-          <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
-            <label style={{ fontSize: 12, color: "var(--ink-soft)", display: "grid", gap: 4, minWidth: 150 }}>
-              Source
-              <select
-                value={site}
-                onChange={(e) => setSite(e.target.value)}
-                style={{ padding: 8, borderRadius: 6, border: "1px solid #d1d5db", fontSize: 13 }}
-              >
-                {SITES.map((item) => (
-                  <option key={item.id} value={item.id}>{item.label}</option>
-                ))}
-              </select>
-            </label>
-
-            <label style={{ fontSize: 12, color: "var(--ink-soft)", display: "grid", gap: 4, flex: 1, minWidth: 220 }}>
-              City / region {site === "custom" ? "(fills {region} in the URL)" : "(one or more, comma separated)"}
-              <input
-                value={region}
-                onChange={(e) => setRegion(e.target.value)}
-                placeholder="Mumbai, Pune"
-                style={{ padding: 8, borderRadius: 6, border: "1px solid #d1d5db", fontSize: 13 }}
-              />
-            </label>
-
-            <label style={{ fontSize: 12, color: "var(--ink-soft)", display: "grid", gap: 4, width: 110 }}>
-              Scroll steps
-              <input
-                type="number"
-                min={0}
-                max={60}
-                value={scrollSteps}
-                onChange={(e) => setScrollSteps(e.target.value)}
-                style={{ padding: 8, borderRadius: 6, border: "1px solid #d1d5db", fontSize: 13 }}
-              />
-            </label>
-
-            <label style={{ fontSize: 12, color: "var(--ink-soft)", display: "grid", gap: 4, width: 110 }}>
-              Gap (seconds)
-              <input
-                type="number"
-                min={4}
-                max={60}
-                value={gapSeconds}
-                onChange={(e) => setGapSeconds(e.target.value)}
-                style={{ padding: 8, borderRadius: 6, border: "1px solid #d1d5db", fontSize: 13 }}
-              />
-            </label>
-
-            <label style={{ fontSize: 12, color: "var(--ink-soft)", display: "grid", gap: 4, width: 130 }}>
-              Stop at phones (0 = all)
-              <input
-                type="number"
-                min={0}
-                max={10000}
-                value={targetPhones}
-                onChange={(e) => setTargetPhones(e.target.value)}
-                style={{ padding: 8, borderRadius: 6, border: "1px solid #d1d5db", fontSize: 13 }}
-              />
-            </label>
-          </div>
-
-          <div style={{ display: "flex", gap: 16, flexWrap: "wrap", fontSize: 13 }}>
-            <label style={{ display: "flex", gap: 6, alignItems: "center" }}>
-              <input type="checkbox" checked={deepMaps} onChange={(e) => setDeepMaps(e.target.checked)} />
-              Open each Maps result to read its phone (slower, essential)
-            </label>
-            <label style={{ display: "flex", gap: 6, alignItems: "center" }}>
-              <input type="checkbox" checked={activeTab} onChange={(e) => setActiveTab(e.target.checked)} />
-              Focus each tab while it works (more reliable, stops you using Chrome)
-            </label>
-          </div>
-
-          <div style={{ display: "flex", gap: 8 }}>
-            <button className="btn btn-primary" onClick={start} disabled={starting || !raw.trim()}>
-              {starting ? "Queuing…" : "Start capture"}
-            </button>
-            <span style={{ fontSize: 12, color: "var(--ink-soft)", alignSelf: "center" }}>
-              Only mobile numbers are stored; landlines come back as rejections.
-            </span>
-          </div>
-        </div>
-      </div>
-
-      <h3 style={{ marginTop: 20, fontSize: 15 }}>Recent runs</h3>
-      {runs.length === 0 ? (
-        <p style={{ fontSize: 13, color: "var(--ink-soft)" }}>No runs yet. Start one above.</p>
-      ) : (
-        <div style={{ display: "grid", gap: 10, marginTop: 8 }}>
-          {runs.map((run) => {
-            const jobs = jobsByRun[run.id] || [];
-            const isOpen = Boolean(expanded[run.id]);
-            return (
-              <div key={run.id} style={{ border: "1px solid #e5e7eb", borderRadius: 10, padding: 14 }}>
-                <div style={{ display: "flex", gap: 10, justifyContent: "space-between", flexWrap: "wrap" }}>
-                  <div style={{ minWidth: 220, flex: 1 }}>
-                    <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-                      <StatusPill status={run.status} />
-                      <b style={{ fontSize: 13 }}>
-                        {run.site === "google_maps" ? "Google Maps" : run.site === "bing_search" ? "Bing" : "Custom URL"}
-                        {run.region ? ` · ${run.region}` : ""}
-                      </b>
-                      <span style={{ fontSize: 11.5, color: "var(--ink-soft)" }}>
-                        {fmtDate(run.createdAt)}
-                        {run.requestedByName ? ` · ${run.requestedByName}` : ""}
-                      </span>
-                    </div>
-                    {run.message && (
-                      <div style={{ fontSize: 12, color: "var(--ink-soft)", marginTop: 4 }}>{run.message}</div>
-                    )}
-                    <ProgressBar run={run} />
-                    <div style={{ fontSize: 12, marginTop: 6 }}>
-                      <b>{run.rowsCaptured}</b> rows · <b>{run.phonesCaptured}</b> phones
-                      {run.cancelRequested && run.status !== "stopped" && (
-                        <span style={{ color: "#b45309" }}> · stopping…</span>
-                      )}
-                    </div>
-                  </div>
-
-                  <div style={{ display: "flex", gap: 6, alignItems: "flex-start", flexWrap: "wrap" }}>
-                    <button className="btn btn-outline" onClick={() => toggleExpand(run.id)}>
-                      {isOpen ? "Hide searches" : "Searches"}
-                    </button>
-                    <button
-                      className="btn btn-outline"
-                      onClick={() => viewLeads(run)}
-                      disabled={run.rowsCaptured === 0}
-                      title={run.rowsCaptured === 0 ? "No saved rows yet" : "Open the leads this run saved"}
-                    >
-                      View leads
-                    </button>
-                    {(run.status === "queued" || run.status === "claimed" || run.status === "running") && (
-                      <button className="btn btn-outline" style={{ color: "#b45309" }} onClick={() => cancel(run)}>
-                        Cancel
-                      </button>
-                    )}
-                    {(run.status === "done" || run.status === "stopped" || run.status === "failed") && (
-                      <button className="btn btn-outline" style={{ color: "#dc2626" }} onClick={() => remove(run)}>
-                        Delete
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                {isOpen && (
-                  <div style={{ marginTop: 10, borderTop: "1px solid #f3f4f6", paddingTop: 8 }}>
-                    {jobs.length === 0 ? (
-                      <div style={{ fontSize: 12, color: "var(--ink-soft)" }}>Loading searches…</div>
-                    ) : (
-                      <div style={{ display: "grid", gap: 6 }}>
-                        {jobs.map((job) => {
-                          const style = JOB_STATUS_STYLE[job.status] || JOB_STATUS_STYLE.pending;
-                          return (
-                            <div
-                              key={job.position}
-                              style={{
-                                display: "flex",
-                                gap: 10,
-                                alignItems: "baseline",
-                                justifyContent: "space-between",
-                                fontSize: 12.5,
-                                borderBottom: "1px solid #f9fafb",
-                                paddingBottom: 4,
-                              }}
-                            >
-                              <span>
-                                <b style={{ color: style.fg }}>{style.label}</b> · {job.label}
-                                {job.error && (
-                                  <span style={{ color: "#b91c1c" }}> — {job.error}</span>
-                                )}
-                              </span>
-                              <span style={{ color: "var(--ink-soft)", whiteSpace: "nowrap" }}>
-                                {job.rows} rows · {job.phones} phones
-                              </span>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                )}
+      <div className="capture-layout">
+        <section className="extractor-panel">
+          <div className="extractor-panel-head capture-panel-head">
+            <div className="capture-title-row">
+              <span className="capture-title-icon" aria-hidden="true">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M12 3v3M12 18v3M3 12h3M18 12h3" />
+                  <circle cx="12" cy="12" r="5" />
+                  <circle cx="12" cy="12" r="1.5" />
+                </svg>
+              </span>
+              <div>
+                <h2 className="extractor-panel-title">New Capture</h2>
+                <p className="extractor-panel-sub">
+                  Add one search per line. Add <code>| City</code> on a line to override the city for
+                  that search.
+                </p>
               </div>
-            );
-          })}
-        </div>
-      )}
+            </div>
+            <span className="capture-limit">{maxJobs} searches max</span>
+          </div>
+
+          <div className="capture-form">
+            <label className="extractor-field capture-query">
+              <span>Searches</span>
+              <textarea
+                value={raw}
+                onChange={(e) => setRaw(e.target.value)}
+                rows={5}
+                placeholder={
+                  site === "custom"
+                    ? "https://www.justdial.com/Mumbai/Restaurants\nhttps://example.com/search?q={q}&city={region}"
+                    : "restaurants\ndentists\ngyms | Pune"
+                }
+              />
+            </label>
+
+            <div className="capture-grid">
+              <label className="extractor-field">
+                <span>Source</span>
+                <select value={site} onChange={(e) => setSite(e.target.value)}>
+                  {SITES.map((item) => (
+                    <option key={item.id} value={item.id}>{item.label}</option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="extractor-field">
+                <span>City / region</span>
+                <input
+                  value={region}
+                  onChange={(e) => setRegion(e.target.value)}
+                  placeholder={site === "custom" ? "Fills {region} in the URL" : "Mumbai, Pune"}
+                />
+              </label>
+
+              <label className="extractor-field">
+                <span>Scroll steps</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={60}
+                  value={scrollSteps}
+                  onChange={(e) => setScrollSteps(e.target.value)}
+                />
+              </label>
+
+              <label className="extractor-field">
+                <span>Gap (s)</span>
+                <input
+                  type="number"
+                  min={4}
+                  max={60}
+                  value={gapSeconds}
+                  onChange={(e) => setGapSeconds(e.target.value)}
+                />
+              </label>
+
+              <label className="extractor-field">
+                <span>Stop at phones</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={10000}
+                  step={50}
+                  value={targetPhones}
+                  onChange={(e) => setTargetPhones(e.target.value)}
+                />
+              </label>
+
+              <label className="extractor-field">
+                <span>Stop at emails</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={10000}
+                  step={10}
+                  value={targetEmails}
+                  onChange={(e) => setTargetEmails(e.target.value)}
+                />
+              </label>
+            </div>
+
+            <div className="capture-checks">
+              <label className="extractor-check">
+                <input type="checkbox" checked={deepMaps} onChange={(e) => setDeepMaps(e.target.checked)} />
+                Open each Maps result to read its phone (slower, essential)
+              </label>
+              <label className="extractor-check">
+                <input type="checkbox" checked={activeTab} onChange={(e) => setActiveTab(e.target.checked)} />
+                Focus each tab while it works (more reliable, stops you using Chrome)
+              </label>
+            </div>
+
+            <div className="capture-submit">
+              <button type="button" className="btn btn-primary" onClick={start} disabled={starting || !raw.trim()}>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M8 5l11 7-11 7V5z" />
+                </svg>
+                {starting ? "Queuing…" : "Start Capture"}
+              </button>
+              <span className="capture-submit-note">
+                Only mobile numbers are stored; landlines come back as rejections.
+              </span>
+            </div>
+          </div>
+        </section>
+
+        <aside className="capture-side">
+          <section className="capture-side-card capture-connection-card">
+            <span className="capture-chrome-icon" aria-hidden="true" />
+            <div className="capture-connection-copy">
+              <h3>
+                {online
+                  ? "Extension Connected"
+                  : devices.length > 0
+                    ? "Extension Not Responding"
+                    : "Extension Not Installed"}
+              </h3>
+              <p>
+                {online
+                  ? "Queued searches start automatically."
+                  : devices.length > 0
+                    ? `Open Chrome. Last seen ${fmtAgo(devices[0]?.lastSeenAt)}.`
+                    : "Install it once from Extension Setup."}
+              </p>
+            </div>
+            <span className={`capture-connection-badge ${online ? "is-live" : devices.length ? "is-warn" : ""}`}>
+              {online ? "Connected" : devices.length ? "Waiting" : "Setup"}
+            </span>
+          </section>
+
+          <section className="capture-side-card">
+            <div className="capture-side-head">
+              <div>
+                <h3>Recent Runs</h3>
+                <p>Latest captures from Chrome</p>
+              </div>
+              <button type="button" className="capture-view-all" onClick={() => onViewAll?.()}>
+                View All →
+              </button>
+            </div>
+
+            {runs.length === 0 ? (
+              <p className="capture-empty">No runs yet. Start a capture to see progress here.</p>
+            ) : (
+              <div>
+                {runs.slice(0, 4).map((run) => {
+                  const jobs = jobsByRun[run.id] || [];
+                  const isOpen = Boolean(expanded[run.id]);
+                  const siteName =
+                    run.site === "google_maps"
+                      ? "Google Maps"
+                      : run.site === "bing_search"
+                        ? "Bing"
+                        : "Custom URL";
+                  const siteMark =
+                    run.site === "google_maps" ? "G" : run.site === "bing_search" ? "B" : "↗";
+                  return (
+                    <article className="capture-recent" key={run.id}>
+                      <div className="capture-recent-head">
+                        <div className="capture-recent-title">
+                          <span className={`capture-source-icon is-${run.site}`}>{siteMark}</span>
+                          <div>
+                            <strong>{siteName}{run.region ? ` · ${run.region}` : ""}</strong>
+                            <span className="capture-recent-time">
+                              {fmtDate(run.createdAt)}
+                              {run.requestedByName ? ` · ${run.requestedByName}` : ""}
+                            </span>
+                          </div>
+                        </div>
+                        <StatusPill status={run.status} />
+                      </div>
+
+                      {run.message && <p className="capture-recent-message">{run.message}</p>}
+                      <ProgressBar run={run} now={now} />
+
+                      <div className="capture-recent-stats">
+                        <span><b>{run.rowsCaptured}</b> rows</span>
+                        <span><b>{run.phonesCaptured}</b> phones</span>
+                        {run.cancelRequested && run.status !== "stopped" && (
+                          <span>Stopping…</span>
+                        )}
+                      </div>
+
+                      <div className="capture-recent-actions">
+                        <button
+                          type="button"
+                          className="btn btn-outline"
+                          onClick={() => viewLeads(run)}
+                          disabled={run.rowsCaptured === 0}
+                          title={run.rowsCaptured === 0 ? "No saved rows yet" : "Open the leads this run saved"}
+                        >
+                          View leads
+                        </button>
+                        <button type="button" className="btn btn-outline" onClick={() => toggleExpand(run.id)}>
+                          {isOpen ? "Hide searches" : "Searches"}
+                        </button>
+                        {(run.status === "queued" || run.status === "claimed" || run.status === "running") && (
+                          <button type="button" className="btn btn-outline capture-danger" onClick={() => cancel(run)}>
+                            Cancel
+                          </button>
+                        )}
+                        {(run.status === "done" || run.status === "stopped" || run.status === "failed") && (
+                          <button type="button" className="btn btn-outline capture-danger" onClick={() => remove(run)}>
+                            Delete
+                          </button>
+                        )}
+                      </div>
+
+                      {isOpen && (
+                        <div className="capture-jobs">
+                          {jobs.length === 0 ? (
+                            <div className="capture-recent-message">Loading searches…</div>
+                          ) : (
+                            jobs.map((job) => {
+                              const style = JOB_STATUS_STYLE[job.status] || JOB_STATUS_STYLE.pending;
+                              return (
+                                <div className="capture-job" key={job.position}>
+                                  <span className="capture-job-copy">
+                                    <span className={`capture-job-status is-${job.status}`}>{style.label}</span>
+                                    {job.label}
+                                    {job.error && <span className="capture-job-error"> — {job.error}</span>}
+                                  </span>
+                                  <span className="capture-job-meta">
+                                    {job.rows} rows · {job.phones} phones
+                                  </span>
+                                </div>
+                              );
+                            })
+                          )}
+                        </div>
+                      )}
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        </aside>
+      </div>
     </div>
   );
 }

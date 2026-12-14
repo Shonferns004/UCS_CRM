@@ -95,7 +95,7 @@ function withDefaults(value) {
   return value === null || value === undefined ? '' : value;
 }
 
-async function buildPrintData(profile, consent) {
+export async function buildPrintData(profile, consent) {
   let ngo = null;
   if (profile?.ngo_id) {
     const { data } = await db

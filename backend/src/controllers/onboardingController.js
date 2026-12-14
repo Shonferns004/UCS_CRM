@@ -17,6 +17,8 @@ import {
 import { presignSignatureUrl, presignPhotoUrl } from '../services/signatureMediaLink.js';
 import { createHrFormConsent } from '../models/hrFormModel.js';
 import {
+  buildOnlinePreview,
+  getHrFormViewData as getHrFormViewDataService,
   startHrFormPreparation,
   getHrFormShareStatus,
   publicBaseUrl,
@@ -76,30 +78,45 @@ export const submitOnboarding = async (req, res) => {
     // 2. Mark onboarding as complete
     await markOnboardingComplete(workerId);
 
-    // 3. The form is already saved. Kick off the PDF/email preparation in the
-    //    background and return immediately, so a slow browser render can never
-    //    leave the volunteer staring at a "Submitting..." spinner.
-    const hrMailTo = String(process.env.HR_FORMS_MAIL_TO || '').trim();
+    // 3. Build the online-preview link + the pre-written mail. This is only DB
+    //    reads + a small HTML body, so it is fast enough to return inline.
+    let share = {
+      ready: false,
+      error: 'Terms & conditions acceptance was not recorded',
+      code: 'consent_missing',
+      hr_mail_to: String(process.env.HR_FORMS_MAIL_TO || '').trim(),
+    };
     if (submission_id) {
-      startHrFormPreparation({
-        workerId,
-        submissionId: submission_id,
-        apiBase: publicBaseUrl(req),
-      });
+      share = await buildOnlinePreview({ workerId, submissionId: submission_id });
     }
-
-    const consent = submission_id
-      ? await getHrFormSubmission(submission_id, workerId).catch(() => null)
-      : null;
 
     return res.json({
       message: 'Onboarding completed successfully',
       success: true,
-      share_pending: Boolean(submission_id),
-      submission_id: submission_id || null,
-      hr_mail_to: hrMailTo,
-      reference: consent ? referenceNumber(consent) : null,
+      ready: Boolean(share.ready),
+      view_link: share.view_link || null,
+      hr_mail_to: share.hr_mail_to || null,
+      mail_subject: share.mail_subject || null,
+      mail_body: share.mail_body || null,
+      reference: share.reference || null,
+      error: share.error || null,
     });
+  } catch (error) {
+    return res.status(500).json({ message: error.message });
+  }
+};
+
+// ---- Public: data for the online preview page ----
+export const getHrFormView = async (req, res) => {
+  try {
+    const submissionId = String(req.params.submissionId || '');
+    if (!/^\d+$/.test(submissionId)) return res.status(400).json({ message: 'Invalid submission' });
+    if (!verifySubmissionToken(submissionId, req.query.token)) {
+      return res.status(403).json({ message: 'This form link is not valid' });
+    }
+    const data = await getHrFormViewDataService({ submissionId });
+    if (!data) return res.status(404).json({ message: 'Submission not found' });
+    return res.json(data);
   } catch (error) {
     return res.status(500).json({ message: error.message });
   }

@@ -33,6 +33,7 @@ function normaliseSettings(raw) {
     deepMaps: source.deepMaps !== false,
     activeTab: source.activeTab === true,
     targetPhones: clampInt(source.targetPhones, 0, 0, 10000),
+    targetEmails: clampInt(source.targetEmails, 0, 0, 10000),
     aiGenerate: source.aiGenerate === true,
     aiBatchSize: clampInt(source.aiBatchSize, 5, 1, 10),
     autoResume: source.autoResume !== false,

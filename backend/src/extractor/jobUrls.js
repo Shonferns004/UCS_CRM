@@ -10,7 +10,7 @@
  * (splitRegions / buildSearchUrl / parseJobLines / AUTO_MAX_JOBS).
  */
 
-export const AUTO_MAX_JOBS = 30;
+export const AUTO_MAX_JOBS = 100;
 const MAX_LABEL = 120;
 const MAX_REGION = 60;
 

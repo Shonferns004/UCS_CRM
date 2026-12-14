@@ -34,6 +34,11 @@ import {
   discover,
   saveDiscovered,
 } from '../controllers/extractorDiscoverController.js';
+import {
+  emailStatus,
+  findEmails,
+} from '../controllers/extractorEmailController.js';
+import { extractorReport } from '../controllers/extractorReportController.js';
 
 const router = Router();
 const guard = authenticateRole('accounts', 'super_admin');
@@ -65,6 +70,13 @@ router.post('/runs', guard, safe(createRun));
 router.get('/runs/:id', guard, safe(getRun));
 router.post('/runs/:id/cancel', guard, safe(cancelRun));
 router.delete('/runs/:id', guard, safe(deleteRun));
+
+// Extractor activity report (runs, keywords, unique contacts, email sends).
+router.get('/report', guard, safe(extractorReport));
+
+// Website email finder: fills missing emails from the lead's own website.
+router.get('/emails/status', guard, safe(emailStatus));
+router.post('/emails/find', guard, safe(findEmails));
 
 // Free OpenStreetMap discovery (no key, no billing).
 router.get('/discover', guard, safe(discover));

@@ -983,6 +983,11 @@ mediaFiles.forEach((m) => form.append('attachments', m.file));
               <span>
                 {loading ? 'Loading recipients…' : <><strong>{recipients.length}</strong> recipients</>}
               </span>
+              {source === 'extractor' && !loading && (
+                <span className="be-recipient-hint">
+                  Only extractor leads with a valid email appear here; duplicate emails count once.
+                </span>
+              )}
             </div>
             <div className="be-recipient-actions">
               <span className={`be-selected-chip${selected.size ? ' has-selection' : ''}`}>{selected.size} selected</span>

@@ -200,7 +200,7 @@ export default function Onboarding() {
           ...(prev || {}),
           ready: false,
           pending: false,
-          error: 'PDF generation is taking longer than usual. Please press Retry PDF.',
+          error: 'The form link is taking longer than usual. Please try again.',
         }
       })
     }, 120000)
@@ -474,7 +474,7 @@ export default function Onboarding() {
       setShareInfo({
         ...result,
         hr_mail_to: result.hr_mail_to || hrMailTo,
-        ready: Boolean(result.pdf_link),
+        ready: Boolean(result.ready || result.pdf_link),
         pending: Boolean(result.share_pending),
         error: result.error || result.share_error || null,
       })
@@ -1004,19 +1004,22 @@ export default function Onboarding() {
             <h2 className="text-xl font-bold text-gray-900 mb-2">All Done!</h2>
             {shareInfo?.error ? (
               <div className="max-w-sm mx-auto">
-                <p className="text-sm text-gray-500 leading-relaxed">Your form is saved, but the signed PDF could not be prepared.</p>
+                <p className="text-sm text-gray-500 leading-relaxed">Your form is saved, but the online form link could not be prepared.</p>
                 <p className="text-xs text-amber-600 mt-2 leading-relaxed">{shareInfo.error}</p>
+                {String(shareInfo.error || '').includes('CRM_CLIENT_URL') && (
+                  <p className="text-xs text-amber-600 mt-1 leading-relaxed">Set CRM_CLIENT_URL on the server to the public CRM app URL and restart.</p>
+                )}
                 <button onClick={retryShare} disabled={loading}
                   className="mt-3 rounded-lg border border-amber-300 bg-amber-50 text-amber-700 text-xs font-medium px-4 py-2 hover:bg-amber-100 transition-colors disabled:opacity-50 cursor-pointer">
-                  Retry PDF
+                  Try again
                 </button>
               </div>
-            ) : !shareInfo?.ready || !shareInfo?.pdf_link ? (
+            ) : !shareInfo?.ready ? (
               <div className="max-w-sm mx-auto">
-                <p className="text-sm text-gray-500 leading-relaxed">Your form is saved. Preparing your signed PDF now...</p>
+                <p className="text-sm text-gray-500 leading-relaxed">Your form is saved. Preparing the online form link...</p>
                 <div className="mt-4 flex items-center justify-center gap-2 text-blue-600 text-sm font-medium">
                   <svg className="w-4 h-4 animate-spin" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" className="opacity-25"/><path d="M4 12a8 8 0 018-8" stroke="currentColor" strokeWidth="4" strokeLinecap="round" className="opacity-75"/></svg>
-                  Preparing PDF...
+                  Preparing link...
                 </div>
                 <p className="text-xs text-gray-400 mt-3">This takes a few seconds. You can leave this page -- your form is already submitted.</p>
               </div>
@@ -1025,13 +1028,19 @@ export default function Onboarding() {
                 <p className="text-sm text-gray-500 max-w-sm mx-auto leading-relaxed">Your form is saved. Now send a copy to HR from your own email.</p>
                 {shareInfo?.reference ? <p className="text-xs text-gray-400 mt-2">Reference: {shareInfo.reference}</p> : null}
                 <div className="mt-6 space-y-3 max-w-sm mx-auto">
-                  <button onClick={openGmail} disabled={!(shareInfo?.hr_mail_to || hrMailTo) || !shareInfo?.pdf_link}
+                  <button onClick={openGmail} disabled={!(shareInfo?.hr_mail_to || hrMailTo) || !shareInfo?.mail_body}
                     className="w-full rounded-xl bg-red-500 text-white font-semibold text-sm py-2.5 hover:bg-red-600 transition-colors disabled:opacity-50 min-h-[44px] cursor-pointer">
                     Send from my Gmail
                   </button>
+                  {shareInfo?.view_link && (
+                    <a href={shareInfo.view_link} target="_blank" rel="noreferrer"
+                      className="block w-full rounded-xl border border-blue-200 bg-blue-50 text-blue-700 font-semibold text-sm py-2.5 hover:bg-blue-100 transition-colors min-h-[44px] text-center leading-[24px]">
+                      View form online
+                    </a>
+                  )}
                 </div>
                 <p className="text-xs text-gray-400 max-w-sm mx-auto mt-5 leading-relaxed">
-                  In the mail window, check the message and press Send. The signed PDF link is already in the message.
+                  In the mail window, check the message and press Send. The online form link is already in the message.
                 </p>
               </>
             )}
@@ -1110,3 +1119,4 @@ export default function Onboarding() {
     </div>
   )
 }
+

@@ -20,6 +20,8 @@ export interface AutoJob {
   rows: number;
   /** Rows from this page that carried a phone number when captured. */
   phones: number;
+  /** Rows from this page that also carried an email. */
+  emails: number;
   duplicates: number;
   /** Batch ids this job posted, so the CRM can link straight to its leads. */
   batchIds?: string[];
@@ -41,6 +43,8 @@ export interface AutoRunSettings {
   activeTab: boolean;
   /** Stop the run once this many phone numbers have been collected (0 = no target). */
   targetPhones: number;
+  /** Stop the run once this many captured rows also carry an email (0 = no target). */
+  targetEmails: number;
   /** When true, ask the backend AI for new search queries when the queue empties or target not met. */
   aiGenerate: boolean;
   /** How many new queries to request per AI batch. */
@@ -63,7 +67,7 @@ export interface AutoRunState {
   serverRunId?: string | null;
 }
 
-export const AUTO_MAX_JOBS = 30;
+export const AUTO_MAX_JOBS = 100;
 export const AUTO_MAX_SCROLLS = 60;
 export const AUTO_MIN_SCROLLS = 0;
 export const AUTO_MIN_GAP_MS = 4000;
@@ -255,6 +259,7 @@ function makeJob(site: AutoSite, label: string, url: string): AutoJob {
     status: 'pending',
     rows: 0,
     phones: 0,
+    emails: 0,
     duplicates: 0,
     batchIds: [],
     error: null,
@@ -295,13 +300,16 @@ export function summarizeRun(state: AutoRunState): string {
   const failed = state.jobs.filter((job) => job.status === 'failed').length;
   const rows = state.jobs.reduce((total, job) => total + job.rows, 0);
   const phones = state.jobs.reduce((total, job) => total + job.phones, 0);
+  const emails = state.jobs.reduce((total, job) => total + job.emails, 0);
   const target = state.settings.targetPhones;
+  const emailTarget = state.settings.targetEmails;
   const pages = state.jobs.length;
   const parts = [
     `${done} of ${pages} page${pages === 1 ? '' : 's'} captured`,
     `${failed} failed`,
     `${rows} row${rows === 1 ? '' : 's'} saved`,
     `${phones} number${phones === 1 ? '' : 's'} found`,
+    `${emails} email${emails === 1 ? '' : 's'} found`,
   ];
   // Never let a short run look like it met the target, but also never claim the
   // queue ended while it is still opening pages.
@@ -316,6 +324,13 @@ export function summarizeRun(state: AutoRunState): string {
       parts.push(`target ${target} not reached (stopped at ${phones})`);
     } else {
       parts.push(`target ${target} not reached (queue ended at ${phones})`);
+    }
+  }
+  if (emailTarget > 0) {
+    if (emails >= emailTarget) {
+      parts.push(`email target ${emailTarget} reached`);
+    } else if (state.status === 'done') {
+      parts.push(`email target ${emailTarget} not reached (queue ended at ${emails})`);
     }
   }
   return parts.join(' · ');
