@@ -22,6 +22,7 @@ const SETTINGS = {
   sendTime: 'sevak_wa_send_time',
   template: 'sevak_wa_template',
   lastRun: 'sevak_wa_last_run',
+  adminNumbers: 'sevak_wa_admin_numbers',
 }
 
 export const DEFAULT_TEMPLATE = [
@@ -46,6 +47,9 @@ export const KIND_LABELS = {
   AFTER: 'Follow-up',
   MANUAL: 'Manual',
   TEST: 'Test',
+  ADMIN_SOON: 'Admin · expiry soon',
+  ADMIN_EXPIRED: 'Admin · expired',
+  ADMIN_RENEWED: 'Admin · renewed',
 }
 
 const CONFIG_TTL_MS = 20 * 1000
@@ -138,6 +142,16 @@ export function normalizePhone(raw) {
   return digits.length >= 10 && digits.length <= 15 ? digits : ''
 }
 
+function parseAdminNumbers(value) {
+  const list = Array.isArray(value) ? value : String(value ?? '').split(/[,;\n]+/)
+  const out = []
+  for (const entry of list) {
+    const digits = normalizePhone(entry)
+    if (digits && !out.includes(digits)) out.push(digits)
+  }
+  return out
+}
+
 function prettyDate(iso) {
   const d = new Date(`${dateOnly(iso)}T00:00:00`)
   if (Number.isNaN(d.getTime())) return dateOnly(iso)
@@ -185,6 +199,7 @@ export async function getConfig({ fresh = false } = {}) {
     followup_days: Math.min(30, parseIntSetting(stored.get(SETTINGS.followupDays), 3)),
     send_time: parseTime(stored.get(SETTINGS.sendTime), '10:00'),
     template: (stored.get(SETTINGS.template) || '').trim() || DEFAULT_TEMPLATE,
+    admin_numbers: parseAdminNumbers(stored.get(SETTINGS.adminNumbers)),
     last_run: (stored.get(SETTINGS.lastRun) || '').trim() || null,
     gateway_configured: isWhatsAppGatewayConfigured(),
     public_app_url: String(process.env.SEVAK_PUBLIC_APP_URL || 'https://being-library.vercel.app').replace(/\/+$/, ''),
@@ -224,6 +239,10 @@ export async function saveConfig(patch = {}) {
   if (patch.template !== undefined) {
     const template = String(patch.template || '').trim()
     await writeSetting(SETTINGS.template, template === DEFAULT_TEMPLATE ? '' : template)
+  }
+  if (patch.admin_numbers !== undefined) {
+    const numbers = parseAdminNumbers(patch.admin_numbers)
+    await writeSetting(SETTINGS.adminNumbers, numbers.join(','))
   }
 
   configCache = null
@@ -291,6 +310,44 @@ export function buildMessage(row, kind, config) {
     /\{(name|membership_id|plan|fee|end_date|days_left|days_text|renew_url|ref)\}/g,
     (_, key) => values[key] ?? '',
   )
+}
+
+// Admin alerts: the library team gets a heads-up that a member is about to
+// expire, has expired, or has renewed. Same WhatsApp number as the members.
+function buildAdminMessage(row, kind, daysLeft) {
+  const name = row.full_name || 'Member'
+  const id = row.membership_id || row.ref || ''
+  const lines = ['Sevak Library — admin alert', '', `${name}${id ? ` (${id})` : ''}`]
+  if (kind === 'ADMIN_RENEWED') {
+    const history = Array.isArray(row.renewal_payments) ? row.renewal_payments : []
+    const last = history.length ? history[history.length - 1] : null
+    const from = last?.start_date || row.start_date
+    const to = last?.end_date || row.end_date
+    lines.push('Membership renewed.')
+    lines.push(`New period: ${prettyDate(from)} → ${prettyDate(to)}`)
+    lines.push(`Plan: ${row.membership_type || '—'}`)
+    lines.push(`Fee: Rs. ${money(row.membership_fee)}`)
+    lines.push(`Phone: ${row.mobile || '—'}`)
+  } else if (kind === 'ADMIN_EXPIRED') {
+    const d = Number(daysLeft)
+    const ago = Number.isFinite(d) ? Math.abs(d) : 0
+    lines.push(`Membership expired${ago > 0 ? ` ${ago} day${ago === 1 ? '' : 's'} ago` : ''} — ${prettyDate(row.end_date)}`)
+    lines.push(`Plan: ${row.membership_type || '—'}`)
+    lines.push(`Phone: ${row.mobile || '—'}`)
+  } else {
+    const d = Number(daysLeft)
+    if (Number.isFinite(d) && d === 0) {
+      lines.push(`Membership expires today — ${prettyDate(row.end_date)}`)
+    } else if (Number.isFinite(d) && d > 0) {
+      lines.push(`Membership expires in ${d} day${d === 1 ? '' : 's'} — ${prettyDate(row.end_date)}`)
+    } else {
+      lines.push(`Membership expires on ${prettyDate(row.end_date)}`)
+    }
+    lines.push(`Plan: ${row.membership_type || '—'}`)
+    lines.push(`Phone: ${row.mobile || '—'}`)
+  }
+  lines.push('', '- Sevak Library automation')
+  return lines.join('\n')
 }
 
 // ---- data -----------------------------------------------------------------
@@ -457,6 +514,84 @@ async function sendRow(row, kind, config, { force = false, manual = false } = {}
   }
 }
 
+// ---- admin alerts ---------------------------------------------------------
+
+async function adminAlreadySent(ref, phone, kind, periodEnd) {
+  const rows = await sql(
+    `SELECT 1 FROM public.sevak_whatsapp_log
+      WHERE application_id IS NULL
+        AND phone = $1 AND kind = $2 AND period_end = $3::date
+        AND (ref = $4 OR ($4 IS NULL AND ref IS NULL))
+        AND status = 'SENT'
+      LIMIT 1`,
+    [phone, kind, periodEnd, ref],
+  )
+  return rows.length > 0
+}
+
+async function notifyAdmins(row, kind, config, { daysLeft } = {}) {
+  const numbers = config.admin_numbers || []
+  if (!numbers.length || !config.session_id) return []
+
+  const ref = row.ref || null
+  const periodEnd = dateOnly(row.end_date)
+  const message = buildAdminMessage(row, kind, daysLeft ?? row.days_left)
+  const results = []
+  for (const phone of numbers) {
+    if (await adminAlreadySent(ref, phone, kind, periodEnd)) {
+      results.push({ phone, kind, ok: true, skipped: true })
+      continue
+    }
+    try {
+      const gatewayId = await sendToPhone(config.session_id, phone, message)
+      await logAttempt({
+        applicationId: null, ref, phone, kind, periodEnd,
+        status: 'SENT', message, gatewayId,
+      })
+      results.push({ phone, kind, ok: true })
+    } catch (err) {
+      await logAttempt({
+        applicationId: null, ref, phone, kind, periodEnd,
+        status: 'FAILED', error: err.message, message,
+      })
+      results.push({ phone, kind, ok: false, error: err.message })
+    }
+  }
+  return results
+}
+
+// Called right after a renewal so the admins hear about it immediately.
+export async function notifyAdminsRenewed(row) {
+  try {
+    const config = await getConfig({ fresh: true })
+    if (!config.enabled || !config.session_id || !config.admin_numbers?.length) return []
+    return await notifyAdmins(row, 'ADMIN_RENEWED', config)
+  } catch (err) {
+    console.error('[sevak whatsapp] admin renewal alert failed:', err?.message || String(err))
+    return []
+  }
+}
+
+// Admin alerts are independent of the member follow-up window: expiries in the
+// next `daysBefore` days and the last 7 days of expired memberships.
+async function listAdminEvents({ daysBefore }) {
+  const config = await getConfig()
+  const before = Math.min(30, Math.max(1, parseIntSetting(daysBefore, config.days_before)))
+  const today = istNow().date
+  const rows = await sql(
+    `SELECT ${ELIGIBLE_PROJECTION},
+            (end_date - $1::date) AS days_left
+       FROM public.applications
+      WHERE status = 'APPROVED'
+        AND end_date IS NOT NULL
+        AND end_date BETWEEN ($1::date - 7) AND ($1::date + $2::int)
+      ORDER BY end_date ASC, full_name ASC`,
+    [today, before],
+  )
+  return rows.map((row) => ({ ...row, days_left: Number(row.days_left) }))
+}
+
+
 export async function runRenewalScan({ dryRun = false, force = false } = {}) {
   if (running) throw new AppError('A WhatsApp scan is already running', 409)
   const config = await getConfig({ fresh: true })
@@ -482,6 +617,23 @@ export async function runRenewalScan({ dryRun = false, force = false } = {}) {
       await new Promise((resolve) => setTimeout(resolve, 1200 + Math.floor(Math.random() * 900)))
     }
 
+    // Admin alerts run on their own window (expiring soon + recently expired)
+    // and are deduped per admin number, kind and membership period.
+    const adminResults = []
+    if (!dryRun && config.admin_numbers?.length) {
+      const events = await listAdminEvents({ daysBefore: config.days_before })
+      for (const event of events) {
+        const adminKind = event.days_left < 0 ? 'ADMIN_EXPIRED' : 'ADMIN_SOON'
+        const sent = await notifyAdmins(event, adminKind, config, {
+          daysLeft: event.days_left,
+        })
+        adminResults.push(...sent)
+        if (sent.some((r) => !r.skipped)) {
+          await new Promise((resolve) => setTimeout(resolve, 900 + Math.floor(Math.random() * 600)))
+        }
+      }
+    }
+
     if (!dryRun) {
       const now = new Date().toISOString()
       await writeSetting(SETTINGS.lastRun, now)
@@ -498,6 +650,10 @@ export async function runRenewalScan({ dryRun = false, force = false } = {}) {
       scanned: eligible.rows.length,
       processed: results.length,
       sent, skipped, failed,
+      admin_sent: adminResults.filter((r) => r.ok && !r.skipped).length,
+      admin_skipped: adminResults.filter((r) => r.skipped).length,
+      admin_failed: adminResults.filter((r) => !r.ok).length,
+      admin_results: adminResults,
       results,
     }
   } finally {

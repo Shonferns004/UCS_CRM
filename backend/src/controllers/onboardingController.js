@@ -16,7 +16,7 @@ import {
 } from '../models/onboardingModel.js';
 import { presignSignatureUrl, presignPhotoUrl } from '../services/signatureMediaLink.js';
 import { createHrFormConsent } from '../models/hrFormModel.js';
-import { prepareHrFormSubmission, publicBaseUrl, readSubmissionPdf } from '../services/hrFormSubmission.js';
+import { prepareHrFormSubmission, publicBaseUrl, readSubmissionPdf, getShareConfig } from '../services/hrFormSubmission.js';
 import { verifySubmissionToken } from '../services/hrFormPdfLink.js';
 
 const BUCKET_NAME = 'worker-documents';
@@ -657,6 +657,11 @@ export const adminRemovePolicy = async (req, res) => {
   } catch (error) {
     return res.status(500).json({ message: error.message });
   }
+};
+
+// ---- Public: HR recipient config for the form ----
+export const getHrFormShareConfig = (req, res) => {
+  res.json(getShareConfig());
 };
 
 // ---- Public: serve a submitted form PDF ----

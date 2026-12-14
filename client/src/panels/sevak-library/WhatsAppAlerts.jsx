@@ -21,6 +21,9 @@ const KIND_LABEL = {
   AFTER: 'Follow-up',
   MANUAL: 'Manual',
   TEST: 'Test',
+  ADMIN_SOON: 'Admin · expiry soon',
+  ADMIN_EXPIRED: 'Admin · expired',
+  ADMIN_RENEWED: 'Admin · renewed',
 }
 
 function extractQr(data) {
@@ -86,7 +89,10 @@ export default function WhatsAppAlerts() {
         listWhatsAppLog(80),
       ])
       setConfig(cfg)
-      setDraft({ ...cfg })
+      setDraft({
+        ...cfg,
+        admin_numbers_text: (cfg?.admin_numbers || []).join(', '),
+      })
       setSessions(Array.isArray(sess) ? sess : [])
       setEligible(elig || { rows: [] })
       setLogs(Array.isArray(log) ? log : [])
@@ -174,9 +180,13 @@ export default function WhatsAppAlerts() {
         followup_days: draft.followup_days,
         send_time: draft.send_time,
         template: draft.template,
+        admin_numbers: draft.admin_numbers_text,
       })
       setConfig(saved)
-      setDraft({ ...saved })
+      setDraft({
+        ...saved,
+        admin_numbers_text: (saved.admin_numbers || []).join(', '),
+      })
       toast('WhatsApp automation settings saved.')
     } catch (e) {
       toast(e.message || 'Could not save settings', 'error')
@@ -496,6 +506,18 @@ export default function WhatsAppAlerts() {
                 onChange={(e) => setDraft((d) => ({ ...d, followup_days: e.target.value }))}
               />
               <small>0 turns the follow-up off.</small>
+            </label>
+            <label className="wa-field wa-field-wide">
+              <span>Admin WhatsApp numbers</span>
+              <input
+                value={draft?.admin_numbers_text || ''}
+                onChange={(e) => setDraft((d) => ({ ...d, admin_numbers_text: e.target.value }))}
+                placeholder="98765 43210, 91234 56780"
+              />
+              <small>
+                Comma-separated. These numbers get a message when a member is about to expire,
+                has expired, and when a membership is renewed.
+              </small>
             </label>
             <label className="wa-check">
               <input

@@ -1502,6 +1502,7 @@ await ensureBugsSchema().catch(e => console.error('ensureBugsSchema failed:', e?
     await ensureSignatureSchema().catch(e => console.error('ensureSignatureSchema failed:', e?.message || e));
     await ensureHrFormSchema().catch(e => console.error('ensureHrFormSchema failed:', e?.message || e));
     await seedVolunteerPolicies().catch(e => console.error('seedVolunteerPolicies failed:', e?.message || e));
+    console.log('[hr-form] recipient configured:', Boolean(String(process.env.HR_FORMS_MAIL_TO || '').trim()));
     await ensureDocumentsSchema().catch(e => console.error('ensureDocumentsSchema failed:', e?.message || e));
     await ensureLeadsRecruiterFkSchema().catch(e => console.error('ensureLeadsRecruiterFkSchema failed:', e?.message || e));
 await ensureSsLeadAiSchema().catch(e => console.error('ensureSsLeadAiSchema failed:', e?.message || e));

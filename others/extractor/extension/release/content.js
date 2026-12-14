@@ -315,10 +315,18 @@
     const text = (element.textContent ?? "").replace(/\s+/g, " ").trim();
     return text.length > 0 ? text : null;
   }
+  function attributeOrText(element) {
+    if (!element) return null;
+    const content = element.getAttribute("content") ?? element.getAttribute("value");
+    if (content && content.trim().length > 0) return content.trim();
+    return textOf(element);
+  }
   function extractName(container, phone) {
+    const microdata = attributeOrText(container.querySelector('[itemprop="name"]'));
+    if (microdata && microdata.length >= 2) return microdata.slice(0, 140);
     const heading = textOf(container.querySelector('h1,h2,h3,h4,h5,[role="heading"]'));
     if (heading && heading.length <= 140) return heading;
-    const labelled = container.getAttribute("aria-label") ?? container.getAttribute("title") ?? container.querySelector('[itemprop="name"]')?.getAttribute("content") ?? null;
+    const labelled = container.getAttribute("aria-label") ?? container.getAttribute("title") ?? null;
     if (labelled && labelled.trim().length >= 2) return labelled.trim().slice(0, 140);
     const phoneDigits = digitsOf2(phone);
     const lines = (container.innerText ?? "").split("\n").map((line) => line.replace(/\s+/g, " ").trim()).filter((line) => line.length >= 2 && line.length <= 120);
@@ -332,6 +340,13 @@
     return null;
   }
   function extractPhone(container) {
+    const microdata = attributeOrText(container.querySelector('[itemprop="telephone"]'));
+    if (microdata) {
+      const candidate = phoneCandidates(microdata)[0] ?? (looksLikePhone(microdata) ? microdata : null);
+      if (candidate) return candidate;
+    }
+    const dataPhone = container.querySelector("[data-phone], [data-telephone], [data-mobile]")?.getAttribute("data-phone") ?? container.querySelector("[data-telephone]")?.getAttribute("data-telephone") ?? container.querySelector("[data-mobile]")?.getAttribute("data-mobile");
+    if (dataPhone && looksLikePhone(dataPhone)) return dataPhone.trim();
     const telAnchor = container.querySelector('a[href^="tel:"]');
     if (telAnchor) {
       const href = telAnchor.getAttribute("href") ?? "";
@@ -360,7 +375,7 @@
     return null;
   }
   function extractAddress(container) {
-    const explicit = textOf(container.querySelector('[itemprop="address"], address, [class*="address" i]')) ?? null;
+    const explicit = attributeOrText(container.querySelector('[itemprop="address"]')) ?? attributeOrText(container.querySelector('[itemprop="streetAddress"]')) ?? textOf(container.querySelector('address, [class*="address" i]')) ?? null;
     if (explicit && explicit.length >= 10) return explicit.slice(0, 300);
     const lines = (container.innerText ?? "").split("\n").map((line) => line.replace(/\s+/g, " ").trim()).filter((line) => line.length >= 12 && line.length <= 300);
     for (const line of lines) {
@@ -382,6 +397,11 @@
     return text;
   }
   function extractEmail(container) {
+    const microdata = attributeOrText(container.querySelector('[itemprop="email"]'));
+    if (microdata) {
+      const match2 = EMAIL_PATTERN.exec(microdata);
+      if (match2) return match2[0];
+    }
     const mailto = container.querySelector('a[href^="mailto:"]');
     if (mailto) {
       const address = decodeURIComponent(
@@ -406,6 +426,169 @@
       address: extractAddress(container),
       categoryLabel: extractCategory(container)
     };
+  }
+  var MAX_JSON_LD_SCRIPTS = 20;
+  var JSON_LD_MAX_BYTES = 2e5;
+  var GENERIC_JSON_LD_TYPES = /* @__PURE__ */ new Set([
+    "organization",
+    "localbusiness",
+    "website",
+    "webpage",
+    "person",
+    "postaladdress",
+    "offer",
+    "aggregaterating",
+    "imageobject",
+    "breadcrumblist",
+    "itemlist",
+    "searchaction",
+    "faqpage"
+  ]);
+  function asJsonObject(value) {
+    return value && typeof value === "object" && !Array.isArray(value) ? value : null;
+  }
+  function jsonString(value) {
+    if (typeof value === "string") {
+      const text = value.replace(/\s+/g, " ").trim();
+      return text.length > 0 ? text : null;
+    }
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        const text = jsonString(item);
+        if (text) return text;
+      }
+    }
+    return null;
+  }
+  function jsonTypeNames(node) {
+    const raw = node["@type"];
+    const values = Array.isArray(raw) ? raw : [raw];
+    return values.filter((value) => typeof value === "string");
+  }
+  function collectJsonLdNodes(value, out, seen2) {
+    if (Array.isArray(value)) {
+      for (const item of value) collectJsonLdNodes(item, out, seen2);
+      return;
+    }
+    const node = asJsonObject(value);
+    if (!node || seen2.has(node)) return;
+    seen2.add(node);
+    if (node["@type"] !== void 0) out.push(node);
+    for (const key of ["@graph", "mainEntity", "itemListElement", "item", "subjectOf"]) {
+      const nested = node[key];
+      if (nested !== void 0) collectJsonLdNodes(nested, out, seen2);
+    }
+  }
+  function readJsonLdNodes() {
+    const nodes = [];
+    const seen2 = /* @__PURE__ */ new Set();
+    const scripts = Array.from(
+      document.querySelectorAll('script[type="application/ld+json"]')
+    ).slice(0, MAX_JSON_LD_SCRIPTS);
+    for (const script of scripts) {
+      const raw = script.textContent?.trim() ?? "";
+      if (raw.length === 0 || raw.length > JSON_LD_MAX_BYTES) continue;
+      try {
+        collectJsonLdNodes(JSON.parse(raw), nodes, seen2);
+      } catch {
+      }
+    }
+    return nodes;
+  }
+  function absoluteHttpUrl(value) {
+    if (!value) return null;
+    try {
+      const url = new URL(value, window.location.href);
+      return url.protocol === "http:" || url.protocol === "https:" ? url.toString() : null;
+    } catch {
+      return null;
+    }
+  }
+  function jsonLdName(node) {
+    return jsonString(node.name) ?? jsonString(node.legalName);
+  }
+  function jsonLdPhone(node) {
+    const direct = jsonString(node.telephone);
+    if (direct) return direct;
+    const contact = node.contactPoint;
+    const contacts = Array.isArray(contact) ? contact : [contact];
+    for (const entry of contacts) {
+      const phone = jsonString(asJsonObject(entry)?.telephone);
+      if (phone) return phone;
+    }
+    return null;
+  }
+  function jsonLdEmail(node) {
+    const direct = jsonString(node.email);
+    if (direct) return direct;
+    const contact = node.contactPoint;
+    const contacts = Array.isArray(contact) ? contact : [contact];
+    for (const entry of contacts) {
+      const email = jsonString(asJsonObject(entry)?.email);
+      if (email) return email;
+    }
+    return null;
+  }
+  function jsonLdWebsite(node) {
+    const direct = absoluteHttpUrl(jsonString(node.url));
+    if (direct) return direct;
+    const sameAs = node.sameAs;
+    const links = Array.isArray(sameAs) ? sameAs : [sameAs];
+    for (const link of links) {
+      const url = absoluteHttpUrl(jsonString(link));
+      if (url) return url;
+    }
+    return null;
+  }
+  function jsonLdAddress(value) {
+    const direct = jsonString(value);
+    if (direct && direct.length >= 5) return direct;
+    const address = asJsonObject(value) ?? (Array.isArray(value) ? asJsonObject(value[0]) : null);
+    if (!address) return null;
+    const parts = [
+      jsonString(address.streetAddress),
+      jsonString(address.addressLocality),
+      jsonString(address.addressRegion),
+      jsonString(address.postalCode),
+      jsonString(address.addressCountry)
+    ].filter((part) => Boolean(part));
+    return parts.length > 0 ? parts.join(", ") : null;
+  }
+  function jsonLdCategory(node) {
+    const raw = jsonString(node.category) ?? jsonString(node.additionalType);
+    if (raw) {
+      const last = raw.split("/").filter(Boolean).pop() ?? raw;
+      try {
+        return decodeURIComponent(last).replace(/[-_]+/g, " ").slice(0, 60);
+      } catch {
+        return last.slice(0, 60);
+      }
+    }
+    const type = jsonTypeNames(node).find(
+      (name) => !GENERIC_JSON_LD_TYPES.has(name.toLowerCase())
+    );
+    return type ? type.replace(/([a-z])([A-Z])/g, "$1 $2").slice(0, 60) : null;
+  }
+  function structuredRows() {
+    const rows = [];
+    for (const node of readJsonLdNodes()) {
+      const name = jsonLdName(node);
+      const phone = jsonLdPhone(node);
+      if (!name || !phone) continue;
+      const types = jsonTypeNames(node).map((type) => type.toLowerCase());
+      if (types.includes("person") || types.includes("website") || types.includes("webpage")) {
+        continue;
+      }
+      rows.push({
+        name: name.slice(0, 300),
+        phone: phone.replace(/^tel:\s*/i, "").trim(),
+        website: jsonLdWebsite(node),
+        email: jsonLdEmail(node)?.replace(/^mailto:\s*/i, "").trim() ?? null,
+        address: jsonLdAddress(node.address)?.slice(0, 300) ?? null,
+        categoryLabel: jsonLdCategory(node)
+      });
+    }
+    return rows;
   }
   function collectContainers() {
     const containers = /* @__PURE__ */ new Set();
@@ -474,17 +657,18 @@
         siteRows = null;
       }
     }
-    const candidates = siteRows ? siteRows.map((r) => ({
+    const hasSiteRows = Array.isArray(siteRows) && siteRows.length > 0;
+    const candidates = hasSiteRows ? (siteRows ?? []).map((r) => ({
       name: r.name,
       phone: r.phone,
       website: r.website,
       email: r.email,
       address: r.address,
       categoryLabel: r.categoryLabel
-    })) : [];
-    if (candidates.length === 0) {
+    })) : structuredRows();
+    if (!hasSiteRows) {
       for (const container of collectContainers()) {
-        if (fresh.length >= MAX_ROWS_PER_SCAN) break;
+        if (candidates.length >= MAX_ROWS_PER_SCAN) break;
         const row = buildRow(container);
         if (!row) continue;
         candidates.push(row);

@@ -104,6 +104,37 @@ async function resolveSenderForCampaign(campaign) {
   return assertUsableSender(first || null);
 }
 
+/**
+ * Leads captured by Accounts > Extractor. Only rows with a real email are
+ * useful here; the extractor stores email when the page exposed one.
+ */
+async function fetchExtractorSource(search, limit) {
+  const q = cleanSearch(search);
+  const params = [];
+  let where = `email IS NOT NULL AND email <> ''
+    AND email ~* '^[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}$'
+    AND COALESCE(lead_status, 'new') <> 'invalid'`;
+  if (q) {
+    params.push(`%${q}%`);
+    where += ` AND (
+      display_name ILIKE $${params.length}
+      OR email ILIKE $${params.length}
+      OR COALESCE(phone_e164, '') ILIKE $${params.length}
+      OR COALESCE(category_label, '') ILIKE $${params.length}
+    )`;
+  }
+  params.push(limit);
+  const { rows } = await db._pool.query(
+    `SELECT display_name AS name, email
+       FROM extractor_leads
+      WHERE ${where}
+      ORDER BY captured_at DESC NULLS LAST
+      LIMIT $${params.length}`,
+    params,
+  );
+  return rows.map((r) => ({ email: r.email, name: r.name }));
+}
+
 async function fetchSource(source, search, limit) {
   const q = cleanSearch(search);
   const table = source === 'donors' ? 'donor_profiles' : 'beneficiaries';
@@ -126,7 +157,9 @@ async function fetchSource(source, search, limit) {
 export async function listBulkEmailRecipients({ source, search = '', limit = 1000 } = {}) {
   const max = Math.min(5000, Math.max(1, Number(limit) || 1000));
   const rows = [];
-  if (source === 'all') {
+  if (source === 'extractor') {
+    rows.push(...(await fetchExtractorSource(search, max)));
+  } else if (source === 'all') {
     const [donors, beneficiaries] = await Promise.all([
       fetchSource('donors', search, max),
       fetchSource('beneficiaries', search, max),
