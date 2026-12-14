@@ -51,21 +51,7 @@ function fmtAgo(value) {
 
 function StatusPill({ status }) {
   const style = STATUS_STYLE[status] || STATUS_STYLE.queued;
-  return (
-    <span
-      style={{
-        background: style.bg,
-        color: style.fg,
-        borderRadius: 999,
-        padding: "2px 9px",
-        fontSize: 11,
-        fontWeight: 700,
-        whiteSpace: "nowrap",
-      }}
-    >
-      {style.label}
-    </span>
-  );
+  return <span className={`capture-status is-${status || "queued"}`}>{style.label}</span>;
 }
 
 function ProgressBar({ run }) {
@@ -73,18 +59,14 @@ function ProgressBar({ run }) {
   const done = Math.min(total, Number(run.doneJobs) || 0);
   const pct = total > 0 ? Math.round((done / total) * 100) : 0;
   return (
-    <div style={{ marginTop: 6 }}>
-      <div style={{ height: 6, background: "#e5e7eb", borderRadius: 999, overflow: "hidden" }}>
+    <div className="capture-progress">
+      <div className="capture-progress-track">
         <div
-          style={{
-            width: `${pct}%`,
-            height: "100%",
-            background: run.status === "failed" ? "#ef4444" : "#4f46e5",
-            transition: "width .3s ease",
-          }}
+          className={`capture-progress-fill${run.status === "failed" ? " is-failed" : ""}`}
+          style={{ width: `${pct}%` }}
         />
       </div>
-      <div style={{ fontSize: 11, color: "var(--ink-soft)", marginTop: 4 }}>
+      <div className="capture-progress-label">
         {done} of {total} searches ({pct}%)
       </div>
     </div>

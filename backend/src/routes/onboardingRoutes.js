@@ -8,6 +8,8 @@ import {
   getProfileForPrint,
   getHrFormPdf,
   getHrFormShareConfig,
+  getHrFormStatus,
+  prepareHrFormAgain,
   recordConsent,
   adminGetPolicies,
   adminAddPolicy,
@@ -34,6 +36,9 @@ router.get('/print-profile', authenticate, getProfileForPrint);
 router.get('/form-pdf/:submissionId', getHrFormPdf);
 // Public: the configured HR recipient, so the success screen never guesses.
 router.get('/share-config', getHrFormShareConfig);
+// Background PDF preparation: submit returns at once, the success screen polls.
+router.get('/form-status/:submissionId', authenticate, getHrFormStatus);
+router.post('/form-prepare/:submissionId', authenticate, prepareHrFormAgain);
 // HR form: records acceptance of the active policies before submit.
 router.post('/consent', authenticate, recordConsent);
 

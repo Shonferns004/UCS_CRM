@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS hr_form_submissions (
   email_sent_at    TIMESTAMPTZ,
   email_message_id TEXT,
   email_error      TEXT,
+  share_payload    JSONB,
   created_at       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at       TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );

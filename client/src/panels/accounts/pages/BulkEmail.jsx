@@ -131,7 +131,7 @@ function initialsFor(value) {
 }
 
 export default function BulkEmail() {
-  const [source, setSource] = useState('donors');
+  const [source, setSource] = useState('extractor');
   const [search, setSearch] = useState('');
   const [manualText, setManualText] = useState('');
   const [recipients, setRecipients] = useState([]);
