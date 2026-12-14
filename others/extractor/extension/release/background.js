@@ -1,7 +1,7 @@
 "use strict";
 (() => {
   // src/autorun.ts
-  var AUTO_MAX_JOBS = 30;
+  var AUTO_MAX_JOBS = 100;
   var AUTO_MAX_SCROLLS = 60;
   var AUTO_MIN_SCROLLS = 0;
   var AUTO_MIN_GAP_MS = 4e3;
@@ -122,6 +122,7 @@
       status: "pending",
       rows: 0,
       phones: 0,
+      emails: 0,
       duplicates: 0,
       batchIds: [],
       error: null,
@@ -134,13 +135,16 @@
     const failed = state.jobs.filter((job) => job.status === "failed").length;
     const rows = state.jobs.reduce((total, job) => total + job.rows, 0);
     const phones = state.jobs.reduce((total, job) => total + job.phones, 0);
+    const emails = state.jobs.reduce((total, job) => total + job.emails, 0);
     const target = state.settings.targetPhones;
+    const emailTarget = state.settings.targetEmails;
     const pages = state.jobs.length;
     const parts = [
       `${done} of ${pages} page${pages === 1 ? "" : "s"} captured`,
       `${failed} failed`,
       `${rows} row${rows === 1 ? "" : "s"} saved`,
-      `${phones} number${phones === 1 ? "" : "s"} found`
+      `${phones} number${phones === 1 ? "" : "s"} found`,
+      `${emails} email${emails === 1 ? "" : "s"} found`
     ];
     if (target > 0) {
       if (phones >= target) {
@@ -153,6 +157,13 @@
         parts.push(`target ${target} not reached (stopped at ${phones})`);
       } else {
         parts.push(`target ${target} not reached (queue ended at ${phones})`);
+      }
+    }
+    if (emailTarget > 0) {
+      if (emails >= emailTarget) {
+        parts.push(`email target ${emailTarget} reached`);
+      } else if (state.status === "done") {
+        parts.push(`email target ${emailTarget} not reached (queue ended at ${emails})`);
       }
     }
     return parts.join(" \xB7 ");
@@ -280,6 +291,7 @@
         rejected: session.rejected,
         duplicates: session.duplicates,
         withPhone: session.withPhone,
+        withEmail: session.withEmail,
         lastError: session.lastError,
         apiBaseUrl,
         hasToken: authToken.length > 0,
@@ -295,6 +307,7 @@
       rejected: snapshot?.rejected ?? 0,
       duplicates: snapshot?.duplicates ?? 0,
       withPhone: snapshot?.withPhone ?? 0,
+      withEmail: snapshot?.withEmail ?? 0,
       lastError: snapshot?.lastError ?? null,
       apiBaseUrl,
       hasToken: authToken.length > 0,
@@ -444,6 +457,7 @@
       rejected: 0,
       duplicates: 0,
       withPhone: 0,
+      withEmail: 0,
       lastError: null,
       flushing: false,
       batchCounter: 0,
@@ -504,6 +518,7 @@
       rejected: session.rejected,
       duplicates: session.duplicates,
       withPhone: session.withPhone,
+      withEmail: session.withEmail,
       lastError: session.lastError
     });
     sessions.delete(tabId);
@@ -529,6 +544,7 @@
       deepMaps: source.deepMaps !== false,
       activeTab: source.activeTab === true,
       targetPhones: clampNumber(source.targetPhones, 0, 1e4, 0),
+      targetEmails: clampNumber(source.targetEmails, 0, 1e4, 0),
       aiGenerate: source.aiGenerate === true,
       aiBatchSize: clampNumber(source.aiBatchSize, 1, 10, 5),
       autoResume: source.autoResume !== false
@@ -551,6 +567,7 @@
       status: validStatus === "running" ? "pending" : validStatus,
       rows: clampNumber(job["rows"], 0, 1e6, 0),
       phones: clampNumber(job["phones"], 0, 1e6, 0),
+      emails: clampNumber(job["emails"], 0, 1e6, 0),
       duplicates: clampNumber(job["duplicates"], 0, 1e6, 0),
       batchIds: Array.isArray(job["batchIds"]) ? job["batchIds"].filter((id) => typeof id === "string") : [],
       error: typeof job["error"] === "string" ? job["error"] : null,
@@ -744,12 +761,18 @@
       if (!target) {
         session.buffer.push(detail);
         if (detail.phone) session.withPhone += 1;
+        if (detail.email) session.withEmail += 1;
         continue;
       }
       let gainedPhone = false;
+      let gainedEmail = false;
       if (!target.phone && detail.phone) {
         target.phone = detail.phone;
         gainedPhone = true;
+      }
+      if (!target.email && detail.email) {
+        target.email = detail.email;
+        gainedEmail = true;
       }
       if (!target.website && detail.website) target.website = detail.website;
       if (!target.address && detail.address) target.address = detail.address;
@@ -757,6 +780,7 @@
         target.categoryLabel = detail.categoryLabel;
       }
       if (gainedPhone) session.withPhone += 1;
+      if (gainedEmail) session.withEmail += 1;
     }
   }
   async function readMapsPhones(tabId, token, collected = [], onProgress) {
@@ -847,6 +871,7 @@
     broadcastAutoRun();
     const usedQueries = new Set(state.jobs.map((j) => j.label));
     let totalPhones = state.jobs.reduce((t, j) => t + (j.phones || 0), 0);
+    let totalEmails = state.jobs.reduce((t, j) => t + (j.emails || 0), 0);
     const aiRegions = [
       ...new Set(
         state.jobs.map((job) => job.label.includes("\xB7") ? job.label.split("\xB7").pop()?.trim() ?? "" : "").filter((region) => region.length > 0)
@@ -855,6 +880,9 @@
     while (true) {
       if (cancelled(token)) return;
       if (state.settings.targetPhones > 0 && totalPhones >= state.settings.targetPhones) {
+        break;
+      }
+      if (state.settings.targetEmails > 0 && totalEmails >= state.settings.targetEmails) {
         break;
       }
       if (state.index >= state.jobs.length) {
@@ -902,6 +930,7 @@
       job.error = null;
       job.rows = 0;
       job.phones = 0;
+      job.emails = 0;
       job.duplicates = 0;
       state.message = `Opening ${job.label}\u2026`;
       await persistAutoRun();
@@ -1009,9 +1038,11 @@
         const outcome = await handleStop(tabId);
         job.rows = outcome.sent;
         job.phones = outcome.withPhone;
+        job.emails = outcome.withEmail;
         job.duplicates = outcome.duplicates;
         job.batchIds = outcome.batchIds.slice();
         totalPhones += outcome.withPhone;
+        totalEmails += outcome.withEmail;
         state.message = `Saved ${outcome.sent} row${outcome.sent === 1 ? "" : "s"} from ${job.label}${outcome.pending > 0 ? `, ${outcome.pending} held for retry` : ""}.`;
         broadcastAutoRun();
         if (outcome.pending > 0) {
@@ -1109,6 +1140,7 @@
           status: valid ? "pending" : "failed",
           rows: 0,
           phones: 0,
+          emails: 0,
           duplicates: 0,
           batchIds: [],
           error: valid ? null : "Not an http(s) URL.",
@@ -1291,6 +1323,7 @@
       status: job.status,
       rows: job.rows,
       phones: job.phones,
+      emails: job.emails,
       duplicates: job.duplicates,
       batchIds: job.batchIds ?? [],
       error: job.error
@@ -1457,6 +1490,7 @@
         );
         session.buffer.push(...rows);
         session.withPhone += rows.length;
+        session.withEmail += rows.filter((row) => Boolean(row.email && row.email.trim())).length;
         void flush(session);
         return false;
       }

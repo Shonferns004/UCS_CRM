@@ -8,6 +8,7 @@ import {
   getProfileForPrint,
   getHrFormPdf,
   getHrFormShareConfig,
+  getHrFormView,
   getHrFormStatus,
   prepareHrFormAgain,
   recordConsent,
@@ -36,6 +37,8 @@ router.get('/print-profile', authenticate, getProfileForPrint);
 router.get('/form-pdf/:submissionId', getHrFormPdf);
 // Public: the configured HR recipient, so the success screen never guesses.
 router.get('/share-config', getHrFormShareConfig);
+// Public: the seven-page online preview data behind the emailed link.
+router.get('/form-view-data/:submissionId', getHrFormView);
 // Background PDF preparation: submit returns at once, the success screen polls.
 router.get('/form-status/:submissionId', authenticate, getHrFormStatus);
 router.post('/form-prepare/:submissionId', authenticate, prepareHrFormAgain);

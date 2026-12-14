@@ -3,6 +3,7 @@ import { normalizePhone, DEFAULT_COUNTRY } from './phone.js';
 import { buildRowHash } from './hash.js';
 import { matchCategory } from './taxonomy.js';
 import { kickExtractorAiWorkerNow } from './aiWorker.js';
+import { scheduleEmailFinder } from './emailFinder.js';
 
 /**
  * Shared capture ingest used by every writer of `extractor_leads`:
@@ -281,8 +282,14 @@ export async function ingestCaptureBatch({ batch, userId = null }) {
     client.release();
   }
 
-  // Tagging runs in the background so a slow model never delays a capture.
-  if (result.accepted > 0 || result.updated > 0) kickExtractorAiWorkerNow();
+  // Tagging and website email enrichment run in the background so a slow
+  // model or a slow website never delays the capture response.
+  if (result.accepted > 0 || result.updated > 0) {
+    kickExtractorAiWorkerNow();
+    if (String(process.env.EXTRACTOR_AUTO_EMAIL_FINDER || 'true').toLowerCase() !== 'false') {
+      scheduleEmailFinder({ delayMs: 6000, limit: 15 });
+    }
+  }
 
   return result;
 }

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import DatePicker from "react-datepicker";
 import "react-datepicker/dist/react-datepicker.css";
-import { apiGet, apiGetBlob } from "../api/auth";
+import { apiGet, apiGetBlob, apiPost } from "../api/auth";
 import { getToken } from "../../../api/auth";
 import { EXPORT_FORMATS } from "../data/extractorExport";
 import CaptureRuns from "./extractor/CaptureRuns";
@@ -82,6 +82,7 @@ const FILTER_LABELS = {
   status: "Status",
   batchId: "Batch",
   hasPhone: "Has phone",
+  hasEmail: "Has email",
   capturedFrom: "From",
   capturedTo: "To",
 };
@@ -91,13 +92,20 @@ function StatusChip({ status }) {
   return <span className={`extractor-status-chip is-${status || "new"}`}>{label}</span>;
 }
 
-function ExtractorKpi({ label, value, hint, icon }) {
+function ExtractorKpi({ label, value, hint, icon, badge, badgeTone = "" }) {
   return (
     <div className="extractor-kpi">
       <span className="extractor-kpi-icon" aria-hidden="true">{icon}</span>
       <div className="extractor-kpi-copy">
         <div className="extractor-kpi-label">{label}</div>
-        <div className="extractor-kpi-value">{value ?? "—"}</div>
+        <div className="extractor-kpi-value-row">
+          <span className="extractor-kpi-value">{value ?? "—"}</span>
+          {badge && (
+            <span className={`extractor-kpi-badge${badgeTone ? ` is-${badgeTone}` : ""}`}>
+              {badge}
+            </span>
+          )}
+        </div>
         {hint && <div className="extractor-kpi-hint">{hint}</div>}
       </div>
     </div>
@@ -110,13 +118,12 @@ const EMPTY_FILTERS = {
   status: "",
   batchId: "",
   hasPhone: "",
+  hasEmail: "",
   capturedFrom: "",
   capturedTo: "",
 };
 
 export default function Extractor() {
-  const [tab, setTab] = useState("overview");
-
   const [stats, setStats] = useState(null);
   const [categories, setCategories] = useState([]);
   const [leads, setLeads] = useState([]);
@@ -132,6 +139,7 @@ export default function Extractor() {
   const [notice, setNotice] = useState("");
   const [statusInfo, setStatusInfo] = useState(null);
   const [extensionOnline, setExtensionOnline] = useState(null);
+  const [emailFinder, setEmailFinder] = useState(null);
   const [exporting, setExporting] = useState("");
   const [downloading, setDownloading] = useState(false);
 
@@ -187,6 +195,15 @@ export default function Extractor() {
     }
   }, [page, pageSize, queryString]);
 
+  const loadEmailStatus = useCallback(async () => {
+    try {
+      const data = await apiGet("/accounts/extractor/emails/status");
+      setEmailFinder(data);
+    } catch {
+      // The finder is optional; a status failure must not block the page.
+    }
+  }, []);
+
   const loadStatus = useCallback(async () => {
     try {
       const data = await apiGet("/accounts/extractor/status");
@@ -197,7 +214,7 @@ export default function Extractor() {
   }, []);
 
   // The extension is a one-time setup. Once a device is polling, hide the
-  // setup tab; it only returns if the extension stops responding.
+  // setup card; it only returns if the extension stops responding.
   useEffect(() => {
     let alive = true;
     const check = async () => {
@@ -217,17 +234,47 @@ export default function Extractor() {
   }, []);
 
   useEffect(() => {
-    if (extensionOnline && tab === "extension") setTab("overview");
-  }, [extensionOnline, tab]);
+    loadStats();
+    loadCategories();
+  }, [loadCategories, loadStats]);
 
   useEffect(() => {
-    if (tab === "overview") {
-      loadStats();
-      loadCategories();
-      loadLeads();
-    }
-    if (tab === "extension") loadStatus();
-  }, [tab, loadCategories, loadLeads, loadStats, loadStatus]);
+    loadLeads();
+  }, [loadLeads]);
+
+  useEffect(() => {
+    if (extensionOnline === false) loadStatus();
+  }, [extensionOnline, loadStatus]);
+
+  useEffect(() => {
+    loadEmailStatus();
+    const timer = setInterval(loadEmailStatus, 15000);
+    return () => clearInterval(timer);
+  }, [loadEmailStatus]);
+
+  useEffect(() => {
+    if (!emailFinder?.running) return undefined;
+    const timer = setInterval(async () => {
+      try {
+        const data = await apiGet("/accounts/extractor/emails/status");
+        setEmailFinder(data);
+        if (!data?.running) {
+          const run = data?.lastRun;
+          setNotice(
+            run
+              ? `Email finder finished: ${run.found ?? 0} found, ${run.notFound ?? 0} not found, ${run.errors ?? 0} errors.`
+              : "Email finder finished.",
+          );
+          loadLeads();
+          loadStats();
+          loadCategories();
+        }
+      } catch {
+        // Next poll retries.
+      }
+    }, 4000);
+    return () => clearInterval(timer);
+  }, [emailFinder?.running, loadCategories, loadLeads, loadStats]);
 
   const applyFilter = (key, value) => {
     setFilters((f) => ({ ...f, [key]: value }));
@@ -275,7 +322,7 @@ export default function Extractor() {
     setFilters(next);
     setAppliedFilters(next);
     setPage(1);
-    setTab("leads");
+    scrollTo("extractor-leads");
   };
 
   const exportCsv = async (format, overrideFilters) => {
@@ -321,76 +368,62 @@ export default function Extractor() {
     }
   };
 
+  const startEmailFinder = async () => {
+    setError("");
+    setNotice("");
+    try {
+      const data = await apiPost("/accounts/extractor/emails/find", { limit: 25, scope: "pending" });
+      if (data?.started) {
+        setNotice(`Finding emails for ${data.queued} lead${data.queued === 1 ? "" : "s"} in the background…`);
+      } else {
+        setNotice(data?.message || "No leads are waiting for an email.");
+      }
+      await loadEmailStatus();
+    } catch (e) {
+      setError(e?.message || "Could not start the email finder.");
+    }
+  };
+
   const pageCount = Math.max(1, Math.ceil(total / pageSize));
   const activeFilterCount = useMemo(
     () => Object.values(appliedFilters).filter((v) => v !== "").length,
     [appliedFilters],
   );
 
-  const tabs = [
-    { id: "overview", label: "Overview" },
-    { id: "capture", label: "Capture" },
-    ...(extensionOnline ? [] : [{ id: "extension", label: "Extension Setup" }]),
-  ];
+  const scrollTo = (id) => {
+    document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
 
   return (
     <div className="extractor-page">
+      <svg className="extractor-wave" viewBox="0 0 900 220" fill="none" aria-hidden="true">
+        <path d="M0 138c92-45 142 18 228 5s129-73 224-59 132 70 226 48 142-51 222-18" stroke="#8b5cf6" strokeWidth="1.1" opacity=".45" />
+        <path d="M0 158c92-45 142 18 228 5s129-73 224-59 132 70 226 48 142-51 222-18" stroke="#a78bfa" strokeWidth="1.1" opacity=".28" />
+        <path d="M0 178c92-45 142 18 228 5s129-73 224-59 132 70 226 48 142-51 222-18" stroke="#c4b5fd" strokeWidth="1.1" opacity=".2" />
+      </svg>
+
       <header className="extractor-head">
         <div className="extractor-head-copy">
-          <h1 className="extractor-title">Extractor</h1>
+          <h1 className="extractor-title">
+            Extractor <span className="extractor-title-accent">Lead Engine</span>
+          </h1>
           <p className="extractor-sub">
             Capture business listings from Chrome, review the mobile-ready leads, and send the
             right ones to WhatsApp or email.
           </p>
         </div>
-        <div className="extractor-head-actions">
-          <span
-            className={`extractor-connection ${
-              extensionOnline === null ? "" : extensionOnline ? "is-live" : "is-offline"
-            }`}
-          >
-            <span className="extractor-connection-dot" aria-hidden="true" />
-            {extensionOnline === null
-              ? "Checking extension"
-              : extensionOnline
-                ? "Extension connected"
-                : "Setup needed"}
-          </span>
-          {tab !== "capture" && (
-            <button type="button" className="btn btn-primary" onClick={() => setTab("capture")}>
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="M12 5v14M5 12h14" />
-              </svg>
-              New capture
-            </button>
-          )}
-        </div>
       </header>
-
-      <nav className="extractor-tabs" aria-label="Extractor sections">
-        {tabs.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            className={`extractor-tab${tab === item.id ? " is-active" : ""}`}
-            onClick={() => setTab(item.id)}
-            aria-current={tab === item.id ? "page" : undefined}
-          >
-            {item.label}
-          </button>
-        ))}
-      </nav>
 
       {error && <div className="extractor-banner is-error">{error}</div>}
       {notice && !error && <div className="extractor-banner is-notice">{notice}</div>}
 
-      {tab === "overview" && (
-        <>
-          <div className="extractor-kpis">
+      <div className="extractor-kpis">
             <ExtractorKpi
-              label="Total leads"
+              label="Total Captures"
               value={stats?.total ?? "—"}
-              hint="All captured businesses"
+              hint={`${(stats?.withEmail ?? 0).toLocaleString()} with email`}
+              badge="All time"
+              badgeTone="purple"
               icon={
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <ellipse cx="12" cy="5" rx="8" ry="3" />
@@ -400,9 +433,11 @@ export default function Extractor() {
               }
             />
             <ExtractorKpi
-              label="With phone"
+              label="Phones Found"
               value={stats?.withPhone ?? "—"}
               hint="Mobile numbers on file"
+              badge="Mobile"
+              badgeTone="green"
               icon={
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.3 1.7.6 2.5a2 2 0 0 1-.5 2.1L8 9.5a16 16 0 0 0 6 6l1.2-1.2a2 2 0 0 1 2.1-.5c.8.3 1.6.5 2.5.6a2 2 0 0 1 1.7 2z" />
@@ -410,9 +445,10 @@ export default function Extractor() {
               }
             />
             <ExtractorKpi
-              label="Captured today"
+              label="Captured Today"
               value={stats?.capturedToday ?? "—"}
               hint="Since midnight"
+              badge="Today"
               icon={
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <rect x="3" y="4" width="18" height="18" rx="2" />
@@ -421,9 +457,10 @@ export default function Extractor() {
               }
             />
             <ExtractorKpi
-              label="Last 7 days"
+              label="Last 7 Days"
               value={stats?.captured7d ?? "—"}
               hint="Rolling week"
+              badge="7 days"
               icon={
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <path d="M22 7l-8.5 8.5-5-5L2 17" />
@@ -431,9 +468,13 @@ export default function Extractor() {
                 </svg>
               }
             />
-          </div>
+      </div>
 
-          <section className="extractor-panel" aria-label="Captured leads">
+      <div id="new-capture" className="extractor-capture">
+        <CaptureRuns onViewLeads={openLeadsForBatches} onViewAll={() => scrollTo("extractor-leads")} />
+      </div>
+
+      <section id="extractor-leads" className="extractor-panel" aria-label="Captured leads">
             <div className="extractor-panel-head">
               <div>
                 <h2 className="extractor-panel-title">Captured leads</h2>
@@ -446,6 +487,17 @@ export default function Extractor() {
                 </p>
               </div>
               <div className="extractor-actions">
+                <button
+                  type="button"
+                  className="btn btn-outline"
+                  onClick={startEmailFinder}
+                  disabled={emailFinder?.running || loading}
+                  title="Visit each lead's website and look for a public contact email"
+                >
+                  {emailFinder?.running
+                    ? `Finding emails… ${emailFinder?.lastRun?.processed ?? 0}/${emailFinder?.lastRun?.queued ?? 0}`
+                    : "Find emails"}
+                </button>
                 <button
                   type="button"
                   className="btn btn-outline"
@@ -519,7 +571,16 @@ export default function Extractor() {
                   checked={filters.hasPhone === "true"}
                   onChange={(e) => applyFilter("hasPhone", e.target.checked ? "true" : "")}
                 />
-                Only mobile numbers
+                Mobile only
+              </label>
+
+              <label className="extractor-check">
+                <input
+                  type="checkbox"
+                  checked={filters.hasEmail === "true"}
+                  onChange={(e) => applyFilter("hasEmail", e.target.checked ? "true" : "")}
+                />
+                Has email
               </label>
 
               <label className="extractor-field extractor-date">
@@ -608,6 +669,7 @@ export default function Extractor() {
                   <tr>
                     <th scope="col">Business</th>
                     <th scope="col">Phone</th>
+                    <th scope="col">Email</th>
                     <th scope="col">Category</th>
                     <th scope="col">Captured</th>
                     <th scope="col">Status</th>
@@ -625,6 +687,11 @@ export default function Extractor() {
                         )}
                       </td>
                       <td className="extractor-phone">{lead.phoneE164 || lead.phoneRaw || "—"}</td>
+                      <td className="extractor-email">
+                        {lead.email ? (
+                          <a href={`mailto:${lead.email}`} title={lead.email}>{lead.email}</a>
+                        ) : "—"}
+                      </td>
                       <td>{lead.categoryLabel || lead.category || "—"}</td>
                       <td className="extractor-muted-cell">{fmtDate(lead.capturedAt)}</td>
                       <td><StatusChip status={lead.leadStatus} /></td>
@@ -652,7 +719,7 @@ export default function Extractor() {
                     Clear filters
                   </button>
                 ) : (
-                  <button type="button" className="btn btn-primary" onClick={() => setTab("capture")}>
+                  <button type="button" className="btn btn-primary" onClick={() => scrollTo("new-capture")}>
                     Start a capture
                   </button>
                 )}
@@ -689,16 +756,9 @@ export default function Extractor() {
               </button>
             </div>
           </section>
-        </>
-      )}
 
-      {tab === "capture" && (
-        <div className="extractor-capture">
-          <CaptureRuns onViewLeads={openLeadsForBatches} />
-        </div>
-      )}
-
-      {tab === "extension" && (
+      {extensionOnline === false ? (
+        <section className="extractor-setup-section">
         <div className="extractor-setup-grid">
           <section className="extractor-setup-card">
             <span className="extractor-setup-icon" aria-hidden="true">
@@ -710,8 +770,8 @@ export default function Extractor() {
             </span>
             <h2>Connect the Chrome extension</h2>
             <p>
-              This is a one-time setup. Once Chrome connects, this tab disappears and captures run
-              in the background from the Capture tab.
+              This is a one-time setup. Once Chrome connects, this setup card disappears and captures
+              run in the background.
             </p>
 
             <div className="extractor-setup-actions">
@@ -738,7 +798,7 @@ export default function Extractor() {
               <li>Open <code>chrome://extensions</code> in Chrome.</li>
               <li>Turn on <b>Developer mode</b>.</li>
               <li>Click <b>Load unpacked</b> and choose the unzipped folder.</li>
-              <li>Reload the CRM once. The Capture tab will show the extension when it connects.</li>
+              <li>Reload the CRM once. The connection card will update when it connects.</li>
             </ol>
           </section>
 
@@ -759,7 +819,8 @@ export default function Extractor() {
             </div>
           </section>
         </div>
-      )}
+        </section>
+      ) : null}
     </div>
   );
 }

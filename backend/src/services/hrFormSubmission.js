@@ -1,4 +1,4 @@
-import db from '../config/db.js';
+﻿import db from '../config/db.js';
 import { getFullWorkerProfile, getActivePolicies } from '../models/onboardingModel.js';
 import {
   getHrFormSubmission,
@@ -6,7 +6,7 @@ import {
   attachSubmissionFiles,
   saveSubmissionSharePayload,
 } from '../models/hrFormModel.js';
-import { buildHrFormPdf } from './hrFormPdf.js';
+import { buildHrFormPdf, buildPrintData } from './hrFormPdf.js';
 import { signSubmissionId } from './hrFormPdfLink.js';
 import { referenceNumber } from './hrFormReference.js';
 
@@ -98,7 +98,7 @@ export function publicBaseUrl(req) {
   return host ? `${proto}://${host}` : '';
 }
 
-function buildShareMessage({ profile, policies, consent, pdfLink, reference }) {
+function buildShareMessage({ profile, policies, consent, formLink, reference }) {
   const name = String(profile?.name || 'Volunteer').trim();
   const email = String(profile?.email || '').trim();
   const titles = policies.map((p) => String(p.title || '').trim()).filter(Boolean);
@@ -119,10 +119,10 @@ function buildShareMessage({ profile, policies, consent, pdfLink, reference }) {
       ? titles.map((t, i) => `${i + 1}. ${t}`)
       : ['All applicable policies.']),
     '',
-    'SIGNED FORM (PDF)',
+    'SIGNED FORM (ONLINE)',
     '-----------------',
-    'The signed onboarding form is available at the link below:',
-    pdfLink,
+    'View the signed onboarding form online at the link below (Print / Save as PDF is available there):',
+    formLink,
     '',
     'SUBMISSION DETAILS',
     '------------------',
@@ -173,11 +173,11 @@ function buildShareMessage({ profile, policies, consent, pdfLink, reference }) {
       }
 
       <p style="margin:22px 0 12px">
-        <a href="${esc(pdfLink)}" style="display:inline-block;background:#1e3a8a;color:#fff;text-decoration:none;padding:11px 20px;border-radius:8px;font-weight:600;font-size:14px">
-          Open Signed Form (PDF)
+        <a href="${esc(formLink)}" style="display:inline-block;background:#1e3a8a;color:#fff;text-decoration:none;padding:11px 20px;border-radius:8px;font-weight:600;font-size:14px">
+          View Signed Form Online
         </a>
       </p>
-      <p style="margin:0;font-size:12px;color:#6b7280">Or copy this link: ${esc(pdfLink)}</p>
+      <p style="margin:0;font-size:12px;color:#6b7280">Or copy this link: ${esc(formLink)}</p>
 
       <table style="margin:22px 0 0;border-collapse:collapse;width:100%;background:#f8fafc;border-radius:10px;overflow:hidden">
         <tbody>
@@ -227,7 +227,7 @@ export async function prepareHrFormSubmission({ workerId, submissionId, apiBase 
     const pdfLink = `${base}/api/onboarding/form-pdf/${submissionId}?token=${token}`;
     const pdfDownloadLink = `${pdfLink}&download=1`;
     const reference = referenceNumber(consent);
-    const mail = buildShareMessage({ profile, policies, consent, pdfLink, reference });
+    const mail = buildShareMessage({ profile, policies, consent, formLink: pdfLink, reference });
     const filename = `onboarding-form-${String(profile?.login_id || workerId).replace(
       /[^a-z0-9._-]/gi,
       '_',
@@ -298,6 +298,66 @@ export function startHrFormPreparation({ workerId, submissionId, apiBase }) {
   });
 }
 
+/** Builds the online-preview link + the mail body. No browser, no PDF file. */
+export async function buildOnlinePreview({ workerId, submissionId }) {
+  const hrMailTo = String(process.env.HR_FORMS_MAIL_TO || '').trim();
+  const consent = await getHrFormSubmission(submissionId, workerId);
+  if (!consent) {
+    return { ready: false, error: 'Consent record not found', code: 'submission_not_found', hr_mail_to: hrMailTo };
+  }
+
+  try {
+    const [profile, policies] = await Promise.all([
+      getFullWorkerProfile(workerId),
+      getActivePolicies(),
+    ]);
+    const reference = referenceNumber(consent);
+    const clientBase = String(process.env.CRM_CLIENT_URL || '').replace(/\/+$/, '');
+    if (!clientBase) {
+      return {
+        ready: false,
+        error: 'CRM_CLIENT_URL is not configured on the server',
+        code: 'missing_crm_url',
+        hr_mail_to: hrMailTo,
+        reference,
+      };
+    }
+
+    const token = signSubmissionId(submissionId);
+    const viewLink = `${clientBase}/hr-form-view/${submissionId}?token=${token}`;
+    const mail = buildShareMessage({ profile, policies, consent, formLink: viewLink, reference });
+
+    return {
+      ready: true,
+      view_link: viewLink,
+      hr_mail_to: hrMailTo,
+      mail_subject: mail.subject,
+      mail_body: mail.text,
+      mail_body_html: mail.html,
+      employee_email: profile?.email || null,
+      employee_name: profile?.name || null,
+      submitted_at: consent.accepted_at,
+      reference,
+    };
+  } catch (e) {
+    console.warn('[hr-form view] prepare failed:', e?.message || e);
+    return {
+      ready: false,
+      error: String(e?.message || e),
+      code: 'view_failed',
+      hr_mail_to: hrMailTo,
+    };
+  }
+}
+
+/** Public data for the online preview page. */
+export async function getHrFormViewData({ submissionId }) {
+  const consent = await getHrFormSubmissionById(submissionId);
+  if (!consent) return null;
+  const profile = await getFullWorkerProfile(consent.worker_id);
+  return buildPrintData(profile, consent);
+}
+
 /** Polled by the success screen. */
 export async function getHrFormShareStatus({ workerId, submissionId }) {
   const consent = await getHrFormSubmission(submissionId, workerId);
@@ -326,3 +386,4 @@ export async function readSubmissionPdf({ submissionId, token }) {
     consent,
   });
 }
+

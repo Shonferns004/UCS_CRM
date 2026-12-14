@@ -68,7 +68,7 @@ role.
 | Method | Path | Purpose |
 | --- | --- | --- |
 | POST | `/captures/batch` | validate → normalise → reject non-mobile → upsert |
-| POST | `/runs` | queue searches from the panel (max 30 jobs) |
+| POST | `/runs` | queue searches from the panel (max 100 jobs) |
 | GET | `/runs`, `/runs/:id` | run list / one run with per-job progress |
 | POST | `/runs/:id/cancel` | stop a queued or running run |
 | POST | `/runs/poll` | extension: mark device alive, claim the oldest queued run |

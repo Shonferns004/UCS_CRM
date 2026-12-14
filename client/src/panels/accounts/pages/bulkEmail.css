@@ -359,6 +359,13 @@
 
 .be-recipient-count svg { color: var(--sage); }
 .be-recipient-count strong { color: var(--ink); }
+.be-recipient-hint {
+  width: 100%;
+  margin-top: 2px;
+  color: #7a8190;
+  font-size: 11px;
+  line-height: 1.4;
+}
 
 .be-recipient-actions {
   display: flex;

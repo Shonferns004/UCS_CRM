@@ -23,13 +23,16 @@
     const failed = state.jobs.filter((job) => job.status === "failed").length;
     const rows = state.jobs.reduce((total, job) => total + job.rows, 0);
     const phones = state.jobs.reduce((total, job) => total + job.phones, 0);
+    const emails = state.jobs.reduce((total, job) => total + job.emails, 0);
     const target = state.settings.targetPhones;
+    const emailTarget = state.settings.targetEmails;
     const pages = state.jobs.length;
     const parts = [
       `${done} of ${pages} page${pages === 1 ? "" : "s"} captured`,
       `${failed} failed`,
       `${rows} row${rows === 1 ? "" : "s"} saved`,
-      `${phones} number${phones === 1 ? "" : "s"} found`
+      `${phones} number${phones === 1 ? "" : "s"} found`,
+      `${emails} email${emails === 1 ? "" : "s"} found`
     ];
     if (target > 0) {
       if (phones >= target) {
@@ -42,6 +45,13 @@
         parts.push(`target ${target} not reached (stopped at ${phones})`);
       } else {
         parts.push(`target ${target} not reached (queue ended at ${phones})`);
+      }
+    }
+    if (emailTarget > 0) {
+      if (emails >= emailTarget) {
+        parts.push(`email target ${emailTarget} reached`);
+      } else if (state.status === "done") {
+        parts.push(`email target ${emailTarget} not reached (queue ended at ${emails})`);
       }
     }
     return parts.join(" \xB7 ");

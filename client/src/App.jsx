@@ -271,6 +271,7 @@ export default function App() {
         <Route path="/login" element={<LoginWrapper />} />
         <Route path="/receipt-print" element={<Suspense fallback={null}><ReceiptPrintPage /></Suspense>} />
         <Route path="/hr-form-print" element={<Suspense fallback={null}><HrFormPrintPage /></Suspense>} />
+        <Route path="/hr-form-view/:submissionId" element={<Suspense fallback={null}><HrFormPrintPage /></Suspense>} />
         <Route path="/" element={<RootRedirect />} />
 
         <Route path="/sa/*" element={
