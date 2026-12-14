@@ -100,14 +100,28 @@ function textOf(element: Element | null): string | null {
   return text.length > 0 ? text : null;
 }
 
+/**
+ * Microdata often puts the real value in `content` / `value` (meta, data
+ * attributes) instead of the element text. Prefer that, then fall back.
+ */
+function attributeOrText(element: Element | null): string | null {
+  if (!element) return null;
+  const content = element.getAttribute('content') ?? element.getAttribute('value');
+  if (content && content.trim().length > 0) return content.trim();
+  return textOf(element);
+}
+
 function extractName(container: HTMLElement, phone: string): string | null {
+  // schema.org / microdata is usually cleaner than a generic heading.
+  const microdata = attributeOrText(container.querySelector('[itemprop="name"]'));
+  if (microdata && microdata.length >= 2) return microdata.slice(0, 140);
+
   const heading = textOf(container.querySelector('h1,h2,h3,h4,h5,[role="heading"]'));
   if (heading && heading.length <= 140) return heading;
 
   const labelled =
     container.getAttribute('aria-label') ??
     container.getAttribute('title') ??
-    container.querySelector('[itemprop="name"]')?.getAttribute('content') ??
     null;
   if (labelled && labelled.trim().length >= 2) return labelled.trim().slice(0, 140);
 
@@ -128,6 +142,21 @@ function extractName(container: HTMLElement, phone: string): string | null {
 }
 
 function extractPhone(container: HTMLElement): string | null {
+  // schema.org telephone can be a <meta content="..."> or a visible span.
+  const microdata = attributeOrText(container.querySelector('[itemprop="telephone"]'));
+  if (microdata) {
+    const candidate = phoneCandidates(microdata)[0] ?? (looksLikePhone(microdata) ? microdata : null);
+    if (candidate) return candidate;
+  }
+
+  // Some directories carry the number in a data attribute instead of text.
+  const dataPhone = container
+    .querySelector('[data-phone], [data-telephone], [data-mobile]')
+    ?.getAttribute('data-phone')
+    ?? container.querySelector('[data-telephone]')?.getAttribute('data-telephone')
+    ?? container.querySelector('[data-mobile]')?.getAttribute('data-mobile');
+  if (dataPhone && looksLikePhone(dataPhone)) return dataPhone.trim();
+
   const telAnchor = container.querySelector<HTMLAnchorElement>('a[href^="tel:"]');
   if (telAnchor) {
     const href = telAnchor.getAttribute('href') ?? '';
@@ -159,7 +188,10 @@ function extractWebsite(container: HTMLElement): string | null {
 
 function extractAddress(container: HTMLElement): string | null {
   const explicit =
-    textOf(container.querySelector('[itemprop="address"], address, [class*="address" i]')) ?? null;
+    attributeOrText(container.querySelector('[itemprop="address"]')) ??
+    attributeOrText(container.querySelector('[itemprop="streetAddress"]')) ??
+    textOf(container.querySelector('address, [class*="address" i]')) ??
+    null;
   if (explicit && explicit.length >= 10) return explicit.slice(0, 300);
 
   const lines = (container.innerText ?? '')
@@ -189,6 +221,13 @@ function extractCategory(container: HTMLElement): string | null {
 }
 
 function extractEmail(container: HTMLElement): string | null {
+  // schema.org email is often a <meta content="...">, not visible text.
+  const microdata = attributeOrText(container.querySelector('[itemprop="email"]'));
+  if (microdata) {
+    const match = EMAIL_PATTERN.exec(microdata);
+    if (match) return match[0];
+  }
+
   const mailto = container.querySelector<HTMLAnchorElement>('a[href^="mailto:"]');
   if (mailto) {
     const address = decodeURIComponent(
@@ -216,6 +255,212 @@ function buildRow(container: HTMLElement): CapturedRow | null {
     address: extractAddress(container),
     categoryLabel: extractCategory(container)
   };
+}
+
+// ── Structured data (schema.org / JSON-LD) ───────────────────────────────
+//
+// Business pages usually publish a LocalBusiness block for search engines.
+// It labels the name, telephone, email, address and website, so it is more
+// reliable than guessing from visible text. Listing pages can expose several
+// businesses, so every valid node is considered.
+
+type JsonObject = Record<string, unknown>;
+
+const MAX_JSON_LD_SCRIPTS = 20;
+const JSON_LD_MAX_BYTES = 200_000;
+const GENERIC_JSON_LD_TYPES = new Set([
+  'organization',
+  'localbusiness',
+  'website',
+  'webpage',
+  'person',
+  'postaladdress',
+  'offer',
+  'aggregaterating',
+  'imageobject',
+  'breadcrumblist',
+  'itemlist',
+  'searchaction',
+  'faqpage'
+]);
+
+function asJsonObject(value: unknown): JsonObject | null {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as JsonObject)
+    : null;
+}
+
+function jsonString(value: unknown): string | null {
+  if (typeof value === 'string') {
+    const text = value.replace(/\s+/g, ' ').trim();
+    return text.length > 0 ? text : null;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const text = jsonString(item);
+      if (text) return text;
+    }
+  }
+  return null;
+}
+
+function jsonTypeNames(node: JsonObject): string[] {
+  const raw = node['@type'];
+  const values = Array.isArray(raw) ? raw : [raw];
+  return values.filter((value): value is string => typeof value === 'string');
+}
+
+function collectJsonLdNodes(value: unknown, out: JsonObject[], seen: Set<object>): void {
+  if (Array.isArray(value)) {
+    for (const item of value) collectJsonLdNodes(item, out, seen);
+    return;
+  }
+
+  const node = asJsonObject(value);
+  if (!node || seen.has(node)) return;
+  seen.add(node);
+
+  if (node['@type'] !== undefined) out.push(node);
+
+  // Common containers used by CMS plugins and listing pages.
+  for (const key of ['@graph', 'mainEntity', 'itemListElement', 'item', 'subjectOf']) {
+    const nested = node[key];
+    if (nested !== undefined) collectJsonLdNodes(nested, out, seen);
+  }
+}
+
+function readJsonLdNodes(): JsonObject[] {
+  const nodes: JsonObject[] = [];
+  const seen = new Set<object>();
+  const scripts = Array.from(
+    document.querySelectorAll<HTMLScriptElement>('script[type="application/ld+json"]')
+  ).slice(0, MAX_JSON_LD_SCRIPTS);
+
+  for (const script of scripts) {
+    const raw = script.textContent?.trim() ?? '';
+    if (raw.length === 0 || raw.length > JSON_LD_MAX_BYTES) continue;
+    try {
+      collectJsonLdNodes(JSON.parse(raw), nodes, seen);
+    } catch {
+      // Broken JSON-LD is common; the visible-DOM extractor still runs.
+    }
+  }
+  return nodes;
+}
+
+function absoluteHttpUrl(value: string | null): string | null {
+  if (!value) return null;
+  try {
+    const url = new URL(value, window.location.href);
+    return url.protocol === 'http:' || url.protocol === 'https:' ? url.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
+function jsonLdName(node: JsonObject): string | null {
+  return jsonString(node.name) ?? jsonString(node.legalName);
+}
+
+function jsonLdPhone(node: JsonObject): string | null {
+  const direct = jsonString(node.telephone);
+  if (direct) return direct;
+
+  const contact = node.contactPoint;
+  const contacts = Array.isArray(contact) ? contact : [contact];
+  for (const entry of contacts) {
+    const phone = jsonString(asJsonObject(entry)?.telephone);
+    if (phone) return phone;
+  }
+  return null;
+}
+
+function jsonLdEmail(node: JsonObject): string | null {
+  const direct = jsonString(node.email);
+  if (direct) return direct;
+
+  const contact = node.contactPoint;
+  const contacts = Array.isArray(contact) ? contact : [contact];
+  for (const entry of contacts) {
+    const email = jsonString(asJsonObject(entry)?.email);
+    if (email) return email;
+  }
+  return null;
+}
+
+function jsonLdWebsite(node: JsonObject): string | null {
+  const direct = absoluteHttpUrl(jsonString(node.url));
+  if (direct) return direct;
+
+  const sameAs = node.sameAs;
+  const links = Array.isArray(sameAs) ? sameAs : [sameAs];
+  for (const link of links) {
+    const url = absoluteHttpUrl(jsonString(link));
+    if (url) return url;
+  }
+  return null;
+}
+
+function jsonLdAddress(value: unknown): string | null {
+  const direct = jsonString(value);
+  if (direct && direct.length >= 5) return direct;
+
+  const address = asJsonObject(value) ?? (Array.isArray(value) ? asJsonObject(value[0]) : null);
+  if (!address) return null;
+
+  const parts = [
+    jsonString(address.streetAddress),
+    jsonString(address.addressLocality),
+    jsonString(address.addressRegion),
+    jsonString(address.postalCode),
+    jsonString(address.addressCountry)
+  ].filter((part): part is string => Boolean(part));
+
+  return parts.length > 0 ? parts.join(', ') : null;
+}
+
+function jsonLdCategory(node: JsonObject): string | null {
+  const raw = jsonString(node.category) ?? jsonString(node.additionalType);
+  if (raw) {
+    const last = raw.split('/').filter(Boolean).pop() ?? raw;
+    try {
+      return decodeURIComponent(last).replace(/[-_]+/g, ' ').slice(0, 60);
+    } catch {
+      return last.slice(0, 60);
+    }
+  }
+
+  const type = jsonTypeNames(node).find(
+    (name) => !GENERIC_JSON_LD_TYPES.has(name.toLowerCase())
+  );
+  return type ? type.replace(/([a-z])([A-Z])/g, '$1 $2').slice(0, 60) : null;
+}
+
+function structuredRows(): CapturedRow[] {
+  const rows: CapturedRow[] = [];
+
+  for (const node of readJsonLdNodes()) {
+    const name = jsonLdName(node);
+    const phone = jsonLdPhone(node);
+    if (!name || !phone) continue;
+
+    // Never turn a person profile or the site itself into a business lead.
+    const types = jsonTypeNames(node).map((type) => type.toLowerCase());
+    if (types.includes('person') || types.includes('website') || types.includes('webpage')) {
+      continue;
+    }
+
+    rows.push({
+      name: name.slice(0, 300),
+      phone: phone.replace(/^tel:\s*/i, '').trim(),
+      website: jsonLdWebsite(node),
+      email: jsonLdEmail(node)?.replace(/^mailto:\s*/i, '').trim() ?? null,
+      address: jsonLdAddress(node.address)?.slice(0, 300) ?? null,
+      categoryLabel: jsonLdCategory(node)
+    });
+  }
+
+  return rows;
 }
 
 function collectContainers(): Set<HTMLElement> {
@@ -302,8 +547,9 @@ function scan(): void {
     }
   }
 
-  const candidates: CapturedRow[] = siteRows
-    ? siteRows.map((r) => ({
+  const hasSiteRows = Array.isArray(siteRows) && siteRows.length > 0;
+  const candidates: CapturedRow[] = hasSiteRows
+    ? (siteRows ?? []).map((r) => ({
         name: r.name,
         phone: r.phone,
         website: r.website,
@@ -311,12 +557,14 @@ function scan(): void {
         address: r.address,
         categoryLabel: r.categoryLabel
       }))
-    : [];
+    // schema.org data is more reliable than generic card guessing.
+    : structuredRows();
 
-  // If site extractor returned nothing, fall back to generic.
-  if (candidates.length === 0) {
+  // If no dedicated site extractor matched, combine structured data with the
+  // generic DOM heuristic so a page can yield both a main business and cards.
+  if (!hasSiteRows) {
     for (const container of collectContainers()) {
-      if (fresh.length >= MAX_ROWS_PER_SCAN) break;
+      if (candidates.length >= MAX_ROWS_PER_SCAN) break;
       const row = buildRow(container);
       if (!row) continue;
       candidates.push(row);

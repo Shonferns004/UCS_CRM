@@ -32,6 +32,7 @@ export const api = {
   myProfile: () => request('GET', 'workers/me'),
   submitOnboarding: (body) => request('POST', 'onboarding/submit', body),
   acceptPolicies: (policyIds) => request('POST', 'onboarding/consent', { policy_ids: policyIds }),
+  shareConfig: () => request('GET', 'onboarding/share-config'),
   uploadPhoto: (photoBase64, mimeType) => request('POST', 'onboarding/upload-photo', { photo_base64: photoBase64, mime_type: mimeType }),
   uploadDocument: (documentType, fileBase64, mimeType) => request('POST', 'onboarding/upload-document', { document_type: documentType, file_base64: fileBase64, mime_type: mimeType }),
   uploadSignature: (signatureBase64, mimeType, meta = {}) => request('POST', 'onboarding/upload-signature', {

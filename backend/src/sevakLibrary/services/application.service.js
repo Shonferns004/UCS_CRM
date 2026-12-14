@@ -4,6 +4,7 @@ import db from '../config/supabase.js'
 import { sql } from '../../config/db.js'
 import { AppError } from '../middleware/errorHandler.js'
 import { sendApplicationEmail } from './email.service.js'
+import { notifyAdminsRenewed } from './whatsapp.service.js'
 
 const S3_FOLDER = 'sevak-library'
 const S3_STORAGE = () => db.storage.from(S3_FOLDER)
@@ -350,7 +351,9 @@ export async function renewApplication(id, { fee, transactionId, startDate } = {
     .eq('id', id)
     .select()
     .single()
-  return ensureRow({ data, error })
+  const renewed = ensureRow({ data, error })
+  notifyAdminsRenewed(renewed).catch(() => {})
+  return renewed
 }
 
 // Matches update_application + replaceable photos (0007/0008).

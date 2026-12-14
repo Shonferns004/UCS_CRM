@@ -55,6 +55,9 @@ export default function Onboarding() {
   // What the success screen needs to send the copy: PDF link, HR address and
   // the pre-written message.
   const [shareInfo, setShareInfo] = useState(null)
+  // Fallback recipient from the public config endpoint, so an older/stale
+  // submit response can never make the screen claim the server is unconfigured.
+  const [hrMailTo, setHrMailTo] = useState('')
   const [capturedPhoto, setCapturedPhoto] = useState(null)
   const [capturedDocs, setCapturedDocs] = useState({})
   const [capturedSignature, setCapturedSignature] = useState(null)
@@ -73,6 +76,9 @@ export default function Onboarding() {
   const canvasRef = useRef(null)
 
   useEffect(() => {
+    api.shareConfig()
+      .then((d) => setHrMailTo(d?.hr_mail_to || ''))
+      .catch(() => setHrMailTo(''))
     const token = localStorage.getItem('ucs_token')
     if (token) {
       api.policies()
@@ -419,7 +425,7 @@ export default function Onboarding() {
         previous_organizations: objToArr(form.experience),
         submission_id: sid,
       })
-      setShareInfo(result)
+      setShareInfo({ ...result, hr_mail_to: result.hr_mail_to || hrMailTo })
       if (result.share_error) showToast('Form saved. PDF link could not be prepared.', 'error')
       setSubmitted(true)
     } catch (err) { showToast('Failed: ' + err.message, 'error') } finally { setLoading(false) }
@@ -429,11 +435,12 @@ export default function Onboarding() {
   // form message. On a phone where Gmail is installed/default this opens Gmail;
   // on desktop it opens the default mail client.
   const openGmail = () => {
-    if (!shareInfo?.hr_mail_to) {
-      showToast('HR email is not configured.', 'error')
+    const recipient = shareInfo?.hr_mail_to || hrMailTo
+    if (!recipient) {
+      showToast('HR email is not configured on the server. Set HR_FORMS_MAIL_TO and restart the backend.', 'error')
       return
     }
-    const to = encodeURIComponent(shareInfo.hr_mail_to)
+    const to = encodeURIComponent(recipient)
     const cc = encodeURIComponent(shareInfo.employee_email || '')
     const su = encodeURIComponent(shareInfo.mail_subject || 'Signed onboarding form')
     const body = encodeURIComponent(shareInfo.mail_body || '')
@@ -447,7 +454,7 @@ export default function Onboarding() {
     setLoading(true)
     try {
       const result = await api.submitOnboarding({ submission_id: submissionId })
-      setShareInfo(result)
+      setShareInfo({ ...result, hr_mail_to: result.hr_mail_to || hrMailTo })
       if (result.share_error) showToast(result.share_error, 'error')
       else showToast('PDF ready')
     } catch (e) {
@@ -953,13 +960,15 @@ export default function Onboarding() {
               </div>
             )}
             <div className="mt-6 space-y-3 max-w-sm mx-auto">
-              <button onClick={openGmail} disabled={!shareInfo?.hr_mail_to}
+              <button onClick={openGmail} disabled={!(shareInfo?.hr_mail_to || hrMailTo) || !shareInfo?.pdf_link}
                 className="w-full rounded-xl bg-red-500 text-white font-semibold text-sm py-2.5 hover:bg-red-600 transition-colors disabled:opacity-50 min-h-[44px] cursor-pointer">
                 Send from my Gmail
               </button>
             </div>
             <p className="text-xs text-gray-400 max-w-sm mx-auto mt-5 leading-relaxed">
-              In the Gmail window, check the message and press Send. The signed PDF link is already in the message.
+              {shareInfo?.share_error
+                ? 'The PDF could not be prepared yet. Press Retry PDF above, then send.'
+                : 'In the mail window, check the message and press Send. The signed PDF link is already in the message.'}
             </p>
           </div>
         ) : (

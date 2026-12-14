@@ -25,6 +25,7 @@ const SOURCES = [
   { value: 'donors', label: 'Donors' },
   { value: 'beneficiaries', label: 'Beneficiaries' },
   { value: 'all', label: 'Donors + Beneficiaries' },
+  { value: 'extractor', label: 'Extractor Leads' },
   { value: 'manual', label: 'Manual emails' },
 ];
 

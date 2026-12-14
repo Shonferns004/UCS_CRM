@@ -226,8 +226,10 @@
   gap: 8px;
 }
 
-/* Merged Settings tab: membership rates + WhatsApp renewal alerts. */
-.panel-sevak .sevak-settings {
+/* Admin numbers field spans the WhatsApp settings grid. */
+.panel-sevak .wa-field-wide { grid-column: 1 / -1; }
+
+/* Merged Settings tab: membership rates + WhatsApp renewal alerts. */.panel-sevak .sevak-settings {
   display: flex;
   flex-direction: column;
   gap: 16px;

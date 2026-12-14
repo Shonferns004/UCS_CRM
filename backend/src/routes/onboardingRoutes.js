@@ -7,6 +7,7 @@ import {
   getPolicies,
   getProfileForPrint,
   getHrFormPdf,
+  getHrFormShareConfig,
   recordConsent,
   adminGetPolicies,
   adminAddPolicy,
@@ -31,6 +32,8 @@ router.get('/policies', authenticate, getPolicies);
 router.get('/print-profile', authenticate, getProfileForPrint);
 // Public: the signed-form PDF link placed in the employee's email.
 router.get('/form-pdf/:submissionId', getHrFormPdf);
+// Public: the configured HR recipient, so the success screen never guesses.
+router.get('/share-config', getHrFormShareConfig);
 // HR form: records acceptance of the active policies before submit.
 router.post('/consent', authenticate, recordConsent);
 

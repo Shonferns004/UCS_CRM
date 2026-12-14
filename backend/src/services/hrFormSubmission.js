@@ -207,9 +207,10 @@ function buildShareMessage({ profile, policies, consent, pdfLink, reference }) {
  * window. Never throws for share problems - the form is already saved.
  */
 export async function prepareHrFormSubmission({ workerId, submissionId, apiBase }) {
+  const hrMailTo = String(process.env.HR_FORMS_MAIL_TO || '').trim();
   const consent = await getHrFormSubmission(submissionId, workerId);
   if (!consent) {
-    return { error: 'Consent record not found', code: 'submission_not_found' };
+    return { error: 'Consent record not found', code: 'submission_not_found', hr_mail_to: hrMailTo };
   }
 
   try {
@@ -226,7 +227,6 @@ export async function prepareHrFormSubmission({ workerId, submissionId, apiBase 
     const pdfDownloadLink = `${pdfLink}&download=1`;
     const reference = referenceNumber(consent);
     const mail = buildShareMessage({ profile, policies, consent, pdfLink, reference });
-    const hrMailTo = String(process.env.HR_FORMS_MAIL_TO || '').trim();
     const filename = `onboarding-form-${String(profile?.login_id || workerId).replace(
       /[^a-z0-9._-]/gi,
       '_',
@@ -247,8 +247,19 @@ export async function prepareHrFormSubmission({ workerId, submissionId, apiBase 
     };
   } catch (e) {
     console.warn('[hr-form share] prepare failed:', e?.message || e);
-    return { error: String(e?.message || e), code: 'share_failed' };
+    return {
+      error: String(e?.message || e),
+      code: 'share_failed',
+      // Even when the PDF fails, the UI must know whether the recipient is
+      // configured, so it can show the right message instead of blaming it.
+      hr_mail_to: hrMailTo,
+    };
   }
+}
+
+/** Public config the form reads before/after submit. */
+export function getShareConfig() {
+  return { hr_mail_to: String(process.env.HR_FORMS_MAIL_TO || '').trim() };
 }
 
 /** Public endpoint: serve the frozen PDF for a valid HMAC link. */
