@@ -67,6 +67,7 @@ function mapLead(row) {
     emailCheckedAt: row.email_checked_at,
     sourceNames: row.source_names || [],
     sourceUrl: row.source_url,
+    folderId: row.folder_id || null,
     firstBatchId: row.first_batch_id,
     lastBatchId: row.last_batch_id,
     capturedAt: row.captured_at,
@@ -178,6 +179,14 @@ function buildLeadWhere(query = {}) {
          WHERE bi.row_hash = l.row_hash AND bi.batch_id = ANY($${params.length}::text[])
       )`);
     }
+  }
+
+  const folderId = text(query.folderId, 64);
+  if (folderId === 'none') {
+    clauses.push('l.folder_id IS NULL');
+  } else if (folderId) {
+    params.push(folderId);
+    clauses.push(`l.folder_id = $${params.length}`);
   }
 
   const hasPhone = String(query.hasPhone ?? '').toLowerCase();

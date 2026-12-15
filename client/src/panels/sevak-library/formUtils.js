@@ -38,16 +38,17 @@ function toISODate(d) {
   return `${y}-${m}-${day}`
 }
 
-export function computeEndDate(startDate, plan) {
+export function computeEndDate(startDate, plan, quantity = 1) {
   if (!startDate || !plan) return ''
   const rule = PLAN_ADD[plan]
   if (!rule) return ''
+  const count = Math.max(1, Math.floor(Number(quantity) || 1))
   const d = new Date(startDate + 'T00:00:00')
   if (rule.days) {
-    d.setDate(d.getDate() + rule.days)
+    d.setDate(d.getDate() + rule.days * count)
     return toISODate(d)
   }
-  const months = rule.months
+  const months = rule.months * count
   const day = d.getDate()
   d.setDate(1)
   d.setMonth(d.getMonth() + months)

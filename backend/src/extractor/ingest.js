@@ -92,6 +92,7 @@ function mapRow(rawRow, index, batch, result, inputs) {
     email: text(rawRow.email, 320),
     sourceNames: [batch.sourceName],
     sourceUrl: batch.sourceUrl,
+    folderId: batch.folderId || null,
     capturedAt: batch.capturedAt,
     verificationStatus,
     leadStatus: 'new',
@@ -181,10 +182,10 @@ export async function ingestCaptureBatch({ batch, userId = null }) {
            phone_e164, phone_raw, phone_region_state, phone_region_city,
            phone_region_source, phone_line_type, website, email,
            source_names, source_url, captured_at, verification_status,
-           lead_status, last_fetched_at, row_hash, first_batch_id, last_batch_id
+           lead_status, last_fetched_at, row_hash, first_batch_id, last_batch_id, folder_id
          ) VALUES (
            $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,
-           $18,$19,$20,$21,$22,$23
+           $18,$19,$20,$21,$22,$23,$24
          )
          ON CONFLICT (row_hash) DO UPDATE SET
            display_name = EXCLUDED.display_name,
@@ -208,6 +209,7 @@ export async function ingestCaptureBatch({ batch, userId = null }) {
            source_url = EXCLUDED.source_url,
            last_fetched_at = EXCLUDED.last_fetched_at,
            last_batch_id = EXCLUDED.last_batch_id,
+           folder_id = COALESCE(EXCLUDED.folder_id, extractor_leads.folder_id),
            updated_at = NOW()
          RETURNING (xmax = 0) AS inserted, last_batch_id`,
         [
@@ -234,6 +236,7 @@ export async function ingestCaptureBatch({ batch, userId = null }) {
           input.rowHash,
           batch.batchId,
           batch.batchId,
+          lead.folderId,
         ],
       );
 
@@ -294,14 +297,18 @@ export async function ingestCaptureBatch({ batch, userId = null }) {
   return result;
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
 /** Normalise a validated batch payload object (used by both callers). */
 export function normaliseBatch(body, fallbackName = 'Capture') {
   const capturedAtRaw = text(body?.capturedAt, 40);
+  const rawFolderId = text(body?.folderId, 64);
   return {
     batchId: text(body?.batchId, 64),
     sessionId: text(body?.sessionId, 64),
     sourceUrl: text(body?.sourceUrl, 2000),
     sourceName: text(body?.sourceName, 200) || fallbackName,
+    folderId: rawFolderId && UUID_RE.test(rawFolderId) ? rawFolderId : null,
     capturedAt:
       capturedAtRaw && !Number.isNaN(Date.parse(capturedAtRaw))
         ? new Date(capturedAtRaw).toISOString()

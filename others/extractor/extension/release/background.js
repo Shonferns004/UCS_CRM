@@ -366,6 +366,7 @@
             sessionId: batch.sessionId,
             sourceUrl: batch.sourceUrl,
             sourceName: batch.sourceName,
+            folderId: batch.folderId || null,
             capturedAt: (/* @__PURE__ */ new Date()).toISOString(),
             rows: batch.rows
           });
@@ -404,6 +405,7 @@
       sessionId: session.sessionId,
       sourceUrl: session.sourceUrl,
       sourceName: session.sourceName,
+      folderId: session.folderId,
       capturedAt: (/* @__PURE__ */ new Date()).toISOString(),
       rows
     };
@@ -452,6 +454,7 @@
       startedAt: (/* @__PURE__ */ new Date()).toISOString(),
       sourceUrl: url,
       sourceName,
+      folderId: null,
       buffer: [],
       sent: 0,
       rejected: 0,
@@ -508,6 +511,7 @@
         sessionId: session.sessionId,
         sourceUrl: session.sourceUrl,
         sourceName: session.sourceName,
+        folderId: session.folderId,
         rows: session.buffer.slice()
       });
     }
@@ -594,7 +598,8 @@
       finishedAt: interrupted ? null : typeof state["finishedAt"] === "string" ? state["finishedAt"] : null,
       message: interrupted ? "Chrome stopped the background worker while this run was in progress. Press Resume to continue from the first unfinished page." : typeof state["message"] === "string" ? state["message"] : null,
       currentTabId: interrupted ? null : typeof state["currentTabId"] === "number" ? state["currentTabId"] : null,
-      serverRunId: typeof state["serverRunId"] === "string" ? state["serverRunId"] : null
+      serverRunId: typeof state["serverRunId"] === "string" ? state["serverRunId"] : null,
+      folderId: typeof state["folderId"] === "string" ? state["folderId"] : null
     };
   }
   async function persistAutoRun() {
@@ -659,6 +664,8 @@
       throw new Error("The page could not be opened (Chrome blocked this URL).");
     }
     ensureSession(tabId, url, hostOf(url));
+    const autoSession = sessions.get(tabId);
+    if (autoSession) autoSession.folderId = autoState?.folderId ?? null;
     let lastError = null;
     for (let attempt = 0; attempt < 3; attempt += 1) {
       const started = await withTimeout(
@@ -1171,7 +1178,8 @@
       finishedAt: null,
       message: errors.length > 0 ? `Queued ${jobs.length} page(s). It will run all of them unless you press Stop. ${errors.join(" ")}` : `Queued ${jobs.length} page(s). It will run all of them unless you press Stop.`,
       currentTabId: null,
-      serverRunId: input.serverRunId ?? null
+      serverRunId: input.serverRunId ?? null,
+      folderId: input.folderId ?? null
     };
     const token = autoLoopToken;
     pauseRetries = 0;
@@ -1425,6 +1433,7 @@
           site: run.site || "google_maps",
           region: run.region || "",
           settings: run.settings,
+          folderId: run.folderId ?? null,
           jobs: Array.isArray(out.jobs) ? out.jobs : void 0,
           serverRunId: run.id
         });

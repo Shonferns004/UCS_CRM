@@ -38,7 +38,7 @@ export async function getPhotoUrls(applicationId, format) {
   return res && res.data != null ? res.data : null
 }
 
-export async function updateApplication(id, data, transactionId, photos = {}) {
+export async function updateApplication(id, data, transactionId, photos = {}, renewalPayments) {
   const hasFiles =
     photos.passport instanceof File ||
     photos.identity instanceof File ||
@@ -48,6 +48,7 @@ export async function updateApplication(id, data, transactionId, photos = {}) {
     const fd = new FormData()
     fd.append('data', JSON.stringify(data))
     if (transactionId) fd.append('transactionId', String(transactionId))
+    if (Array.isArray(renewalPayments)) fd.append('renewalPayments', JSON.stringify(renewalPayments))
     if (photos.passport instanceof File) fd.append('passport', photos.passport)
     if (photos.identity instanceof File) fd.append('identity', photos.identity)
     if (photos.signature instanceof File) fd.append('signature', photos.signature)
@@ -57,7 +58,11 @@ export async function updateApplication(id, data, transactionId, photos = {}) {
   }
   const res = await req(`${P}/applications/${id}`, {
     method: 'PUT',
-    body: JSON.stringify({ data, transactionId: transactionId || null }),
+    body: JSON.stringify({
+      data,
+      transactionId: transactionId || null,
+      ...(Array.isArray(renewalPayments) ? { renewalPayments } : {}),
+    }),
   })
   return res.data
 }
@@ -78,9 +83,11 @@ export async function rejectApplication(id, reason) {
   return res.data
 }
 
-export async function renewApplication(id, { fee, transactionId, startDate } = {}) {
+export async function renewApplication(id, { fee, discountAmount, membershipType, transactionId, startDate } = {}) {
   const body = { transactionId: transactionId || '' }
   if (fee != null && fee !== '') body.fee = fee
+  if (discountAmount != null && discountAmount !== '') body.discountAmount = discountAmount
+  if (membershipType) body.membershipType = membershipType
   if (startDate) body.startDate = startDate
   const res = await req(`${P}/applications/${id}/renew`, {
     method: 'POST',

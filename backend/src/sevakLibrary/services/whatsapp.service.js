@@ -326,7 +326,9 @@ function buildAdminMessage(row, kind, daysLeft) {
     lines.push('Membership renewed.')
     lines.push(`New period: ${prettyDate(from)} → ${prettyDate(to)}`)
     lines.push(`Plan: ${row.membership_type || '—'}`)
-    lines.push(`Fee: Rs. ${money(row.membership_fee)}`)
+    const paid = last?.amount ?? row.membership_fee
+    const off = Number(last?.discount) || 0
+    lines.push(`Fee: Rs. ${money(paid)}${off > 0 ? ` (Rs. ${money(off)} discount)` : ''}`)
     lines.push(`Phone: ${row.mobile || '—'}`)
   } else if (kind === 'ADMIN_EXPIRED') {
     const d = Number(daysLeft)

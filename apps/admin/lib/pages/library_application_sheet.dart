@@ -386,6 +386,8 @@ class _LibraryApplicationSheetState extends State<LibraryApplicationSheet> {
       () => ApiService.renewSevakApplication(
         id,
         fee: request.fee,
+        discountAmount: request.discount,
+        membershipType: request.plan,
         transactionId: request.transactionId,
         startDate: request.startDate,
       ),
@@ -1375,6 +1377,10 @@ class _RenewalEntry extends StatelessWidget {
     final txn = entry['txn']?.toString().trim() ?? '';
     final start = formatSevakDate(entry['start_date']);
     final end = formatSevakDate(entry['end_date']);
+    final rawDiscount = entry['discount'];
+    final discount = rawDiscount is num
+        ? rawDiscount.toDouble()
+        : double.tryParse(rawDiscount?.toString() ?? '') ?? 0;
     return Padding(
       padding: EdgeInsets.only(bottom: isLast ? 0 : 10),
       child: Column(
@@ -1403,7 +1409,9 @@ class _RenewalEntry extends StatelessWidget {
           ),
           const SizedBox(height: 1),
           Text(
-            txn.isEmpty ? '$start – $end' : '$start – $end · UTR $txn',
+            '$start – $end'
+            '${discount > 0 ? ' · ${formatSevakInr(discount)} off' : ''}'
+            '${txn.isEmpty ? '' : ' · UTR $txn'}',
             style: textTheme.labelSmall?.copyWith(
               color: scheme.onSurfaceVariant,
               fontFeatures: const [FontFeature.tabularFigures()],
@@ -1570,11 +1578,15 @@ class _InlineWarning extends StatelessWidget {
 
 class _RenewRequest {
   final num fee;
+  final num discount;
+  final String plan;
   final String transactionId;
   final String startDate;
 
   const _RenewRequest({
     required this.fee,
+    this.discount = 0,
+    required this.plan,
     required this.transactionId,
     required this.startDate,
   });
@@ -1591,27 +1603,87 @@ class _RenewMembershipDialog extends StatefulWidget {
 }
 
 class _RenewMembershipDialogState extends State<_RenewMembershipDialog> {
+  static const Map<String, num> _defaultPlanFees = {
+    'Daily': 250,
+    'Half Monthly': 500,
+    'Monthly': 1650,
+    'Quarterly': 4950,
+    'Half-Yearly': 9900,
+    'Annual': 19800,
+    'Yearly': 19800,
+  };
+
   late final TextEditingController _feeController;
   final TextEditingController _txnController = TextEditingController();
   late DateTime _start;
+  late String _plan;
+  List<String> _plans = sevakPlans;
+  Map<String, num> _planFees = Map<String, num>.from(_defaultPlanFees);
   String? _feeError;
   String? _txnError;
 
-  String get _plan => widget.row['membership_type']?.toString() ?? '';
+  num _rowFee() {
+    final fee = widget.row['membership_fee'];
+    if (fee is num) return fee;
+    return num.tryParse(fee?.toString() ?? '') ?? 0;
+  }
+
+  num get _actualFee {
+    final price = _planFees[_plan];
+    if (price != null && price >= 0) return price;
+    return _rowFee();
+  }
+
+  num get _discount {
+    final entered = num.tryParse(_feeController.text.trim());
+    if (entered == null || entered < 0 || entered > _actualFee) return 0;
+    return _actualFee - entered;
+  }
 
   @override
   void initState() {
     super.initState();
-    final fee = widget.row['membership_fee'];
-    final feeValue = fee is num ? fee : num.tryParse(fee?.toString() ?? '');
+    _plan = widget.row['membership_type']?.toString() ?? 'Monthly';
+    if (!_planFees.containsKey(_plan)) _planFees[_plan] = _rowFee();
+    final initialFee = _planFees[_plan] ?? _rowFee();
     _feeController = TextEditingController(
-      text: feeValue == null
-          ? ''
-          : (feeValue == feeValue.roundToDouble()
-                ? feeValue.round().toString()
-                : feeValue.toString()),
+      text: initialFee == initialFee.roundToDouble()
+          ? initialFee.round().toString()
+          : initialFee.toString(),
     );
     _start = DateTime.tryParse(widget.preview.from) ?? DateTime.now();
+    _loadPlans();
+  }
+
+  Future<void> _loadPlans() async {
+    try {
+      final rows = await ApiService.getSevakPlans();
+      if (!mounted || rows.isEmpty) return;
+      final fees = Map<String, num>.from(_planFees);
+      final names = <String>[];
+      for (final row in rows) {
+        final name = row['name']?.toString().trim() ?? '';
+        final rawFee = row['fee'];
+        final fee = rawFee is num ? rawFee : num.tryParse(rawFee?.toString() ?? '');
+        if (name.isEmpty || fee == null) continue;
+        names.add(name);
+        fees[name] = fee;
+      }
+      if (names.isEmpty) return;
+      setState(() {
+        _planFees = fees;
+        if (!names.contains(_plan)) names.add(_plan);
+        _plans = names;
+        final price = _planFees[_plan];
+        if (price != null) {
+          _feeController.text = price == price.roundToDouble()
+              ? price.round().toString()
+              : price.toString();
+        }
+      });
+    } catch (_) {
+      // Keep the bundled fallback rates if the plans endpoint is unavailable.
+    }
   }
 
   @override
@@ -1638,7 +1710,9 @@ class _RenewMembershipDialogState extends State<_RenewMembershipDialog> {
     final fee = num.tryParse(_feeController.text.trim());
     final txn = _txnController.text.trim();
     setState(() {
-      _feeError = fee == null || fee < 0 ? 'Enter a valid amount' : null;
+      _feeError = fee == null || fee < 0 || fee > _actualFee
+          ? 'Enter an amount up to ${formatSevakInr(_actualFee)}'
+          : null;
       _txnError = txn.isEmpty
           ? 'Enter the transaction / UTR id'
           : (txn.length > 64 ? 'Use 64 characters or fewer' : null);
@@ -1648,6 +1722,8 @@ class _RenewMembershipDialogState extends State<_RenewMembershipDialog> {
       context,
       _RenewRequest(
         fee: fee!,
+        discount: _actualFee - fee,
+        plan: _plan,
         transactionId: txn,
         startDate: toSevakIsoDate(_start),
       ),
@@ -1672,25 +1748,52 @@ class _RenewMembershipDialogState extends State<_RenewMembershipDialog> {
               Row(
                 children: [
                   Expanded(
-                    child: Text(
-                      _plan.isEmpty ? '—' : _plan,
-                      style: textTheme.bodyMedium?.copyWith(
-                        fontWeight: FontWeight.w600,
-                        color: scheme.onSurface,
+                    child: DropdownButtonFormField<String>(
+                      initialValue: _plans.contains(_plan) ? _plan : null,
+                      decoration: InputDecoration(
+                        labelText: 'Membership plan',
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        isDense: true,
                       ),
-                    ),
-                  ),
-                  Text(
-                    widget.preview.keepsRemaining
-                        ? 'Keeps remaining days'
-                        : 'Starts today',
-                    style: textTheme.labelSmall?.copyWith(
-                      color: scheme.onSurfaceVariant,
+                      items: [
+                        for (final plan in _plans)
+                          DropdownMenuItem(
+                            value: plan,
+                            child: Text(plan),
+                          ),
+                      ],
+                      onChanged: (plan) {
+                        if (plan == null) return;
+                        final price = _planFees[plan];
+                        setState(() {
+                          _plan = plan;
+                          _feeError = null;
+                          if (price != null) {
+                            _feeController.text = price == price.roundToDouble()
+                                ? price.round().toString()
+                                : price.toString();
+                          }
+                        });
+                      },
                     ),
                   ),
                 ],
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: 8),
+              Align(
+                alignment: Alignment.centerRight,
+                child: Text(
+                  widget.preview.keepsRemaining
+                      ? 'Keeps remaining days'
+                      : 'Starts today',
+                  style: textTheme.labelSmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
               InkWell(
                 onTap: _pickDate,
                 borderRadius: BorderRadius.circular(8),
@@ -1706,19 +1809,63 @@ class _RenewMembershipDialogState extends State<_RenewMembershipDialog> {
                 ),
               ),
               const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Actual fee',
+                      style: textTheme.bodySmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                  Text(
+                    formatSevakInr(_actualFee),
+                    style: textTheme.bodyMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
               TextField(
                 controller: _feeController,
+                onChanged: (_) => setState(() {}),
                 keyboardType: const TextInputType.numberWithOptions(
                   decimal: true,
                 ),
                 decoration: InputDecoration(
-                  labelText: 'Renewal fee (₹)',
+                  labelText: 'Amount to collect (₹)',
                   errorText: _feeError,
                   border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(8),
                   ),
                 ),
               ),
+              if (_discount > 0) ...[
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Discount',
+                        style: textTheme.bodySmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                    Text(
+                      formatSevakInr(_discount),
+                      style: textTheme.bodyMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                        color: const Color(0xFF15803d),
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
+                ),
+              ],
               const SizedBox(height: 12),
               TextField(
                 controller: _txnController,

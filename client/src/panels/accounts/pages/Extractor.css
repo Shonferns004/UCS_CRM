@@ -769,6 +769,50 @@
 }
 
 .extractor-capture { margin-top: 16px; }
+
+.extractor-folder-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 16px;
+}
+.extractor-folder-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 5px 11px;
+  border: 1px solid var(--x-line);
+  border-radius: 999px;
+  background: #fff;
+  color: var(--x-muted);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 160ms ease, color 160ms ease, border-color 160ms ease;
+}
+.extractor-folder-tab:hover { border-color: #c9b8f5; color: var(--x-sage); }
+.extractor-folder-tab.is-active {
+  border-color: var(--x-sage);
+  background: var(--x-sage);
+  color: #fff;
+}
+.extractor-folder-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgba(17, 24, 39, 0.07);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.extractor-folder-tab.is-active .extractor-folder-count { background: rgba(255, 255, 255, 0.22); }
+
 .extractor-page #extractor-leads { margin-top: 16px; }
 .extractor-setup-section { margin-top: 16px; }
 
@@ -942,6 +986,38 @@
   transition: border-color 160ms ease, box-shadow 160ms ease;
 }
 .capture-form textarea:focus {
+  border-color: #a78bfa;
+  box-shadow: 0 0 0 3px rgba(109, 40, 217, 0.14);
+}
+
+.capture-folder-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+.capture-folder-field { flex: 1 1 260px; }
+.capture-folder-create {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+.capture-folder-create input {
+  flex: 1 1 260px;
+  height: 37px;
+  padding: 0 10px;
+  border: 1px solid var(--x-line);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--x-ink);
+  font-family: inherit;
+  font-size: 12.5px;
+  outline: none;
+}
+.capture-folder-create input:focus {
   border-color: #a78bfa;
   box-shadow: 0 0 0 3px rgba(109, 40, 217, 0.14);
 }

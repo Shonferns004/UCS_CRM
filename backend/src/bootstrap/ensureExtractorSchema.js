@@ -24,6 +24,15 @@ async function ensureExtension() {
 }
 
 async function ensureTables() {
+  await db._pool.query(`CREATE TABLE IF NOT EXISTS extractor_folders (
+    id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    workspace_id  TEXT NOT NULL DEFAULT 'default',
+    name          TEXT NOT NULL,
+    created_by    TEXT,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )`);
+
   await db._pool.query(`CREATE TABLE IF NOT EXISTS extractor_leads (
     id                    UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     workspace_id          TEXT NOT NULL DEFAULT 'default',
@@ -61,6 +70,7 @@ async function ensureTables() {
     email_attempts        INTEGER NOT NULL DEFAULT 0,
     email_reason          TEXT,
     row_hash              TEXT NOT NULL,
+    folder_id             UUID REFERENCES extractor_folders(id) ON DELETE SET NULL,
     first_batch_id        TEXT,
     last_batch_id         TEXT,
     created_at            TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -132,6 +142,7 @@ async function ensureTables() {
     raw               TEXT NOT NULL DEFAULT '',
     site              TEXT NOT NULL DEFAULT 'google_maps',
     region            TEXT NOT NULL DEFAULT '',
+    folder_id         UUID REFERENCES extractor_folders(id) ON DELETE SET NULL,
     settings          JSONB NOT NULL DEFAULT '{}'::jsonb,
     device_id         TEXT,
     claimed_at        TIMESTAMPTZ,
@@ -217,6 +228,12 @@ async function ensureColumns() {
   for (const [name, type] of LEAD_COLUMNS) {
     await db._pool.query(`ALTER TABLE extractor_leads ADD COLUMN IF NOT EXISTS ${name} ${type}`);
   }
+  await db._pool.query(
+    `ALTER TABLE extractor_leads ADD COLUMN IF NOT EXISTS folder_id UUID REFERENCES extractor_folders(id) ON DELETE SET NULL`,
+  );
+  await db._pool.query(
+    `ALTER TABLE extractor_capture_runs ADD COLUMN IF NOT EXISTS folder_id UUID REFERENCES extractor_folders(id) ON DELETE SET NULL`,
+  );
   await db._pool.query(
     `ALTER TABLE extractor_capture_batches ADD COLUMN IF NOT EXISTS user_id TEXT`,
   );
@@ -313,6 +330,19 @@ async function ensureIndexes() {
   await db._pool.query(`
     CREATE INDEX IF NOT EXISTS extractor_capture_runs_created_idx
       ON extractor_capture_runs (created_at DESC)
+  `);
+
+  await db._pool.query(`
+    CREATE UNIQUE INDEX IF NOT EXISTS extractor_folders_unique_name_idx
+      ON extractor_folders (workspace_id, lower(name))
+  `);
+  await db._pool.query(`
+    CREATE INDEX IF NOT EXISTS extractor_leads_folder_idx
+      ON extractor_leads (workspace_id, folder_id)
+  `);
+  await db._pool.query(`
+    CREATE INDEX IF NOT EXISTS extractor_capture_runs_folder_idx
+      ON extractor_capture_runs (folder_id)
   `);
 }
 

@@ -309,10 +309,13 @@ const parseISODate = (value) => {
 // appends the fee + UTR to renewal_payments history, and re-arms both reminder
 // emails (advance expiry + post-expiry) for the new end date. The UTR of the
 // original application payment is never touched.
-export async function renewApplication(id, { fee, transactionId, startDate } = {}) {
+export async function renewApplication(id, { fee, discountAmount, membershipType, transactionId, startDate } = {}) {
   const row = await getApplicationById(id)
   if (row.status !== 'APPROVED') throw new AppError('Only approved memberships can be renewed', 400)
-  if (!row.membership_type) throw new AppError('This application has no membership plan', 400)
+  const currentPlan = row.membership_type
+  if (!currentPlan) throw new AppError('This application has no membership plan', 400)
+  const nextPlan = String(membershipType ?? currentPlan).trim() || currentPlan
+  if (!PLAN_ADD[nextPlan]) throw new AppError(`Unknown membership plan "${nextPlan}"`, 400)
 
   // Every renewal payment carries its own UTR — recorded in renewal_payments
   // history, never overwriting the original application's transaction_id.
@@ -330,24 +333,43 @@ export async function renewApplication(id, { fee, transactionId, startDate } = {
     : row.end_date && row.end_date >= today
       ? row.end_date
       : today
-  const newEnd = addPlanDuration(base, row.membership_type)
-  if (!newEnd) throw new AppError(`Cannot compute renewal dates for plan "${row.membership_type}"`, 400)
+  const newEnd = addPlanDuration(base, nextPlan)
+  if (!newEnd) throw new AppError(`Cannot compute renewal dates for plan "${nextPlan}"`, 400)
 
+  const parsedDiscount = discountAmount == null || discountAmount === '' ? NaN : Number(discountAmount)
+  const discount = Number.isFinite(parsedDiscount) && parsedDiscount > 0 ? parsedDiscount : 0
   const parsedFee = fee == null || fee === '' ? NaN : Number(fee)
-  const amount = Number.isFinite(parsedFee) && parsedFee >= 0 ? parsedFee : Number(row.membership_fee) || 0
+  const amount = Number.isFinite(parsedFee) && parsedFee >= 0
+    ? parsedFee
+    : Math.max(0, (Number(row.membership_fee) || 0) - discount)
 
   const history = Array.isArray(row.renewal_payments) ? row.renewal_payments : []
-  const { data, error } = await db.from('applications')
-    .update({
+  const planChanged = nextPlan !== currentPlan
+  const renewalUpdate = {
+    end_date: newEnd,
+    renewal_count: (Number(row.renewal_count) || 0) + 1,
+    renewal_fees: (Number(row.renewal_fees) || 0) + amount,
+    renewal_payments: [...history, {
+      date: today,
+      amount,
+      discount,
+      fee: amount + discount,
+      plan: nextPlan,
+      txn,
+      start_date: base,
       end_date: newEnd,
-      renewal_count: (Number(row.renewal_count) || 0) + 1,
-      renewal_fees: (Number(row.renewal_fees) || 0) + amount,
-      renewal_payments: [...history, { date: today, amount, txn, start_date: base, end_date: newEnd }],
-      last_renewed_at: today,
-      renewal_email_sent: false,
-      renewal_soon_sent: false,
-      updated_at: new Date().toISOString(),
-    })
+    }],
+    last_renewed_at: today,
+    renewal_email_sent: false,
+    renewal_soon_sent: false,
+    updated_at: new Date().toISOString(),
+  }
+  if (planChanged) {
+    renewalUpdate.membership_type = nextPlan
+    renewalUpdate.membership_fee = amount + discount
+  }
+  const { data, error } = await db.from('applications')
+    .update(renewalUpdate)
     .eq('id', id)
     .select()
     .single()
@@ -357,7 +379,7 @@ export async function renewApplication(id, { fee, transactionId, startDate } = {
 }
 
 // Matches update_application + replaceable photos (0007/0008).
-export async function updateApplication(id, { data, transactionId, passportFile, identityFile, removePassport, removeIdentity, signatureFile, removeSignature }) {
+export async function updateApplication(id, { data, transactionId, renewalPayments, passportFile, identityFile, removePassport, removeIdentity, signatureFile, removeSignature }) {
   const existing = await getApplicationById(id)
 
   let passportPath = existing.passport_photo
@@ -399,6 +421,46 @@ export async function updateApplication(id, { data, transactionId, passportFile,
     signature_photo: signaturePath,
     transaction_id: txnId || existing.transaction_id,
     updated_at: new Date().toISOString(),
+  }
+  // Renewal history can be corrected from the edit form: recompute the totals
+  // and keep the membership end date in step with the latest renewal.
+  const incoming = data || existing.data || {}
+  if (incoming.discountAmount !== undefined) {
+    updates.discount_amount = Math.max(0, toNullableNumber(incoming.discountAmount) ?? 0)
+  }
+  if (Array.isArray(renewalPayments)) {
+    const cleaned = renewalPayments.map((p) => {
+      const amount = Math.max(0, toNullableNumber(p?.amount) ?? 0)
+      const discount = Math.max(0, toNullableNumber(p?.discount) ?? 0)
+      const fee = toNullableNumber(p?.fee) ?? amount + discount
+      return {
+        date: toNullableDate(p?.date),
+        amount,
+        discount,
+        fee: Math.max(0, fee),
+        plan: toNullableText(p?.plan),
+        txn: toNullableText(p?.txn) || '',
+        start_date: toNullableDate(p?.start_date),
+        end_date: toNullableDate(p?.end_date),
+      }
+    })
+    updates.renewal_payments = cleaned
+    updates.renewal_count = cleaned.length
+    updates.renewal_fees = cleaned.reduce((sum, p) => sum + (Number(p.amount) || 0), 0)
+    const renewalDates = cleaned.map((p) => p.date).filter(Boolean).sort()
+    updates.last_renewed_at = renewalDates.length ? renewalDates[renewalDates.length - 1] : null
+    const endDates = cleaned.map((p) => p.end_date).filter(Boolean).sort()
+    if (endDates.length) updates.end_date = endDates[endDates.length - 1]
+    const latestByEnd = cleaned
+      .filter((p) => p.end_date)
+      .sort((a, b) => String(a.end_date).localeCompare(String(b.end_date)))
+    const latestRenewal = latestByEnd.length ? latestByEnd[latestByEnd.length - 1] : cleaned[cleaned.length - 1]
+    if (latestRenewal?.plan && PLAN_ADD[latestRenewal.plan]) {
+      updates.membership_type = latestRenewal.plan
+    }
+    if (latestRenewal) {
+      updates.membership_fee = latestRenewal.amount
+    }
   }
   // Entering a transaction id counts as recording the payment (record_payment).
   if (txnId && existing.status === 'SUBMITTED') updates.status = 'PAYMENT_SUBMITTED'

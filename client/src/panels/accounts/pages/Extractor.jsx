@@ -81,6 +81,7 @@ const FILTER_LABELS = {
   category: "Category",
   status: "Status",
   batchId: "Batch",
+  folderId: "Folder",
   hasPhone: "Has phone",
   hasEmail: "Has email",
   capturedFrom: "From",
@@ -117,6 +118,7 @@ const EMPTY_FILTERS = {
   category: "",
   status: "",
   batchId: "",
+  folderId: "",
   hasPhone: "",
   hasEmail: "",
   capturedFrom: "",
@@ -125,6 +127,7 @@ const EMPTY_FILTERS = {
 
 export default function Extractor() {
   const [stats, setStats] = useState(null);
+  const [folders, setFolders] = useState([]);
   const [categories, setCategories] = useState([]);
   const [leads, setLeads] = useState([]);
   const [total, setTotal] = useState(0);
@@ -166,6 +169,15 @@ export default function Extractor() {
       setStats(data);
     } catch (e) {
       setError(e?.message || "Failed to load stats");
+    }
+  }, []);
+
+  const loadFolders = useCallback(async () => {
+    try {
+      const data = await apiGet("/accounts/extractor/folders");
+      setFolders(Array.isArray(data?.folders) ? data.folders : []);
+    } catch {
+      setFolders([]);
     }
   }, []);
 
@@ -236,7 +248,10 @@ export default function Extractor() {
   useEffect(() => {
     loadStats();
     loadCategories();
-  }, [loadCategories, loadStats]);
+    loadFolders();
+    const folderTimer = setInterval(loadFolders, 15000);
+    return () => clearInterval(folderTimer);
+  }, [loadCategories, loadFolders, loadStats]);
 
   useEffect(() => {
     loadLeads();
@@ -341,6 +356,23 @@ export default function Extractor() {
       );
     } catch (e) {
       setError(e?.message || "Export failed");
+    } finally {
+      setExporting("");
+    }
+  };
+
+  const selectedFolder = folders.find((folder) => folder.id === appliedFilters.folderId) || null;
+
+  const downloadFolderExcel = async () => {
+    if (!selectedFolder) return;
+    setExporting("folder");
+    setError("");
+    try {
+      const blob = await apiGetBlob(`/accounts/extractor/folders/${selectedFolder.id}/export.xlsx`);
+      saveBlob(blob, `extractor-${selectedFolder.name.replace(/[^\w -]+/g, "").trim() || "folder"}.xlsx`);
+      setNotice(`Downloaded Excel for folder "${selectedFolder.name}".`);
+    } catch (e) {
+      setError(e?.message || "Could not download the folder Excel.");
     } finally {
       setExporting("");
     }
@@ -474,6 +506,34 @@ export default function Extractor() {
         <CaptureRuns onViewLeads={openLeadsForBatches} onViewAll={() => scrollTo("extractor-leads")} />
       </div>
 
+      <div className="extractor-folder-bar" aria-label="Lead folders">
+        <button
+          type="button"
+          className={`extractor-folder-tab${appliedFilters.folderId === "" ? " is-active" : ""}`}
+          onClick={() => applyFilter("folderId", "")}
+        >
+          All leads
+        </button>
+        <button
+          type="button"
+          className={`extractor-folder-tab${appliedFilters.folderId === "none" ? " is-active" : ""}`}
+          onClick={() => applyFilter("folderId", "none")}
+        >
+          Unfiled
+        </button>
+        {folders.map((folder) => (
+          <button
+            key={folder.id}
+            type="button"
+            className={`extractor-folder-tab${appliedFilters.folderId === folder.id ? " is-active" : ""}`}
+            onClick={() => applyFilter("folderId", folder.id)}
+          >
+            {folder.name}
+            <span className="extractor-folder-count">{folder.leadCount}</span>
+          </button>
+        ))}
+      </div>
+
       <section id="extractor-leads" className="extractor-panel" aria-label="Captured leads">
             <div className="extractor-panel-head">
               <div>
@@ -487,6 +547,16 @@ export default function Extractor() {
                 </p>
               </div>
               <div className="extractor-actions">
+                {selectedFolder && (
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={downloadFolderExcel}
+                    disabled={exporting !== ""}
+                  >
+                    {exporting === "folder" ? "Preparing Excel…" : `Download Excel · ${selectedFolder.name}`}
+                  </button>
+                )}
                 <button
                   type="button"
                   className="btn btn-outline"
@@ -637,7 +707,14 @@ export default function Extractor() {
                   .filter(([, value]) => value !== "")
                   .map(([key, value]) => (
                     <span className="extractor-chip" key={key}>
-                      {FILTER_LABELS[key] || key}: {key === "hasPhone" ? "yes" : value}
+                      {FILTER_LABELS[key] || key}:{" "}
+                      {key === "hasPhone"
+                        ? "yes"
+                        : key === "folderId"
+                          ? value === "none"
+                            ? "Unfiled"
+                            : folders.find((folder) => folder.id === value)?.name || value
+                          : value}
                       <button type="button" onClick={() => clearFilter(key)} title="Remove this filter">
                         ×
                       </button>
