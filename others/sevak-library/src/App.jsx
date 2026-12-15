@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { FORM_META, SECTIONS, MEMBERSHIP_PRICES } from './formConfig.js'
 import { validateField, validateIdentityDocument } from './validate.js'
-import { buildInitialValues, computeEndDate } from './formUtils.js'
+import { buildInitialValues, computeEndDate, PLAN_QUANTITY } from './formUtils.js'
 import { submitApplication, sendPaymentReminder, fetchPlans } from './api.js'
 import CheckoutPage from './CheckoutPage.jsx'
 import DonePage from './DonePage.jsx'
 import SignaturePad from './SignaturePad.jsx'
 
-function Field({ field, value, onChange, error, planPrices }) {
+function Field({ field, value, onChange, error, planPrices, planQuantity, onQuantityChange }) {
   const handleText = (e) => onChange(field.id, e.target.value)
 
   if (field.type === 'textarea') {
@@ -54,6 +54,15 @@ function Field({ field, value, onChange, error, planPrices }) {
   }
 
   if (field.type === 'radio') {
+    const isPlanField = field.id === 'membershipType'
+    const selectedRate = isPlanField ? Number(planPrices?.[value]) : NaN
+    const qtyNumber = Number(planQuantity)
+    const qtyValid = Number.isInteger(qtyNumber) && qtyNumber >= 1
+    const quantityMeta = PLAN_QUANTITY[value] || { label: 'Custom quantity', unit: 'unit' }
+    const totalAmount =
+      Number.isFinite(selectedRate) && selectedRate > 0 && qtyValid
+        ? selectedRate * qtyNumber
+        : NaN
     return (
       <div className={`field ${error ? 'has-error' : ''}`}>
         <span className="field-label">
@@ -61,27 +70,56 @@ function Field({ field, value, onChange, error, planPrices }) {
           {field.required && <span className="req">*</span>}
         </span>
         {field.helpText && <p className="help-text">{field.helpText}</p>}
-        <div className={`options${field.id === 'membershipType' ? ' options-plans' : ''}`}>
+        <div className={`options${isPlanField ? ' options-plans' : ''}`}>
           {field.options.map((opt) => {
-            const price = field.id === 'membershipType' ? Number(planPrices?.[opt]) : NaN
+            const price = isPlanField ? Number(planPrices?.[opt]) : NaN
+            const isSelected = value === opt
+            const optionAmount =
+              isSelected && Number.isFinite(price) && price > 0 && qtyValid
+                ? price * qtyNumber
+                : NaN
             return (
               <label key={opt} className="option">
                 <input
                   type="radio"
                   name={field.id}
-                  checked={value === opt}
+                  checked={isSelected}
                   onChange={() => onChange(field.id, opt)}
                 />
                 <span>{opt}</span>
                 {Number.isFinite(price) && price > 0 && (
                   <span className="option-price">
-                    ₹{price.toLocaleString('en-IN')}
+                    ₹{(Number.isFinite(optionAmount) ? optionAmount : price).toLocaleString('en-IN')}
                   </span>
                 )}
               </label>
             )
           })}
         </div>
+        {isPlanField && value && (
+          <div className="plan-custom">
+            <div className="plan-custom-head">
+              <strong>Custom</strong>
+              <span>{quantityMeta.label}</span>
+            </div>
+            <div className="plan-custom-row">
+              <input
+                type="number"
+                min="1"
+                step="1"
+                aria-label={quantityMeta.label}
+                value={planQuantity ?? 1}
+                onChange={(e) => onQuantityChange(e.target.value)}
+              />
+              <span className="plan-custom-calc">
+                {quantityMeta.unit} × ₹{Number.isFinite(selectedRate) ? selectedRate.toLocaleString('en-IN') : '—'}
+                {Number.isFinite(totalAmount) && (
+                  <b> = ₹{totalAmount.toLocaleString('en-IN')}</b>
+                )}
+              </span>
+            </div>
+          </div>
+        )}
         {error && <p className="error-text">{error}</p>}
       </div>
     )
@@ -282,6 +320,8 @@ function SectionBody({ section, values, onChange, errors, planPrices }) {
       onChange={onChange}
       error={errors[f.id]}
       planPrices={planPrices}
+      planQuantity={values.planQuantity}
+      onQuantityChange={(quantity) => onChange('planQuantity', quantity)}
     />
   ))
 }
@@ -292,7 +332,14 @@ async function validateSection(section, values) {
     if (f.custom === 'identityDocument') {
       errs[f.id] = await validateIdentityDocument(values[f.id])
     } else {
-      errs[f.id] = validateField(f, values[f.id], values)
+      let err = validateField(f, values[f.id], values)
+      if (f.id === 'membershipType' && !err) {
+        const qty = Number(String(values.planQuantity ?? '1').trim())
+        if (!Number.isInteger(qty) || qty < 1) {
+          err = 'Enter a valid quantity (1 or more).'
+        }
+      }
+      errs[f.id] = err
     }
   }
   return errs
@@ -354,11 +401,27 @@ export default function App() {
 
   const handleChange = (id, value) => {
     const next = { ...values, [id]: value }
-    if (id === 'membershipType' && value && planPrices[value]) {
-      next.membershipFee = planPrices[value]
-    }
-    if (id === 'membershipType' || id === 'startDate') {
-      next.endDate = computeEndDate(next.startDate, next.membershipType)
+    if (id === 'membershipType') {
+      next.planQuantity = 1
+      if (value && planPrices[value]) {
+        next.membershipFee = planPrices[value]
+      }
+      next.endDate = computeEndDate(next.startDate, value, 1)
+    } else if (id === 'planQuantity') {
+      const qty = Number(String(value ?? '').trim())
+      const validQty = Number.isInteger(qty) && qty >= 1
+      const plan = next.membershipType
+      if (plan && planPrices[plan] != null) {
+        next.membershipFee = validQty ? Number(planPrices[plan]) * qty : ''
+      }
+      next.endDate = computeEndDate(next.startDate, plan, validQty ? qty : 1)
+    } else if (id === 'startDate') {
+      const qty = Number(next.planQuantity)
+      next.endDate = computeEndDate(
+        next.startDate,
+        next.membershipType,
+        Number.isInteger(qty) && qty >= 1 ? qty : 1
+      )
     }
     setValues(next)
 
@@ -372,6 +435,14 @@ export default function App() {
         const err = validateField(field, value, next)
         setErrors((prev) => ({ ...prev, [id]: err }))
       }
+    }
+    if (id === 'planQuantity') {
+      const qty = Number(String(value ?? '').trim())
+      const ok = Number.isInteger(qty) && qty >= 1
+      setErrors((prev) => ({
+        ...prev,
+        membershipType: ok ? '' : 'Enter a valid quantity (1 or more).',
+      }))
     }
   }
 

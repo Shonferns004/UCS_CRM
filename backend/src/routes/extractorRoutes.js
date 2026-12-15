@@ -39,6 +39,12 @@ import {
   findEmails,
 } from '../controllers/extractorEmailController.js';
 import { extractorReport } from '../controllers/extractorReportController.js';
+import {
+  createFolder,
+  deleteFolder,
+  exportFolderXlsx,
+  listFolders,
+} from '../controllers/extractorFolderController.js';
 
 const router = Router();
 const guard = authenticateRole('accounts', 'super_admin');
@@ -70,6 +76,12 @@ router.post('/runs', guard, safe(createRun));
 router.get('/runs/:id', guard, safe(getRun));
 router.post('/runs/:id/cancel', guard, safe(cancelRun));
 router.delete('/runs/:id', guard, safe(deleteRun));
+
+// Lead folders: create/select during capture, filter leads, download Excel.
+router.get('/folders', guard, safe(listFolders));
+router.post('/folders', guard, safe(createFolder));
+router.get('/folders/:id/export.xlsx', guard, safe(exportFolderXlsx));
+router.delete('/folders/:id', guard, safe(deleteFolder));
 
 // Extractor activity report (runs, keywords, unique contacts, email sends).
 router.get('/report', guard, safe(extractorReport));

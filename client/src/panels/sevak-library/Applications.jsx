@@ -15,16 +15,18 @@ import {
 import {
   exportApplicationsCsv, getPhotoUrls, sendPaymentReminder,
   rejectApplication, removeApplication,
-  renewApplication, sendApplicationWhatsApp
+  renewApplication, sendApplicationWhatsApp, listPlans
 } from './api.js'
 import { pdfMemberDoc } from './MembershipFormDoc.jsx'
 import { formatINR, formatDate, computeEndDate, renewalPreview } from './formUtils.js'
+import { MEMBERSHIP_PRICES } from './formConfig.js'
 import { useToast } from './toast.jsx'
 import StatCard from './StatCard.jsx'
 import VerifyPaymentDialog from './VerifyPaymentDialog.jsx'
 
 const PAGE_SIZES = [10, 25, 50, 100]
 const DAY_MS = 86400000
+const PLAN_OPTIONS = Object.keys(MEMBERSHIP_PRICES)
 
 // Row order for the All-members view: pending applications first, then live
 // memberships, then expired ones (rejected rows stay at the bottom).
@@ -85,6 +87,8 @@ export default function Applications({
   const [menuConfirm, setMenuConfirm] = useState(null)
   const [rejectReason, setRejectReason] = useState('')
   const [renewFee, setRenewFee] = useState('')
+  const [renewPlan, setRenewPlan] = useState('')
+  const [planPrices, setPlanPrices] = useState(MEMBERSHIP_PRICES)
   const [renewTxn, setRenewTxn] = useState('')
   const [renewFrom, setRenewFrom] = useState('')
   const [actionBusy, setActionBusy] = useState('')
@@ -229,6 +233,21 @@ export default function Applications({
   const hasFilters = activeFilterCount > 0 || !!q.trim()
 
   const selectedRows = useMemo(() => rows.filter((r) => selected.has(r.id)), [rows, selected])
+
+  useEffect(() => {
+    let alive = true
+    listPlans()
+      .then((rows) => {
+        if (!alive || !Array.isArray(rows) || rows.length === 0) return
+        setPlanPrices((prev) => {
+          const next = { ...prev }
+          rows.forEach((p) => { if (p.name) next[p.name] = Number(p.fee) })
+          return next
+        })
+      })
+      .catch(() => {})
+    return () => { alive = false }
+  }, [])
 
   useEffect(() => {
     if (page > pages) setPage(pages)
@@ -448,18 +467,27 @@ export default function Applications({
       toast('Enter the transaction / UTR id of the renewal payment.', 'error')
       return
     }
+    const plan = renewPlan || r.membership_type
     const feeNum = Number(renewFee)
-    if (!Number.isFinite(feeNum) || feeNum < 0) {
-      toast('Enter a valid renewal fee.', 'error')
+    const actualFee = Number(planPrices[plan]) || Number(r.membership_fee) || 0
+    if (!Number.isFinite(feeNum) || feeNum < 0 || feeNum > actualFee + 0.005) {
+      toast('Enter an amount collected up to the actual fee.', 'error')
       return
     }
     if (!renewFrom) {
       toast('Pick the renewal start date.', 'error')
       return
     }
+    const discountNum = Math.max(0, actualFee - feeNum)
     setActionBusy('renew')
     try {
-      const data = await renewApplication(r.id, { fee: feeNum, transactionId: txn, startDate: renewFrom })
+      const data = await renewApplication(r.id, {
+        fee: feeNum,
+        discountAmount: discountNum,
+        membershipType: plan,
+        transactionId: txn,
+        startDate: renewFrom,
+      })
       toast(data && data.end_date ? `Membership renewed until ${formatDate(data.end_date)}.` : 'Membership renewed.')
       closeMenu()
       if (refresh) refresh()
@@ -576,20 +604,43 @@ export default function Applications({
       if (menuConfirm.type === 'renew') {
         const p = renewalPreview(r)
         const txnOk = !!String(renewTxn || '').trim()
+        const selectedPlan = renewPlan || r.membership_type
+        const actualFee = Number(planPrices[selectedPlan]) || Number(r.membership_fee) || 0
         const feeNum = Number(renewFee)
-        const feeOk = Number.isFinite(feeNum) && feeNum >= 0
+        const feeOk = Number.isFinite(feeNum) && feeNum >= 0 && feeNum <= actualFee + 0.005
+        const discountNum = feeOk ? Math.max(0, actualFee - feeNum) : 0
         const from = renewFrom || (p ? p.from : '')
-        const to = from ? computeEndDate(from, r.membership_type) : ''
+        const to = from ? computeEndDate(from, selectedPlan) : ''
         const dateOk = !!from && !!to
         return (
           <div className="row-menu row-menu-box" style={menuStyle}>
             <strong>Renew membership?</strong>
             <div className="menu-kv"><span>Member</span><b>{r.full_name}</b></div>
-            <div className="menu-kv"><span>Plan</span><b>{r.membership_type || '—'}</b></div>
+            <div className="menu-kv"><span>Plan</span><b>{selectedPlan || '—'}</b></div>
             <div className="menu-kv">
               <span>New period</span>
               <b>{dateOk ? `${formatDate(from)} → ${formatDate(to)}` : '—'}</b>
             </div>
+            <div className="menu-kv"><span>Actual fee</span><b>{formatINR(actualFee)}</b></div>
+            {discountNum > 0 && (
+              <div className="menu-kv"><span>Discount</span><b>{formatINR(discountNum)}</b></div>
+            )}
+            <label className="menu-field">
+              Membership plan
+              <select
+                value={selectedPlan || ''}
+                onChange={(e) => {
+                  const plan = e.target.value
+                  setRenewPlan(plan)
+                  const price = Number(planPrices[plan])
+                  if (Number.isFinite(price) && price >= 0) setRenewFee(String(price))
+                }}
+              >
+                {PLAN_OPTIONS.map((opt) => (
+                  <option key={opt} value={opt}>{opt}</option>
+                ))}
+              </select>
+            </label>
             <label className="menu-field">
               Renewal start date *
               <input
@@ -599,14 +650,15 @@ export default function Applications({
               />
             </label>
             <label className="menu-field">
-              Fee (₹)
+              Amount to collect (₹)
               <input
                 type="number"
                 min="0"
+                max={actualFee}
                 step="1"
                 value={renewFee}
                 onChange={(e) => setRenewFee(e.target.value)}
-                placeholder="Renewal fee"
+                placeholder="Amount collected"
               />
             </label>
             <label className="menu-field">
@@ -687,7 +739,7 @@ export default function Applications({
     }
     if (r.status === 'APPROVED') {
       items.push({ key: 'whatsapp', label: 'Send WhatsApp reminder', icon: <MessageCircle size={14} />, onClick: () => doWhatsApp(r) })
-      items.push({ key: 'renew', label: 'Renew membership', icon: <RefreshCw size={14} />, onClick: () => { setRenewFee(r.membership_fee != null ? String(r.membership_fee) : ''); setRenewTxn(''); setRenewFrom((renewalPreview(r) || {}).from || ''); setMenuConfirm({ type: 'renew', row: r }) } })
+      items.push({ key: 'renew', label: 'Renew membership', icon: <RefreshCw size={14} />, onClick: () => { const plan = r.membership_type || PLAN_OPTIONS[0]; setRenewPlan(plan); setRenewFee(String(Number(planPrices[plan]) || r.membership_fee || '')); setRenewTxn(''); setRenewFrom((renewalPreview(r) || {}).from || ''); setMenuConfirm({ type: 'renew', row: r }) } })
     }
     if (['SUBMITTED', 'PAYMENT_SUBMITTED', 'VERIFIED'].includes(r.status)) {
       items.push({

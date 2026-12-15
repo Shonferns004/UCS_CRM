@@ -990,6 +990,27 @@ input.readonly { background: var(--green-tint); color: var(--muted); border-styl
 .options-plans .option input { width: 18px; height: 18px; margin: 0; accent-color: var(--green); }
 .option-price { margin-left: auto; font-variant-numeric: tabular-nums; font-weight: 700; color: var(--green-dark); font-size: 14px; white-space: nowrap; }
 
+/* custom plan quantity (days / months / years) */
+.plan-custom {
+  margin-top: 10px; padding: 12px 14px; border: 1px solid var(--border);
+  border-radius: 12px; background: #fff;
+}
+.plan-custom-head {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
+  font-size: 13px; color: var(--muted);
+}
+.plan-custom-head strong { color: var(--green-dark); font-size: 13.5px; }
+.plan-custom-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 8px; }
+.plan-custom-row input[type='number'] {
+  width: 110px; min-height: 44px; padding: 8px 12px; font-size: 15px; font-weight: 600;
+  border: 1px solid var(--border); border-radius: 10px; background: #fff; color: var(--ink);
+}
+.plan-custom-row input[type='number']:focus {
+  outline: none; border-color: var(--green); box-shadow: 0 0 0 3px rgba(26, 127, 75, 0.16);
+}
+.plan-custom-calc { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.plan-custom-calc b { color: var(--green-dark); }
+
 /* plain options */
 .options { gap: 8px; }
 .option { font-size: 14.5px; }

@@ -67,7 +67,17 @@ function buildEditValues(row) {
   EDIT_FIELDS.forEach((f) => {
     v[f.id] = d[f.id] ?? ''
   })
+  // Columns are authoritative after verification (discounted fee etc.).
+  if (row.membership_fee != null && row.membership_fee !== '') {
+    v.membershipFee = row.membership_fee
+  }
+  if (row.start_date) v.startDate = String(row.start_date).slice(0, 10)
+  if (row.end_date) v.endDate = String(row.end_date).slice(0, 10)
+  v.discountAmount = row.discount_amount != null ? String(row.discount_amount) : ''
   v.transactionId = row.transaction_id || ''
+  v.renewalPayments = Array.isArray(row.renewal_payments)
+    ? row.renewal_payments.map((p) => ({ ...(p || {}) }))
+    : []
   return v
 }
 
@@ -143,6 +153,7 @@ export default function ApplicationDetail({ row, onClose, refresh, startEditOnOp
   const [confirm, setConfirm] = useState(null)
   const [reason, setReason] = useState('')
   const [renewFee, setRenewFee] = useState('')
+  const [renewPlan, setRenewPlan] = useState('')
   const [renewTxn, setRenewTxn] = useState('')
   const [renewFrom, setRenewFrom] = useState('')
   const [editing, setEditing] = useState(false)
@@ -242,6 +253,14 @@ export default function ApplicationDetail({ row, onClose, refresh, startEditOnOp
     const next = { ...editValues, [id]: value }
     if (id === 'membershipType' && value && planPrices[value]) {
       next.membershipFee = planPrices[value]
+      next.discountAmount = ''
+    }
+    if (id === 'discountAmount') {
+      const oldDiscount = Number(editValues.discountAmount) || 0
+      const currentFee = Number(editValues.membershipFee) || 0
+      const actual = currentFee + oldDiscount
+      const newDiscount = Math.max(0, Number(value) || 0)
+      next.membershipFee = String(Math.max(0, actual - newDiscount))
     }
     if (id === 'membershipType' || id === 'startDate') {
       next.endDate = computeEndDate(next.startDate, next.membershipType)
@@ -254,6 +273,90 @@ export default function ApplicationDetail({ row, onClose, refresh, startEditOnOp
       const err = validateField(field, value, next)
       setEditErrors((prev) => ({ ...prev, [id]: err }))
     }
+  }
+
+  const handleRenewalChange = (index, key, value) => {
+    setEditValues((prev) => {
+      const list = Array.isArray(prev.renewalPayments)
+        ? prev.renewalPayments.map((p) => ({ ...(p || {}) }))
+        : []
+      if (!list[index]) return prev
+      const nextRow = { ...list[index], [key]: value }
+      const parseNum = (v) => {
+        const n = Number(v)
+        return Number.isFinite(n) && n >= 0 ? n : null
+      }
+      if (key === 'plan') {
+        const price = Number(planPrices[value])
+        if (Number.isFinite(price) && price >= 0) {
+          nextRow.fee = String(price)
+          const disc = Math.max(0, Number(nextRow.discount) || 0)
+          nextRow.amount = String(Math.max(0, price - disc))
+        }
+        if (nextRow.start_date) {
+          const computed = computeEndDate(String(nextRow.start_date).slice(0, 10), value)
+          if (computed) nextRow.end_date = computed
+        }
+      } else if (key === 'amount') {
+        // Collected amount determines the discount (actual fee - collected).
+        const fee = parseNum(nextRow.fee)
+        const amount = parseNum(value)
+        if (fee != null && amount != null) {
+          nextRow.discount = String(Math.max(0, fee - amount))
+        }
+      } else if (key === 'discount') {
+        const fee = parseNum(nextRow.fee)
+        const disc = parseNum(value)
+        if (fee != null && disc != null) {
+          nextRow.amount = String(Math.max(0, fee - disc))
+        }
+      } else if (key === 'fee') {
+        const fee = parseNum(value)
+        const disc = parseNum(nextRow.discount) || 0
+        if (fee != null) {
+          nextRow.amount = String(Math.max(0, fee - disc))
+        }
+      }
+      list[index] = nextRow
+      const next = { ...prev, renewalPayments: list }
+      // The latest renewal's collected amount is the current membership fee.
+      if (index === list.length - 1 && nextRow.amount != null && nextRow.amount !== '') {
+        const latestAmount = Number(nextRow.amount)
+        if (Number.isFinite(latestAmount) && latestAmount >= 0) {
+          next.membershipFee = String(latestAmount)
+        }
+      }
+      saveDraft(row.id, { baseUpdatedAt: baseUpdatedAt.current, values: next, at: Date.now() })
+      return next
+    })
+  }
+
+  const handleRenewalDelete = (index) => {
+    setEditValues((prev) => {
+      const list = Array.isArray(prev.renewalPayments)
+        ? prev.renewalPayments.map((p) => ({ ...(p || {}) }))
+        : []
+      if (index < 0 || index >= list.length) return prev
+      const wasLast = index === list.length - 1
+      list.splice(index, 1)
+      let nextEnd = prev.endDate
+      let nextFee = prev.membershipFee
+      if (!list.length) {
+        nextEnd = computeEndDate(prev.startDate, prev.membershipType)
+        const planPrice = Number(planPrices[prev.membershipType])
+        if (Number.isFinite(planPrice) && planPrice >= 0) nextFee = String(planPrice)
+      } else if (wasLast) {
+        const latest = list[list.length - 1]
+        if (latest && latest.end_date) nextEnd = String(latest.end_date).slice(0, 10)
+        if (latest && latest.amount != null && latest.amount !== '') {
+          const amount = Number(latest.amount)
+          if (Number.isFinite(amount) && amount >= 0) nextFee = String(amount)
+        }
+      }
+      const next = { ...prev, renewalPayments: list, endDate: nextEnd, membershipFee: nextFee }
+      saveDraft(row.id, { baseUpdatedAt: baseUpdatedAt.current, values: next, at: Date.now() })
+      return next
+    })
   }
 
   const resetPhotos = () => {
@@ -291,7 +394,13 @@ export default function ApplicationDetail({ row, onClose, refresh, startEditOnOp
   const startEdit = () => {
     const draft = getDraft(row.id)
     if (draft && draft.values && draft.baseUpdatedAt === row.updated_at) {
-      setEditValues({ ...draft.values })
+      setEditValues({
+        ...buildEditValues(row),
+        ...draft.values,
+        renewalPayments: Array.isArray(draft.values.renewalPayments)
+          ? draft.values.renewalPayments
+          : buildEditValues(row).renewalPayments,
+      })
       toast('Restored unsaved edits from your last session.')
     } else {
       setEditValues(buildEditValues(row))
@@ -358,6 +467,12 @@ export default function ApplicationDetail({ row, onClose, refresh, startEditOnOp
       // Never let a base64 data URL reach the JSON `data` payload — it ships
       // as the `signature` file instead (stored in S3 like passport/identity).
       const payload = { ...editValues }
+      const renewalPayments = Array.isArray(payload.renewalPayments)
+        ? payload.renewalPayments
+        : Array.isArray(row.renewal_payments)
+          ? row.renewal_payments
+          : []
+      delete payload.renewalPayments
       let sigBlob = null
       const sigVal = payload.applicantSignature
       if (typeof sigVal === 'string' && sigVal.startsWith('data:image')) {
@@ -369,7 +484,7 @@ export default function ApplicationDetail({ row, onClose, refresh, startEditOnOp
         identity: newPhotos.identity,
         signature: sigBlob,
         removeSignature: sigRemove && !sigBlob
-      })
+      }, renewalPayments)
       clearDraft(row.id)
       toast('Application details updated.')
       setEditing(false)
@@ -433,18 +548,27 @@ export default function ApplicationDetail({ row, onClose, refresh, startEditOnOp
       toast('Enter the transaction / UTR id of the renewal payment.', 'error')
       return
     }
+    const plan = renewPlan || row.membership_type
     const feeNum = Number(renewFee)
-    if (!Number.isFinite(feeNum) || feeNum < 0) {
-      toast('Enter a valid renewal fee.', 'error')
+    const actualFee = Number(planPrices[plan]) || Number(row.membership_fee) || 0
+    if (!Number.isFinite(feeNum) || feeNum < 0 || feeNum > actualFee + 0.005) {
+      toast('Enter an amount collected up to the actual fee.', 'error')
       return
     }
     if (!renewFrom) {
       toast('Pick the renewal start date.', 'error')
       return
     }
+    const discountNum = Math.max(0, actualFee - feeNum)
     setBusy('renew')
     try {
-      const data = await renewApplication(row.id, { fee: feeNum, transactionId: txn, startDate: renewFrom })
+      const data = await renewApplication(row.id, {
+        fee: feeNum,
+        discountAmount: discountNum,
+        membershipType: plan,
+        transactionId: txn,
+        startDate: renewFrom,
+      })
       toast(data && data.end_date ? `Membership renewed until ${formatDate(data.end_date)}.` : 'Membership renewed.')
       setConfirm(null)
       refresh()
@@ -598,6 +722,16 @@ export default function ApplicationDetail({ row, onClose, refresh, startEditOnOp
                   )
                 ))}
                 <label className="edit-field">
+                  <span className="edit-label">Discount (₹)</span>
+                  <input
+                    type="number"
+                    min="0"
+                    step="1"
+                    value={editValues.discountAmount ?? ''}
+                    onChange={(e) => handleEditChange('discountAmount', e.target.value)}
+                  />
+                </label>
+                <label className="edit-field">
                   <span className="edit-label">Transaction / UTR</span>
                   <input
                     type="text"
@@ -606,6 +740,100 @@ export default function ApplicationDetail({ row, onClose, refresh, startEditOnOp
                   />
                 </label>
               </div>
+
+              {Array.isArray(editValues.renewalPayments) && editValues.renewalPayments.length > 0 && (
+                <div className="renewal-edit">
+                  <p className="edit-hint">Renewal details — edit the fee, discount, UTR or period of any renewal.</p>
+                  {editValues.renewalPayments.map((p, idx) => (
+                    <div className="renewal-edit-card" key={idx}>
+                      <div className="renewal-edit-head">
+                        <span>Renewal #{idx + 1}</span>
+                        <button
+                          type="button"
+                          className="renewal-delete-btn"
+                          onClick={() => handleRenewalDelete(idx)}
+                          title="Delete this renewal"
+                        >
+                          <Trash2 size={13} /> Delete
+                        </button>
+                      </div>
+                      <div className="edit-grid">
+                        <label className="edit-field">
+                          <span className="edit-label">Membership plan</span>
+                          <select
+                            value={p.plan || ''}
+                            onChange={(e) => handleRenewalChange(idx, 'plan', e.target.value)}
+                          >
+                            <option value="">— Keep current —</option>
+                            {PLAN_OPTIONS.map((opt) => (
+                              <option key={opt} value={opt}>{opt}</option>
+                            ))}
+                          </select>
+                        </label>
+                        <label className="edit-field">
+                          <span className="edit-label">Renewal date</span>
+                          <input
+                            type="date"
+                            value={String(p.date || '').slice(0, 10)}
+                            onChange={(e) => handleRenewalChange(idx, 'date', e.target.value)}
+                          />
+                        </label>
+                        <label className="edit-field">
+                          <span className="edit-label">Actual fee (₹)</span>
+                          <input
+                            type="number"
+                            min="0"
+                            value={p.fee ?? ''}
+                            onChange={(e) => handleRenewalChange(idx, 'fee', e.target.value)}
+                          />
+                        </label>
+                        <label className="edit-field">
+                          <span className="edit-label">Discount (₹)</span>
+                          <input
+                            type="number"
+                            min="0"
+                            value={p.discount ?? 0}
+                            onChange={(e) => handleRenewalChange(idx, 'discount', e.target.value)}
+                          />
+                        </label>
+                        <label className="edit-field">
+                          <span className="edit-label">Collected (₹)</span>
+                          <input
+                            type="number"
+                            min="0"
+                            value={p.amount ?? ''}
+                            onChange={(e) => handleRenewalChange(idx, 'amount', e.target.value)}
+                          />
+                        </label>
+                        <label className="edit-field">
+                          <span className="edit-label">Transaction / UTR</span>
+                          <input
+                            type="text"
+                            value={p.txn || ''}
+                            onChange={(e) => handleRenewalChange(idx, 'txn', e.target.value)}
+                          />
+                        </label>
+                        <label className="edit-field">
+                          <span className="edit-label">Start date</span>
+                          <input
+                            type="date"
+                            value={String(p.start_date || '').slice(0, 10)}
+                            onChange={(e) => handleRenewalChange(idx, 'start_date', e.target.value)}
+                          />
+                        </label>
+                        <label className="edit-field">
+                          <span className="edit-label">End date</span>
+                          <input
+                            type="date"
+                            value={String(p.end_date || '').slice(0, 10)}
+                            onChange={(e) => handleRenewalChange(idx, 'end_date', e.target.value)}
+                          />
+                        </label>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           ) : (
             <>
@@ -711,6 +939,9 @@ export default function ApplicationDetail({ row, onClose, refresh, startEditOnOp
                             <span className="rh-row" key={i}>
                               <span>{p && p.date ? formatDate(p.date) : '—'}</span>
                               <b>{formatINR((p && Number(p.amount)) || 0)}</b>
+                              {p && Number(p.discount) > 0 && (
+                                <span className="rh-discount">{formatINR(p.discount)} off</span>
+                              )}
                               <span className="mono">{(p && p.txn) || '—'}</span>
                             </span>
                           ))}
@@ -870,7 +1101,7 @@ export default function ApplicationDetail({ row, onClose, refresh, startEditOnOp
               )}
               {row.status === 'APPROVED' && (
                 <>
-                  <button className="btn-act approve" onClick={() => { setRenewFee(row.membership_fee != null ? String(row.membership_fee) : ''); setRenewTxn(''); setRenewFrom((renewalPreview(row) || {}).from || ''); setConfirm('renew') }} disabled={!!busy}>
+                  <button className="btn-act approve" onClick={() => { setRenewPlan(row.membership_type || PLAN_OPTIONS[0]); setRenewFee(String(Number(planPrices[row.membership_type]) || row.membership_fee || '')); setRenewTxn(''); setRenewFrom((renewalPreview(row) || {}).from || ''); setConfirm('renew') }} disabled={!!busy}>
                     <RefreshCw size={15} /> Renew
                   </button>
                   <button className="btn-act pdf" onClick={printPdf} disabled={!!busy}>
@@ -900,15 +1131,18 @@ export default function ApplicationDetail({ row, onClose, refresh, startEditOnOp
             {confirm === 'renew' ? (
               (() => {
                 const txnOk = !!String(renewTxn || '').trim()
+                const selectedPlan = renewPlan || row.membership_type
+                const actualFee = Number(planPrices[selectedPlan]) || Number(row.membership_fee) || 0
                 const feeNum = Number(renewFee)
-                const feeOk = Number.isFinite(feeNum) && feeNum >= 0
+                const feeOk = Number.isFinite(feeNum) && feeNum >= 0 && feeNum <= actualFee + 0.005
+                const discountNum = feeOk ? Math.max(0, actualFee - feeNum) : 0
                 const from = renewFrom || (renewP ? renewP.from : '')
-                const to = from ? computeEndDate(from, row.membership_type) : ''
+                const to = from ? computeEndDate(from, selectedPlan) : ''
                 const dateOk = !!from && !!to
                 return (
                   <>
                     <p className="confirm-label">
-                      Renew {row.membership_type || 'membership'} for {row.full_name}?{' '}
+                      Renew {selectedPlan || 'membership'} for {row.full_name}?{' '}
                       {dateOk ? (
                         <>
                           New period <b>{formatDate(from)} → {formatDate(to)}</b>
@@ -921,9 +1155,27 @@ export default function ApplicationDetail({ row, onClose, refresh, startEditOnOp
                       ) : (
                         'Dates could not be computed for this plan.'
                       )}{' '}
-                      Records {feeOk ? formatINR(feeNum) : '—'} as renewal fee.
+                      Actual fee {formatINR(actualFee)} · collects {feeOk ? formatINR(feeNum) : '—'}
+                      {discountNum > 0 ? ` · ${formatINR(discountNum)} discount` : ''}.
                     </p>
                     <div className="renew-fields">
+                      <div className="renew-field">
+                        <span>Membership plan</span>
+                        <select
+                          className="confirm-input"
+                          value={selectedPlan}
+                          onChange={(e) => {
+                            const plan = e.target.value
+                            setRenewPlan(plan)
+                            const price = Number(planPrices[plan])
+                            if (Number.isFinite(price) && price >= 0) setRenewFee(String(price))
+                          }}
+                        >
+                          {PLAN_OPTIONS.map((opt) => (
+                            <option key={opt} value={opt}>{opt}</option>
+                          ))}
+                        </select>
+                      </div>
                       <div className="renew-field">
                         <span>Renewal start date *</span>
                         <input
@@ -934,15 +1186,16 @@ export default function ApplicationDetail({ row, onClose, refresh, startEditOnOp
                         />
                       </div>
                       <div className="renew-field">
-                        <span>Fee (₹)</span>
+                        <span>Amount to collect (₹)</span>
                         <input
                           className="confirm-input"
                           type="number"
                           min="0"
+                          max={actualFee}
                           step="1"
                           value={renewFee}
                           onChange={(e) => setRenewFee(e.target.value)}
-                          placeholder="Renewal fee"
+                          placeholder="Amount collected"
                         />
                       </div>
                       <div className="renew-field">

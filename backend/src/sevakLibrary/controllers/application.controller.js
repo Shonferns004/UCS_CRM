@@ -75,9 +75,14 @@ export const update = async (req, res, next) => {
   try {
     const files = req.files || {}
     const bodyHasData = req.body && req.body.data != null
+    let renewalPayments = req.body?.renewalPayments
+    if (typeof renewalPayments === 'string' && renewalPayments.trim() !== '') {
+      try { renewalPayments = JSON.parse(renewalPayments) } catch { renewalPayments = undefined }
+    }
     const row = await applicationService.updateApplication(req.params.id, {
       data: bodyHasData ? parseBodyData(req.body.data) : req.body,
       transactionId: req.body.transactionId,
+      renewalPayments: Array.isArray(renewalPayments) ? renewalPayments : undefined,
       passportFile: files.passport && files.passport[0],
       identityFile: files.identity && files.identity[0],
       signatureFile: files.signature && files.signature[0],
@@ -126,7 +131,13 @@ export const reject = async (req, res, next) => {
 
 export const renew = async (req, res, next) => {
   try {
-      res.json({ success: true, data: await applicationService.renewApplication(req.params.id, { fee: req.body.fee, transactionId: req.body.transactionId ?? req.body.transaction_id, startDate: req.body.startDate ?? req.body.start_date }) })
+    res.json({ success: true, data: await applicationService.renewApplication(req.params.id, {
+      fee: req.body.fee,
+      discountAmount: req.body.discountAmount ?? req.body.discount,
+      membershipType: req.body.membershipType ?? req.body.membership_type ?? req.body.plan,
+      transactionId: req.body.transactionId ?? req.body.transaction_id,
+      startDate: req.body.startDate ?? req.body.start_date,
+    }) })
   } catch (err) {
     next(err)
   }

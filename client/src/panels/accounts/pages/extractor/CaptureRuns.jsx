@@ -117,6 +117,11 @@ export default function CaptureRuns({ onViewLeads, onViewAll }) {
   const [activeTab, setActiveTab] = useState(false);
   const [targetPhones, setTargetPhones] = useState(0);
   const [targetEmails, setTargetEmails] = useState(0);
+  const [folders, setFolders] = useState([]);
+  const [folderId, setFolderId] = useState("");
+  const [newFolderOpen, setNewFolderOpen] = useState(false);
+  const [newFolderName, setNewFolderName] = useState("");
+  const [folderSaving, setFolderSaving] = useState(false);
 
   const activeRun = useMemo(
     () => runs.find((run) => run.status === "claimed" || run.status === "running") || null,
@@ -135,6 +140,40 @@ export default function CaptureRuns({ onViewLeads, onViewAll }) {
       setError(e?.message || "Could not load capture runs.");
     }
   }, []);
+
+  const loadFolders = useCallback(async () => {
+    try {
+      const data = await apiGet("/accounts/extractor/folders");
+      setFolders(Array.isArray(data?.folders) ? data.folders : []);
+    } catch {
+      setFolders([]);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadFolders();
+  }, [loadFolders]);
+
+  const createFolder = async () => {
+    const name = newFolderName.trim();
+    if (!name) {
+      setError("Enter a folder name.");
+      return;
+    }
+    setFolderSaving(true);
+    setError("");
+    try {
+      const data = await apiPost("/accounts/extractor/folders", { name });
+      await loadFolders();
+      if (data?.folder?.id) setFolderId(data.folder.id);
+      setNewFolderName("");
+      setNewFolderOpen(false);
+    } catch (e) {
+      setError(e?.message || "Could not create the folder.");
+    } finally {
+      setFolderSaving(false);
+    }
+  };
 
   useEffect(() => {
     setLoading(true);
@@ -203,6 +242,7 @@ export default function CaptureRuns({ onViewLeads, onViewAll }) {
         site,
         raw,
         region,
+        folderId: folderId || undefined,
         settings: {
           scrollSteps: Number(scrollSteps) || 40,
           gapMs: Math.max(4000, (Number(gapSeconds) || 8) * 1000),
@@ -314,6 +354,43 @@ export default function CaptureRuns({ onViewLeads, onViewAll }) {
                 }
               />
             </label>
+
+            <div className="capture-folder-row">
+              <label className="extractor-field capture-folder-field">
+                <span>Save leads in folder</span>
+                <select value={folderId} onChange={(e) => setFolderId(e.target.value)}>
+                  <option value="">Unfiled (no folder)</option>
+                  {folders.map((folder) => (
+                    <option key={folder.id} value={folder.id}>
+                      {folder.name}{folder.leadCount ? ` (${folder.leadCount})` : ""}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button
+                type="button"
+                className="btn btn-outline"
+                onClick={() => { setNewFolderOpen((v) => !v); setError(""); }}
+              >
+                {newFolderOpen ? "Cancel" : "+ New folder"}
+              </button>
+            </div>
+
+            {newFolderOpen && (
+              <div className="capture-folder-create">
+                <input
+                  value={newFolderName}
+                  onChange={(e) => setNewFolderName(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === "Enter") void createFolder(); }}
+                  placeholder="Folder name e.g. Restaurants Mumbai"
+                  maxLength={80}
+                  autoFocus
+                />
+                <button type="button" className="btn btn-primary" onClick={() => void createFolder()} disabled={folderSaving || !newFolderName.trim()}>
+                  {folderSaving ? "Creating…" : "Create & select"}
+                </button>
+              </div>
+            )}
 
             <div className="capture-grid">
               <label className="extractor-field">

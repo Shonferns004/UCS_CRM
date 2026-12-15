@@ -44,6 +44,7 @@ interface TabSession {
   startedAt: string;
   sourceUrl: string;
   sourceName: string;
+  folderId: string | null;
   buffer: CapturedRow[];
   sent: number;
   rejected: number;
@@ -131,6 +132,7 @@ interface PendingBatch {
   sessionId: string;
   sourceUrl: string;
   sourceName: string;
+  folderId?: string | null;
   rows: CapturedRow[];
 }const MAX_BUFFER = 2000;
 const AUTO_STORAGE_KEY = 'autoRun';
@@ -342,6 +344,7 @@ async function postBatch(payload: {
   sessionId: string;
   sourceUrl: string;
   sourceName: string;
+  folderId?: string | null;
   capturedAt: string;
   country?: string;
   rows: CapturedRow[];
@@ -397,6 +400,7 @@ async function retryPendingBatches(): Promise<void> {
           sessionId: batch.sessionId,
           sourceUrl: batch.sourceUrl,
           sourceName: batch.sourceName,
+          folderId: batch.folderId || null,
           capturedAt: new Date().toISOString(),
           rows: batch.rows
         });
@@ -445,6 +449,7 @@ async function flush(session: TabSession): Promise<void> {
     sessionId: session.sessionId,
     sourceUrl: session.sourceUrl,
     sourceName: session.sourceName,
+    folderId: session.folderId,
     capturedAt: new Date().toISOString(),
     rows
   };
@@ -506,6 +511,7 @@ function ensureSession(tabId: number, url: string, sourceName: string): TabSessi
     startedAt: new Date().toISOString(),
     sourceUrl: url,
     sourceName,
+    folderId: null,
     buffer: [],
     sent: 0,
     rejected: 0,
@@ -573,6 +579,7 @@ async function handleStop(tabId: number): Promise<StopOutcome> {
       sessionId: session.sessionId,
       sourceUrl: session.sourceUrl,
       sourceName: session.sourceName,
+      folderId: session.folderId,
       rows: session.buffer.slice()
     });
   }
@@ -686,7 +693,8 @@ function normalizeState(raw: unknown): AutoRunState | null {
         ? state['message']
         : null,
     currentTabId: interrupted ? null : typeof state['currentTabId'] === 'number' ? state['currentTabId'] : null,
-    serverRunId: typeof state['serverRunId'] === 'string' ? state['serverRunId'] : null
+    serverRunId: typeof state['serverRunId'] === 'string' ? state['serverRunId'] : null,
+    folderId: typeof state['folderId'] === 'string' ? state['folderId'] : null
   };
 }
 
@@ -781,6 +789,8 @@ async function startAutoCapture(tabId: number): Promise<void> {
   }
 
   ensureSession(tabId, url, hostOf(url));
+  const autoSession = sessions.get(tabId);
+  if (autoSession) autoSession.folderId = autoState?.folderId ?? null;
   let lastError: string | null = null;
 
   for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -1421,6 +1431,7 @@ async function startAutoRun(input: {
   /** Jobs handed down by the CRM; when present they are used verbatim. */
   jobs?: Array<{ site?: unknown; label?: unknown; url?: unknown }>;
   serverRunId?: string | null;
+  folderId?: string | null;
 }): Promise<{ ok: boolean; state?: AutoRunState; error?: string; errors?: string[] }> {
   await autoReady;
 
@@ -1487,7 +1498,8 @@ async function startAutoRun(input: {
         ? `Queued ${jobs.length} page(s). It will run all of them unless you press Stop. ${errors.join(' ')}`
         : `Queued ${jobs.length} page(s). It will run all of them unless you press Stop.`,
     currentTabId: null,
-    serverRunId: input.serverRunId ?? null
+    serverRunId: input.serverRunId ?? null,
+    folderId: input.folderId ?? null
   };
 
   const token = autoLoopToken;
@@ -1787,7 +1799,7 @@ async function pollServerRun(): Promise<void> {
       busy: busyLocal,
       userAgent: navigator.userAgent
     })) as {
-      run?: { id: string; raw?: string; site?: string; region?: string; settings?: unknown; cancel?: boolean } | null;
+      run?: { id: string; raw?: string; site?: string; region?: string; folderId?: string | null; settings?: unknown; cancel?: boolean } | null;
       jobs?: Array<{ site?: string; label?: string; url?: string }>;
       cancel?: boolean;
     };
@@ -1818,6 +1830,7 @@ async function pollServerRun(): Promise<void> {
         site: run.site || 'google_maps',
         region: run.region || '',
         settings: run.settings,
+        folderId: run.folderId ?? null,
         jobs: Array.isArray(out.jobs) ? out.jobs : undefined,
         serverRunId: run.id
       });

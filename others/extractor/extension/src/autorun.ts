@@ -65,6 +65,8 @@ export interface AutoRunState {
   currentTabId: number | null;
   /** Set when the run was queued from the CRM instead of the side panel. */
   serverRunId?: string | null;
+  /** Optional CRM folder assigned to leads captured by this run. */
+  folderId?: string | null;
 }
 
 export const AUTO_MAX_JOBS = 100;

@@ -1290,6 +1290,8 @@ class ApiService {
   static Future<Map<String, dynamic>> renewSevakApplication(
     String id, {
     required num fee,
+    num discountAmount = 0,
+    String? membershipType,
     required String transactionId,
     required String startDate,
   }) async {
@@ -1297,11 +1299,25 @@ class ApiService {
       '/applications/$id/renew',
       body: {
         'fee': fee,
+        'discountAmount': discountAmount,
+        if (membershipType != null && membershipType.isNotEmpty)
+          'membershipType': membershipType,
         'transactionId': transactionId,
         'startDate': startDate,
       },
     );
     return _sevakRow(res, 'Could not renew this membership');
+  }
+
+  static Future<List<Map<String, dynamic>>> getSevakPlans() async {
+    final res = await _sevakGet('/plans');
+    final body = _sevakDecode(res, 'Could not load membership plans');
+    final data = body['data'];
+    if (data is! List) return const [];
+    return data
+        .whereType<Map>()
+        .map((row) => Map<String, dynamic>.from(row))
+        .toList();
   }
 
   /// Returns the email result (`{sent, error}`); approval stays valid even when

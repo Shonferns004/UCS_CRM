@@ -18,6 +18,7 @@ export function buildInitialValues() {
       else values[f.id] = ''
     })
   })
+  values.planQuantity = 1
   return values
 }
 
@@ -27,7 +28,18 @@ const PLAN_ADD = {
   Monthly: { months: 1 },
   Quarterly: { months: 3 },
   'Half-Yearly': { months: 6 },
-  Annual: { months: 12 }
+  Annual: { months: 12 },
+  Yearly: { months: 12 }
+}
+
+export const PLAN_QUANTITY = {
+  Daily: { label: 'Number of days', unit: 'day' },
+  'Half Monthly': { label: 'Number of half-months', unit: 'half-month' },
+  Monthly: { label: 'Number of months', unit: 'month' },
+  Quarterly: { label: 'Number of quarters', unit: 'quarter' },
+  'Half-Yearly': { label: 'Number of half-years', unit: 'half-year' },
+  Annual: { label: 'Number of years', unit: 'year' },
+  Yearly: { label: 'Number of years', unit: 'year' }
 }
 
 function toISODate(d) {
@@ -37,16 +49,17 @@ function toISODate(d) {
   return `${y}-${m}-${day}`
 }
 
-export function computeEndDate(startDate, plan) {
+export function computeEndDate(startDate, plan, quantity = 1) {
   if (!startDate || !plan) return ''
   const rule = PLAN_ADD[plan]
   if (!rule) return ''
+  const count = Math.max(1, Math.floor(Number(quantity) || 1))
   const d = new Date(startDate + 'T00:00:00')
   if (rule.days) {
-    d.setDate(d.getDate() + rule.days)
+    d.setDate(d.getDate() + rule.days * count)
     return toISODate(d)
   }
-  const months = rule.months
+  const months = rule.months * count
   const day = d.getDate()
   d.setDate(1)
   d.setMonth(d.getMonth() + months)

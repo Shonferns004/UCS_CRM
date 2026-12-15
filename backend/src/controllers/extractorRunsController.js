@@ -13,6 +13,7 @@ import { text, WORKSPACE } from '../extractor/ingest.js';
 
 const STALE_AFTER_SECONDS = 180;
 const ONLINE_WINDOW_SECONDS = 120;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function clampInt(value, fallback, min, max) {
   const n = Number(value);
@@ -48,6 +49,7 @@ function mapRun(row) {
     raw: row.raw,
     site: row.site,
     region: row.region,
+    folderId: row.folder_id || null,
     settings: row.settings || {},
     requestedBy: row.requested_by,
     requestedByName: row.requested_by_name,
@@ -136,6 +138,16 @@ export const createRun = async (req, res) => {
   const settings = normaliseSettings(req.body?.settings);
   const parsed = parseJobLines(raw, site, region);
 
+  const rawFolderId = text(req.body?.folderId, 64);
+  let folderId = null;
+  if (rawFolderId && UUID_RE.test(rawFolderId)) {
+    const found = await db._pool.query(
+      `SELECT id FROM extractor_folders WHERE id = $1 AND workspace_id = $2`,
+      [rawFolderId, WORKSPACE],
+    );
+    if (found.rows.length) folderId = rawFolderId;
+  }
+
   if (parsed.jobs.length === 0) {
     return res.status(400).json({
       message: parsed.errors[0] || 'No usable searches were found in that list.',
@@ -150,8 +162,8 @@ export const createRun = async (req, res) => {
     await client.query(
       `INSERT INTO extractor_capture_runs
          (id, workspace_id, requested_by, requested_by_name, status, raw, site, region,
-          settings, total_jobs, message)
-       VALUES ($1, $2, $3, $4, 'queued', $5, $6, $7, $8::jsonb, $9, $10)`,
+          folder_id, settings, total_jobs, message)
+       VALUES ($1, $2, $3, $4, 'queued', $5, $6, $7, $8, $9::jsonb, $10, $11)`,
       [
         id,
         WORKSPACE,
@@ -160,6 +172,7 @@ export const createRun = async (req, res) => {
         raw.slice(0, 8000),
         site,
         region,
+        folderId,
         JSON.stringify(settings),
         parsed.jobs.length,
         'Waiting for the extension to pick this up.',
