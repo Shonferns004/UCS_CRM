@@ -113,6 +113,7 @@ async function fetchExtractorSource(search, limit) {
   const params = [];
   let where = `email IS NOT NULL AND email <> ''
     AND email ~* '^[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}$'
+    AND email_valid IS TRUE
     AND COALESCE(lead_status, 'new') <> 'invalid'`;
   if (q) {
     params.push(`%${q}%`);

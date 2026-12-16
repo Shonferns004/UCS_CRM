@@ -33,8 +33,8 @@ import { authenticateRole } from '../middleware/authMiddleware.js';
 
 const router = Router();
 
-const whatsappUser = authenticateRole('accounts', 'super_admin', 'admin', 'master', 'user');
-const whatsappAdmin = authenticateRole('accounts', 'super_admin');
+const whatsappUser = authenticateRole('accounts', 'super_admin', 'admin', 'master', 'user', 'social', 'digital');
+const whatsappAdmin = authenticateRole('accounts', 'super_admin', 'social', 'digital');
 
 router.post('/send-receipt/:logId', whatsappAdmin, sendReceipt);
 router.post('/send-direct', whatsappAdmin, sendDirect);
@@ -48,11 +48,11 @@ router.post('/send-ngo-info', whatsappAdmin, sendNgoInfo);
 router.post('/send-template', whatsappAdmin, sendCustomTemplate);
 
 // Templates used by the WhatsApp Center (Bulk send, Campaigns, Delivery log).
-router.get('/templates', authenticateRole('accounts', 'super_admin', 'admin'), listTemplates);
+router.get('/templates', authenticateRole('accounts', 'super_admin', 'admin', 'social', 'digital'), listTemplates);
 
 // Bulk send + campaigns.
 router.post('/send-bulk-template', whatsappUser, sendBulkTemplate);
-router.post('/validate-contacts', authenticateRole('accounts', 'super_admin', 'admin', 'master', 'user', 'fro', 'agent'), validateWhatsAppContacts);
+router.post('/validate-contacts', authenticateRole('accounts', 'super_admin', 'admin', 'master', 'user', 'fro', 'agent', 'social', 'digital'), validateWhatsAppContacts);
 router.get('/bulk/statuses', whatsappUser, listBulkRecipientStatuses);
 
 // Recipient pickers for the "Station / Donor" mode of Bulk send.
@@ -78,7 +78,7 @@ router.post('/send-media', whatsappUser, sendMedia);
 router.get('/conversations/:phone', whatsappUser, getConversationByPhone);
 
 // Per-account health card shown in Bulk send.
-router.get('/accounts/:accountId/health', authenticateRole('accounts', 'super_admin', 'admin', 'master', 'user', 'fro', 'agent'), getAccountHealth);
+router.get('/accounts/:accountId/health', authenticateRole('accounts', 'super_admin', 'admin', 'master', 'user', 'fro', 'agent', 'social', 'digital'), getAccountHealth);
 
 // Meta fetches the template's HEADER document with a plain GET and cannot
 // present a session token, so this route is deliberately unauthenticated. The

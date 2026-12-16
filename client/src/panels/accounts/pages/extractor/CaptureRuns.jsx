@@ -98,7 +98,6 @@ export default function CaptureRuns({ onViewLeads, onViewAll }) {
   const [runs, setRuns] = useState([]);
   const [devices, setDevices] = useState([]);
   const [online, setOnline] = useState(false);
-  const [maxJobs, setMaxJobs] = useState(30);
   const [loading, setLoading] = useState(false);
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState("");
@@ -117,6 +116,7 @@ export default function CaptureRuns({ onViewLeads, onViewAll }) {
   const [activeTab, setActiveTab] = useState(false);
   const [targetPhones, setTargetPhones] = useState(0);
   const [targetEmails, setTargetEmails] = useState(0);
+  const [ultimateScroll, setUltimateScroll] = useState(true);
   const [folders, setFolders] = useState([]);
   const [folderId, setFolderId] = useState("");
   const [newFolderOpen, setNewFolderOpen] = useState(false);
@@ -135,7 +135,6 @@ export default function CaptureRuns({ onViewLeads, onViewAll }) {
       setRuns(Array.isArray(data?.runs) ? data.runs : []);
       setDevices(Array.isArray(data?.devices) ? data.devices : []);
       setOnline(Boolean(data?.online));
-      if (data?.maxJobs) setMaxJobs(data.maxJobs);
     } catch (e) {
       setError(e?.message || "Could not load capture runs.");
     }
@@ -244,12 +243,13 @@ export default function CaptureRuns({ onViewLeads, onViewAll }) {
         region,
         folderId: folderId || undefined,
         settings: {
-          scrollSteps: Number(scrollSteps) || 40,
-          gapMs: Math.max(4000, (Number(gapSeconds) || 8) * 1000),
+          scrollSteps: Math.min(60, Math.max(0, Number(scrollSteps) || 40)),
+          gapMs: Math.min(60, Math.max(4, Number(gapSeconds) || 8)) * 1000,
           deepMaps,
           activeTab,
-          targetPhones: Number(targetPhones) || 0,
-          targetEmails: Number(targetEmails) || 0,
+          targetPhones: Math.max(0, Number(targetPhones) || 0),
+          targetEmails: Math.max(0, Number(targetEmails) || 0),
+          ultimateScroll,
         },
       });
       const count = data?.run?.totalJobs ?? 0;
@@ -337,7 +337,6 @@ export default function CaptureRuns({ onViewLeads, onViewAll }) {
                 </p>
               </div>
             </div>
-            <span className="capture-limit">{maxJobs} searches max</span>
           </div>
 
           <div className="capture-form">
@@ -418,6 +417,8 @@ export default function CaptureRuns({ onViewLeads, onViewAll }) {
                   min={0}
                   max={60}
                   value={scrollSteps}
+                  disabled={ultimateScroll}
+                  title={ultimateScroll ? "Ultimate scroll is on; it scrolls until the target is reached or page ends." : undefined}
                   onChange={(e) => setScrollSteps(e.target.value)}
                 />
               </label>
@@ -459,6 +460,10 @@ export default function CaptureRuns({ onViewLeads, onViewAll }) {
             </div>
 
             <div className="capture-checks">
+              <label className="extractor-check">
+                <input type="checkbox" checked={ultimateScroll} onChange={(e) => setUltimateScroll(e.target.checked)} />
+                Ultimate scroll — keep scrolling until phone/email target is reached or page ends
+              </label>
               <label className="extractor-check">
                 <input type="checkbox" checked={deepMaps} onChange={(e) => setDeepMaps(e.target.checked)} />
                 Open each Maps result to read its phone (slower, essential)

@@ -1,76 +1,96 @@
-import { useState, lazy, Suspense, useEffect } from 'react'
+import { useState, lazy, Suspense, useEffect, useRef } from 'react'
 import { Routes, Route, Navigate, NavLink, useLocation } from 'react-router-dom'
 import { useUcs } from '../../store'
 import SocialDailyReport from './pages/SocialDailyReport'
 import SocialLeadsReport from './pages/SocialLeadsReport'
-import TechnicalTickets from '../../components/TechnicalTickets'
-import SocialReportApprovals from './pages/SocialReportApprovals'
 import ChatWorkspace from '../../components/chat/ChatWorkspace'
 import ChatNavBadge from '../../components/chat/ChatNavBadge'
 import ToastContainer from '../../components/Toast'
-import SidebarFooter from '../../components/admin-sidebar/SidebarFooter'
 import { fetchTaskAssignAccess } from '../../api/taskAssignments'
+import './socialSidebar.css'
 
-// Reused from the Event Manager workspace so the Social team plans against the
-// exact same NGOs/sectors/activities and AI suggestions. Lazy so the planner
-// (and the event-head store it pulls in) is only downloaded if opened.
-const ActivityPlanner = lazy(() => import('../event-head/pages/ActivityPlanner'))
-// Event Manager screens surfaced here for the Social team: the Calendar, the
-// Reels Checklist and Media / Banners. Lazy, same live event-head data the
-// backend already exposes to the social/digital roles.
-const MonthlyPlanner = lazy(() => import('../event-head/pages/MonthlyPlanner'))
 // A focused screen for the AI programme ideas: pick the segment and turn an
 // idea into a real programme that shows on the Monthly Planner. Shares the
 // planner's suggestion store, so both screens read and write the same rows.
-const SuggestProgrammes = lazy(() => import('../event-head/pages/SuggestProgrammes'))
+const SuggestProgrammes = lazy(() => import('./pages/SocialSuggestProgrammes'))
 const ReelsChecklist = lazy(() => import('../event-head/components/ReelsChecklist'))
-const MediaManagement = lazy(() => import('../event-head/pages/MediaManagement'))
-// The monthly report (every event of a chosen month, grouped by NGO) lives in
-// the Event Manager's Event Reports screen; surfaced here for the Social team,
-// opening straight on the Monthly tab.
+// Social-specific Calendar and Monthly Planner pages styled to match the
+// Social Panel design and backed by the same live Event Head feeds.
+const SocialCalendar = lazy(() => import('./pages/SocialCalendar'))
+const SocialMonthlyPlanner = lazy(() => import('./pages/SocialMonthlyPlanner'))
+const SocialTickets = lazy(() => import('./pages/SocialTickets'))
+// Reports & Analytics (Event Manager's Event Reports, Monthly tab) surfaced
+// for the Social team with the pink/purple social accent.
 const EventReports = lazy(() => import('../event-head/pages/EventReports'))
-const StationWhatsApp = lazy(() => import('../fro/pages/StationWhatsApp'))
+// Outreach & growth tools reused from the Accounts panel so the social team
+// works from one workspace: bulk email, WhatsApp bulk, Google Ads/Analytics
+// (incl. GA4) and the lead extractor all point at the same live data.
+const SocialBulk = lazy(() => import('./pages/SocialBulk'))
+const WhatsAppBulkPage = lazy(() => import('./pages/SocialWhatsAppBulk'))
+const MetaAdsPage = lazy(() => import('../accounts/pages/MetaAdsTab'))
+const SocialGoogleAds = lazy(() => import('./pages/SocialGoogleAds'))
+const SocialExtractor = lazy(() => import('./pages/SocialExtractor'))
 
 // Social Media Manager workspace. Mirrors the Developer panel's self-contained
 // shell (inline styles, own toast host) and hosts the report, the shared monthly
 // planner (borrowed from the Event Manager workspace) and community.
 
 const NAV = [
-  { id: 'daily-report', path: '/social/daily-report', label: 'Daily Report', icon: 'description' },
   { id: 'calendar', path: '/social/calendar', label: 'Calendar', icon: 'calendar' },
   { id: 'planner', path: '/social/planner', label: 'Monthly Planner', icon: 'planner' },
   { id: 'suggest-programmes', path: '/social/suggest-programmes', label: 'Suggest Programmes', icon: 'sparkle' },
-  { id: 'tickets', path: '/social/tickets', label: 'Tickets', icon: 'ticket' },
-  { id: 'reels-checklist', path: '/social/reels-checklist', label: 'Reels Checklist', icon: 'reels' },
-  { id: 'media', path: '/social/media', label: 'Media / Banners', icon: 'media' },
-  { id: 'monthly-report', path: '/social/monthly-report', label: 'Reports & Analytics', icon: 'report' },
+  { id: 'monthly-report', path: '/social/monthly-report', label: 'Report Card', icon: 'reportcard' },
   { id: 'leads', path: '/social/leads', label: 'Leads Report', icon: 'leads' },
-  // Acceptance / rejection of the team's daily reports — the head only. Hidden
-  // from members because the review is her call (see canAssign below).
-  { id: 'approvals', path: '/social/approvals', label: 'Report Approvals', icon: 'approvals', headOnly: true },
+  { id: 'bulk', path: '/social/bulk', label: 'Bulk', icon: 'mail' },
+  { id: 'whatsapp-bulk', path: '/social/whatsapp-bulk', label: 'WhatsApp Bulk', icon: 'send' },
+  { id: 'google-ads', path: '/social/google-ads', label: 'Google Analytics', icon: 'analytics' },
+  { id: 'meta-ads', path: '/social/meta-ads', label: 'Meta Ads', icon: 'meta' },
+  { id: 'extractor', path: '/social/extractor', label: 'Extractor', icon: 'extractor' },
   { id: 'chat', path: '/social/chat', label: 'Community', icon: 'chat' },
-  { id: 'whatsapp', path: '/social/whatsapp', label: 'WhatsApp', icon: 'chat' },
+  { id: 'tickets', path: '/social/tickets', label: 'Tickets', icon: 'ticket' },
 ]
 
 const ICONS = {
-  description: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><path d="M14 2v6h6"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>,
-  calendar: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/><path d="M9 16l2 2 4-4"/></svg>,
-  planner: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>,
-  sparkle: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3l1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9z"/><path d="M19 14.5l.7 1.8 1.8.7-1.8.7L19 19.5l-.7-1.8-1.8-.7 1.8-.7z"/></svg>,
-  ticket: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 9a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3 2 2 0 0 0 0 6 3 3 0 0 1-3 3H6a3 3 0 0 1-3-3 2 2 0 0 0 0-6Z"/><line x1="13" y1="6" x2="13" y2="18"/></svg>,
-  reels: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><polygon points="10 8 16 12 10 16 10 8"/></svg>,
-  media: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>,
-  report: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><path d="M14 2v6h6"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="14" y2="17"/></svg>,
-  leads: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 3v18h18"/><path d="M7 14l3-3 3 3 4-6"/><circle cx="17" cy="8" r="1.6"/></svg>,
-  approvals: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3v18"/><path d="M8 8l4-4 4 4"/><path d="M8 16l4 4 4-4"/></svg>,
-  chat: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M20 14a2 2 0 0 1-2 2H8l-4 4V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2Z"/></svg>,
+  description: <svg className="ss-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>,
+  calendar: <svg className="ss-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/><path d="m9 16 2 2 4-4"/></svg>,
+  planner: <svg className="ss-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>,
+  sparkle: <svg className="ss-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/></svg>,
+  ticket: <svg className="ss-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M2 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2Z"/></svg>,
+  reels: <svg className="ss-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><polygon points="10 8 16 12 10 16 10 8"/></svg>,
+  media: <svg className="ss-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>,
+  report: <svg className="ss-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>,
+  reportcard: <svg className="ss-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="10" r="1.6"/><path d="M13 8.5h4M13 12h4M7 15.5h10"/></svg>,
+  leads: <svg className="ss-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg>,
+  approvals: <svg className="ss-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/></svg>,
+  chat: <svg className="ss-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>,
+  mail: <svg className="ss-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg>,
+  send: <svg className="ss-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>,
+  analytics: <svg className="ss-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>,
+  meta: <svg className="ss-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="m9 9 5 12 2-5 5-2z"/><path d="M5 4v3M3.5 5.5h3M20 3v2M19 4h2"/></svg>,
+  extractor: <svg className="ss-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>,
+  help: <svg className="ss-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>,
+  logout: <svg className="ss-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>,
 }
+
+const PLANNING_IDS = new Set([
+  'calendar', 'planner', 'suggest-programmes', 'monthly-report',
+])
+
+const initialsOf = (name) => String(name || '')
+  .trim()
+  .split(/\s+/)
+  .filter(Boolean)
+  .slice(0, 2)
+  .map((part) => part[0])
+  .join('')
+  .toUpperCase()
 
 export default function SocialPanel() {
   const location = useLocation()
   const { user } = useUcs()
-  const [collapsed, setCollapsed] = useState(false)
   const isSuperAdmin = user?.role === 'super_admin'
+  const [query, setQuery] = useState('')
+  const searchRef = useRef(null)
 
   // Assign UI is for the Social head only; everyone else sees the plan read-only
   // (their tasks still show in the Daily Report). Starts hidden so no member ever
@@ -84,46 +104,106 @@ export default function SocialPanel() {
     return () => { alive = false }
   }, [])
 
+  // Cmd/Ctrl+K jumps to the sidebar tool filter.
+  useEffect(() => {
+    const onKeyDown = (event) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault()
+        searchRef.current?.focus()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
+
   const activeNav = NAV.find((n) => location.pathname === n.path)
+  const q = query.trim().toLowerCase()
+  const visibleItems = NAV.filter((item) => (
+    (!item.headOnly || canAssign)
+    && (!q || item.label.toLowerCase().includes(q))
+  ))
+  const planningItems = visibleItems.filter((item) => PLANNING_IDS.has(item.id))
+  const reachItems = visibleItems.filter((item) => !PLANNING_IDS.has(item.id))
+  const displayName = String(user?.name || 'Signed in').trim()
+  const firstName = displayName.split(/\s+/)[0]
+
+  const renderItem = (item) => (
+    <NavLink key={item.id} to={item.path} end
+      className={({ isActive }) => `ss-nav-item${isActive ? ' is-active' : ''}`}
+      title={item.label}>
+      <span className="ss-nav-item-left">
+        {ICONS[item.icon]}
+        <span className="ss-nav-item-label">{item.label}</span>
+      </span>
+      {item.id === 'chat' && <ChatNavBadge quiet />}
+    </NavLink>
+  )
 
   return (
     <div style={{ display: 'flex', height: '100vh', overflow: 'hidden', background: 'var(--bg)' }}>
       <ToastContainer />
-      <aside className={`panel-side-aside${collapsed ? ' is-collapsed' : ''}`} style={{
-        ...(isSuperAdmin ? { display: 'none' } : {
-          width: collapsed ? 68 : 224, flexShrink: 0, background: 'var(--card-bg)', borderRight: '1px solid var(--line)',
-          display: 'flex', flexDirection: 'column', transition: 'width .2s', overflow: 'hidden',
-        }),
-      }}>
-        <div style={{ padding: collapsed ? '16px 12px' : '16px 18px', borderBottom: '1px solid var(--line)', display: 'flex', alignItems: 'center', gap: 10 }}>
-          <div style={{ width: 34, height: 34, borderRadius: 9, background: '#5B6B4E', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontSize: 12, fontWeight: 700, flexShrink: 0 }}>
-            SM
+      <aside className="social-sidebar-shell" style={isSuperAdmin ? { display: 'none' } : undefined} aria-label="Social Panel Navigation">
+        <div className="social-sidebar">
+          <div className="ss-brand-row">
+            <div className="ss-brand-left">
+              <div className="ss-brand-mark">SM</div>
+              <div>
+                <div className="ss-brand-title">Social Panel</div>
+                <div className="ss-brand-sub">Content &amp; Reach</div>
+              </div>
+            </div>
           </div>
-          {!collapsed && <div>
-            <div style={{ fontSize: 15, fontWeight: 600, color: 'var(--ink)' }}>Social Panel</div>
-            <div style={{ fontSize: 10, letterSpacing: '.09em', textTransform: 'uppercase', color: 'var(--ink-soft)' }}>Content &amp; Reach</div>
-          </div>}
+
+          <div className="ss-search-box">
+            <svg className="ss-search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            <input
+              ref={searchRef}
+              className="ss-search-input"
+              type="text"
+              placeholder="Filter tools..."
+              aria-label="Filter Social Panel tools"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+            <span className="ss-kbd-pill">⌘K</span>
+          </div>
+
+          <div className="ss-nav-scroll">
+            {planningItems.length > 0 && (
+              <nav className="ss-nav-section" aria-label="Planning">
+                <div className="ss-section-label">Planning</div>
+                {planningItems.map(renderItem)}
+              </nav>
+            )}
+
+            {reachItems.length > 0 && (
+              <nav className="ss-nav-section" aria-label="Analytics and Outreach">
+                <div className="ss-section-label">Analytics &amp; Reach</div>
+                {reachItems.map(renderItem)}
+              </nav>
+            )}
+
+            {visibleItems.length === 0 && (
+              <div className="ss-empty">No tools match “{query.trim()}”.</div>
+            )}
+          </div>
+
+          <div className="ss-divider" />
+
+          <div className="ss-account-card" title={displayName}>
+            <div className="ss-account-left">
+              <div className="ss-account-avatar">{initialsOf(displayName) || '?'}</div>
+              <div style={{ minWidth: 0 }}>
+                <div className="ss-account-name">{firstName}</div>
+                <div className="ss-account-role">Social Panel · Online</div>
+              </div>
+            </div>
+          </div>
         </div>
-
-        <nav style={{ flex: 1, padding: '8px 0', overflowY: 'auto' }}>
-          {NAV.filter((item) => !item.headOnly || canAssign).map((item) => (
-            <NavLink key={item.id} to={item.path}
-              className={({ isActive }) => `panel-side-link${isActive ? ' active' : ''}`}>
-              <span style={{ flexShrink: 0, display: 'flex' }}>{ICONS[item.icon]}</span>
-              {!collapsed && <span className="panel-side-label">{item.label}</span>}
-              {item.id === 'chat' && <ChatNavBadge quiet />}
-            </NavLink>
-          ))}
-        </nav>
-
-        <SidebarFooter helpTo="/social/tickets" />
       </aside>
 
-      <main style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
+      <main className="social-main" style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column', minWidth: 0 }}>
         <header className="panel-dev-topbar" style={{ padding: '10px 20px', borderBottom: '1px solid var(--line)', background: 'var(--card-bg)', display: 'flex', alignItems: 'center', gap: 12, flexShrink: 0 }}>
-          <button onClick={() => setCollapsed((c) => !c)} style={{ border: 'none', background: 'none', cursor: 'pointer', color: 'var(--ink-soft)', display: 'flex', padding: 4 }}>
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
-          </button>
           <div style={{ fontSize: 14, fontWeight: 700 }}>{activeNav?.label || 'Social Panel'}</div>
         </header>
 
@@ -131,48 +211,41 @@ export default function SocialPanel() {
             workspace touches the header, right and bottom like in the other
             panels; every other page keeps its padded scroller. */}
         <div
+          className="social-main-scroll"
           style={{
             flex: 1,
             overflowY: location.pathname.endsWith('/chat') ? 'hidden' : 'auto',
+            overflowX: 'hidden',
             padding: location.pathname.endsWith('/chat') ? 0 : 16,
           }}
         >
           <Routes>
-            <Route index element={<Navigate to="daily-report" replace />} />
+            <Route index element={<Navigate to="calendar" replace />} />
             <Route path="daily-report" element={<SocialDailyReport />} />
             <Route path="calendar" element={
-              <div className="panel-event-head">
-                <Suspense fallback={<div style={{ padding: 8, color: 'var(--ink-soft)', fontSize: 13 }}>Loading calendar…</div>}>
-                  <MonthlyPlanner />
-                </Suspense>
-              </div>
+              <Suspense fallback={<div style={{ padding: 8, color: 'var(--ink-soft)', fontSize: 13 }}>Loading calendar…</div>}>
+                <SocialCalendar />
+              </Suspense>
             } />
             <Route path="planner" element={
-              <div className="panel-event-head">
-                <Suspense fallback={<div style={{ padding: 8, color: 'var(--ink-soft)', fontSize: 13 }}>Loading planner…</div>}>
-                  <ActivityPlanner taskAssignment={canAssign} />
-                </Suspense>
-              </div>
+              <Suspense fallback={<div style={{ padding: 8, color: 'var(--ink-soft)', fontSize: 13 }}>Loading planner…</div>}>
+                <SocialMonthlyPlanner canAssign={canAssign} />
+              </Suspense>
             } />
             <Route path="suggest-programmes" element={
-              <div className="panel-event-head">
-                <Suspense fallback={<div style={{ padding: 8, color: 'var(--ink-soft)', fontSize: 13 }}>Loading suggestions…</div>}>
-                  <SuggestProgrammes />
-                </Suspense>
-              </div>
+              <Suspense fallback={<div style={{ padding: 8, color: 'var(--ink-soft)', fontSize: 13 }}>Loading suggestions…</div>}>
+                <SuggestProgrammes />
+              </Suspense>
             } />
-            <Route path="tickets" element={<TechnicalTickets panel="social" canResolve canDelete />} />
+            <Route path="tickets" element={
+              <Suspense fallback={<div style={{ padding: 8, color: 'var(--ink-soft)', fontSize: 13 }}>Loading tickets…</div>}>
+                <SocialTickets canResolve canDelete />
+              </Suspense>
+            } />
             <Route path="reels-checklist" element={
               <div className="panel-event-head">
                 <Suspense fallback={<div style={{ padding: 8, color: 'var(--ink-soft)', fontSize: 13 }}>Loading checklist…</div>}>
                   <ReelsChecklist />
-                </Suspense>
-              </div>
-            } />
-            <Route path="media" element={
-              <div className="panel-event-head">
-                <Suspense fallback={<div style={{ padding: 8, color: 'var(--ink-soft)', fontSize: 13 }}>Loading media…</div>}>
-                  <MediaManagement />
                 </Suspense>
               </div>
             } />
@@ -184,10 +257,34 @@ export default function SocialPanel() {
               </div>
             } />
             <Route path="leads" element={<SocialLeadsReport />} />
-            <Route path="approvals" element={<SocialReportApprovals />} />
+            <Route path="bulk" element={
+              <Suspense fallback={<div style={{ padding: 8, color: 'var(--ink-soft)', fontSize: 13 }}>Loading bulk tools…</div>}>
+                <SocialBulk />
+              </Suspense>
+            } />
+            <Route path="bulk-email" element={<Navigate to="/social/bulk" replace />} />
+            <Route path="whatsapp-bulk" element={
+              <Suspense fallback={<div style={{ padding: 8, color: 'var(--ink-soft)', fontSize: 13 }}>Loading WhatsApp bulk…</div>}>
+                <WhatsAppBulkPage />
+              </Suspense>
+            } />
+            <Route path="google-ads" element={
+              <Suspense fallback={<div style={{ padding: 8, color: 'var(--ink-soft)', fontSize: 13 }}>Loading Google Analytics…</div>}>
+                <SocialGoogleAds />
+              </Suspense>
+            } />
+            <Route path="meta-ads" element={
+              <Suspense fallback={<div style={{ padding: 8, color: 'var(--ink-soft)', fontSize: 13 }}>Loading Meta Ads…</div>}>
+                <MetaAdsPage />
+              </Suspense>
+            } />
+            <Route path="extractor" element={
+              <Suspense fallback={<div style={{ padding: 8, color: 'var(--ink-soft)', fontSize: 13 }}>Loading extractor…</div>}>
+                <SocialExtractor />
+              </Suspense>
+            } />
             <Route path="chat" element={<ChatWorkspace />} />
-            <Route path="whatsapp" element={<StationWhatsApp />} />
-            <Route path="*" element={<Navigate to="/social/daily-report" replace />} />
+            <Route path="*" element={<Navigate to="/social/calendar" replace />} />
           </Routes>
         </div>
       </main>

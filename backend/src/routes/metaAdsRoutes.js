@@ -29,8 +29,8 @@ import {
 } from '../controllers/metaAdsController.js';
 
 const router = Router();
-const READ_ROLES = ['accounts', 'super_admin', 'admin', 'master', 'user'];
-const WRITE_ROLES = ['accounts', 'super_admin', 'admin'];
+const READ_ROLES = ['accounts', 'super_admin', 'admin', 'master', 'user', 'social', 'digital'];
+const WRITE_ROLES = ['accounts', 'super_admin', 'admin', 'social', 'digital'];
 
 router.get('/status', authenticateRole(...READ_ROLES), metaAdsStatus);
 router.get('/ad-accounts', authenticateRole(...READ_ROLES), listMetaAdAccounts);

@@ -17,8 +17,8 @@ import {
 
 const router = Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
-const READ_ROLES = ['accounts', 'super_admin', 'admin', 'master', 'user'];
-const WRITE_ROLES = ['accounts', 'super_admin', 'admin'];
+const READ_ROLES = ['accounts', 'super_admin', 'admin', 'master', 'user', 'social', 'digital'];
+const WRITE_ROLES = ['accounts', 'super_admin', 'admin', 'social', 'digital'];
 
 router.get('/status', authenticateRole(...READ_ROLES), googleAdsStatus);
 router.get('/overview', authenticateRole(...READ_ROLES), getGoogleAdsOverviewHandler);

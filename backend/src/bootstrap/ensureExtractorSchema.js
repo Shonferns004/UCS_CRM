@@ -69,6 +69,9 @@ async function ensureTables() {
     email_checked_at      TIMESTAMPTZ,
     email_attempts        INTEGER NOT NULL DEFAULT 0,
     email_reason          TEXT,
+    email_valid           BOOLEAN,
+    email_validated_at    TIMESTAMPTZ,
+    email_validation_reason TEXT,
     row_hash              TEXT NOT NULL,
     folder_id             UUID REFERENCES extractor_folders(id) ON DELETE SET NULL,
     first_batch_id        TEXT,
@@ -221,6 +224,11 @@ const LEAD_COLUMNS = [
   ['email_checked_at', 'TIMESTAMPTZ'],
   ['email_attempts', 'INTEGER NOT NULL DEFAULT 0'],
   ['email_reason', 'TEXT'],
+  ['email_valid', 'BOOLEAN'],
+  ['email_validated_at', 'TIMESTAMPTZ'],
+  ['email_validation_reason', 'TEXT'],
+  ['whatsapp_valid', 'BOOLEAN'],
+  ['whatsapp_checked_at', 'TIMESTAMPTZ'],
   ['updated_at', 'TIMESTAMPTZ NOT NULL DEFAULT NOW()'],
 ];
 
@@ -277,6 +285,11 @@ async function ensureIndexes() {
   await db._pool.query(`
     CREATE INDEX IF NOT EXISTS extractor_leads_email_status_idx
       ON extractor_leads (workspace_id, email_status) WHERE email IS NULL
+  `);
+  await db._pool.query(`
+    CREATE INDEX IF NOT EXISTS extractor_leads_email_valid_idx
+      ON extractor_leads (workspace_id, email_valid)
+      WHERE email IS NOT NULL AND email <> ''
   `);
 
   await db._pool.query(`

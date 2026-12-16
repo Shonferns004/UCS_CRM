@@ -37,7 +37,7 @@ import {
 } from '../controllers/mailboxController.js';
 
 const router = Router();
-const roles = authenticateRole('accounts', 'admin', 'super_admin');
+const roles = authenticateRole('accounts', 'admin', 'super_admin', 'social', 'digital');
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 20 * 1024 * 1024 } });
 const uploadImage = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
 

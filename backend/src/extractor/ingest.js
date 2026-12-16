@@ -4,6 +4,8 @@ import { buildRowHash } from './hash.js';
 import { matchCategory } from './taxonomy.js';
 import { kickExtractorAiWorkerNow } from './aiWorker.js';
 import { scheduleEmailFinder } from './emailFinder.js';
+import { scheduleEmailValidation } from './emailValidator.js';
+import { scheduleWhatsAppValidation } from './phoneValidator.js';
 
 /**
  * Shared capture ingest used by every writer of `extractor_leads`:
@@ -292,6 +294,8 @@ export async function ingestCaptureBatch({ batch, userId = null }) {
     if (String(process.env.EXTRACTOR_AUTO_EMAIL_FINDER || 'true').toLowerCase() !== 'false') {
       scheduleEmailFinder({ delayMs: 6000, limit: 15 });
     }
+    scheduleEmailValidation({ delayMs: 8000, limit: 500 });
+    scheduleWhatsAppValidation({ delayMs: 9000, limit: 5000 });
   }
 
   return result;
