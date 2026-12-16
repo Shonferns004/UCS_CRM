@@ -16,6 +16,8 @@ import {
   listLeads,
   runAiTagging,
   status,
+  targetProgress,
+  suggestExtractorSearches,
   updateLead,
 } from '../controllers/extractorController.js';
 import {
@@ -91,6 +93,11 @@ router.delete('/folders/:id', guard, safe(deleteFolder));
 
 // Extractor activity report (runs, keywords, unique contacts, email sends).
 router.get('/report', guard, safe(extractorReport));
+
+// Auto-run helpers: valid email / WhatsApp-valid counts since run start, and
+// next search suggestions while a stop-at target is still not reached.
+router.get('/target-progress', guard, safe(targetProgress));
+router.post('/ai/suggest-searches', guard, safe(suggestExtractorSearches));
 
 // WhatsApp number validation: checks every lead phone against Meta contacts.
 router.get('/phones/validation', guard, safe(phoneValidationStats));

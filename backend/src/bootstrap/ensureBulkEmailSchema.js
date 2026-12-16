@@ -56,6 +56,8 @@ export async function ensureBulkEmailSchema() {
     );
   `);
   await db._pool.query(`CREATE INDEX IF NOT EXISTS idx_bulk_email_senders_active ON bulk_email_senders(is_active);`);
+  await db._pool.query(`ALTER TABLE bulk_email_senders ADD COLUMN IF NOT EXISTS company_id UUID`);
+  await db._pool.query(`ALTER TABLE bulk_email_templates ADD COLUMN IF NOT EXISTS company_id UUID`);
 
   // Which sender a campaign went out from, so history and Resume stay correct
   // even after the account is edited.

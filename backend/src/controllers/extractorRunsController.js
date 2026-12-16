@@ -60,6 +60,7 @@ function mapRun(row) {
     doneJobs: row.done_jobs,
     rowsCaptured: row.rows_captured,
     phonesCaptured: row.phones_captured,
+    emailsCaptured: row.emails_captured || 0,
     message: row.message,
     error: row.error,
     createdAt: row.created_at,
@@ -79,6 +80,7 @@ function mapJob(row) {
     status: row.status,
     rows: row.rows,
     phones: row.phones,
+    emails: row.emails || 0,
     duplicates: row.duplicates,
     batchIds: row.batch_ids || [],
     error: row.error,
@@ -416,10 +418,14 @@ export const updateProgress = async (req, res) => {
 
   const rawJobs = Array.isArray(req.body?.jobs) ? req.body.jobs.slice(0, 1000) : [];
   const jobs = rawJobs.map((job) => ({
-    position: clampInt(job?.position, -1, 0, 79),
+    position: clampInt(job?.position, -1, 0, 9999),
+    site: typeof job?.site === 'string' && isAutoSite(job.site) ? job.site : 'google_maps',
+    label: String(job?.label || '').slice(0, 120),
+    url: String(job?.url || '').slice(0, 2000),
     status: ['pending', 'running', 'done', 'failed'].includes(job?.status) ? job.status : 'pending',
     rows: clampInt(job?.rows, 0, 0, 1_000_000),
     phones: clampInt(job?.phones, 0, 0, 1_000_000),
+    emails: clampInt(job?.emails, 0, 0, 1_000_000),
     duplicates: clampInt(job?.duplicates, 0, 0, 1_000_000),
     error: job?.error ? String(job.error).slice(0, 600) : null,
     batch_ids: Array.isArray(job?.batchIds)
@@ -431,23 +437,44 @@ export const updateProgress = async (req, res) => {
   try {
     await client.query('BEGIN');
     if (jobs.length) {
+      // Upsert rather than update-only: auto-runs that keep generating searches
+      // add new job positions beyond the ones queued when the run was created.
       await client.query(
-        `UPDATE extractor_capture_run_jobs j
-            SET status = v.status,
-                rows = v.rows,
-                phones = v.phones,
-                duplicates = v.duplicates,
-                batch_ids = v.batch_ids,
-                error = v.error,
-                started_at = COALESCE(j.started_at, CASE WHEN v.status = 'running' THEN NOW() END),
-                finished_at = CASE WHEN v.status IN ('done', 'failed')
-                                   THEN COALESCE(j.finished_at, NOW())
-                                   ELSE j.finished_at END
+        `INSERT INTO extractor_capture_run_jobs
+           (run_id, position, site, label, url, status, rows, phones, emails, duplicates, batch_ids, error, started_at, finished_at)
+         SELECT $1,
+                COALESCE(v.position, 0),
+                COALESCE(v.site, 'google_maps'),
+                COALESCE(v.label, ''),
+                COALESCE(v.url, ''),
+                COALESCE(v.status, 'pending'),
+                COALESCE(v.rows, 0),
+                COALESCE(v.phones, 0),
+                COALESCE(v.emails, 0),
+                COALESCE(v.duplicates, 0),
+                COALESCE(v.batch_ids, '{}'::text[]),
+                v.error,
+                CASE WHEN v.status = 'running' THEN NOW() ELSE NULL END,
+                CASE WHEN v.status IN ('done', 'failed') THEN NOW() ELSE NULL END
            FROM jsonb_to_recordset($2::jsonb) AS v(
-             position int, status text, rows int, phones int, duplicates int,
-             error text, batch_ids text[]
+             position int, site text, label text, url text, status text, rows int, phones int,
+             emails int, duplicates int, error text, batch_ids text[]
            )
-          WHERE j.run_id = $1 AND j.position = v.position`,
+         ON CONFLICT (run_id, position) DO UPDATE SET
+           site = EXCLUDED.site,
+           label = EXCLUDED.label,
+           url = EXCLUDED.url,
+           status = EXCLUDED.status,
+           rows = EXCLUDED.rows,
+           phones = EXCLUDED.phones,
+           emails = EXCLUDED.emails,
+           duplicates = EXCLUDED.duplicates,
+           batch_ids = EXCLUDED.batch_ids,
+           error = EXCLUDED.error,
+           started_at = COALESCE(extractor_capture_run_jobs.started_at, EXCLUDED.started_at),
+           finished_at = CASE WHEN EXCLUDED.status IN ('done', 'failed')
+                              THEN COALESCE(extractor_capture_run_jobs.finished_at, EXCLUDED.finished_at)
+                              ELSE extractor_capture_run_jobs.finished_at END`,
         [runId, JSON.stringify(jobs)],
       );
     }
@@ -456,6 +483,9 @@ export const updateProgress = async (req, res) => {
       `UPDATE extractor_capture_runs r
           SET status = CASE WHEN r.status = 'claimed' THEN 'running' ELSE r.status END,
               heartbeat_at = NOW(),
+              total_jobs = (
+                SELECT COUNT(*) FROM extractor_capture_run_jobs WHERE run_id = r.id
+              ),
               done_jobs = (
                 SELECT COUNT(*) FROM extractor_capture_run_jobs
                  WHERE run_id = r.id AND status IN ('done', 'failed')
@@ -465,6 +495,9 @@ export const updateProgress = async (req, res) => {
               ),
               phones_captured = (
                 SELECT COALESCE(SUM(phones), 0) FROM extractor_capture_run_jobs WHERE run_id = r.id
+              ),
+              emails_captured = (
+                SELECT COALESCE(SUM(emails), 0) FROM extractor_capture_run_jobs WHERE run_id = r.id
               ),
               message = COALESCE($2, r.message)
         WHERE r.id = $1
@@ -501,14 +534,28 @@ export const finishRun = async (req, res) => {
     return res.status(409).json({ message: 'This run has not been claimed yet.' });
   }
 
-  await db._pool.query(
-    `UPDATE extractor_capture_run_jobs
-        SET status = 'failed',
-            error = COALESCE(error, 'Stopped before this page finished.'),
-            finished_at = COALESCE(finished_at, NOW())
-      WHERE run_id = $1 AND status = 'running'`,
-    [runId],
-  );
+  if (status === 'done') {
+    // A successful finish means any job still marked running had actually
+    // completed; older extension builds did not send the final job snapshot
+    // before finishing, which used to mislabel a good capture as failed.
+    await db._pool.query(
+      `UPDATE extractor_capture_run_jobs
+          SET status = 'done',
+              error = NULL,
+              finished_at = COALESCE(finished_at, NOW())
+        WHERE run_id = $1 AND status = 'running'`,
+      [runId],
+    );
+  } else {
+    await db._pool.query(
+      `UPDATE extractor_capture_run_jobs
+          SET status = 'failed',
+              error = COALESCE(error, 'Stopped before this page finished.'),
+              finished_at = COALESCE(finished_at, NOW())
+        WHERE run_id = $1 AND status = 'running'`,
+      [runId],
+    );
+  }
 
   const updated = await db._pool.query(
     `UPDATE extractor_capture_runs r
@@ -517,6 +564,9 @@ export const finishRun = async (req, res) => {
             heartbeat_at = NOW(),
             message = COALESCE($3, r.message),
             error = $4,
+            total_jobs = (
+              SELECT COUNT(*) FROM extractor_capture_run_jobs WHERE run_id = r.id
+            ),
             done_jobs = (
               SELECT COUNT(*) FROM extractor_capture_run_jobs
                WHERE run_id = r.id AND status IN ('done', 'failed')
@@ -526,6 +576,9 @@ export const finishRun = async (req, res) => {
             ),
             phones_captured = (
               SELECT COALESCE(SUM(phones), 0) FROM extractor_capture_run_jobs WHERE run_id = r.id
+            ),
+            emails_captured = (
+              SELECT COALESCE(SUM(emails), 0) FROM extractor_capture_run_jobs WHERE run_id = r.id
             )
       WHERE r.id = $1
       RETURNING *`,

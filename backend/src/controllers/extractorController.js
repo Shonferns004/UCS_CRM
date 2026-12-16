@@ -2,6 +2,7 @@ import path from 'path';
 import fs from 'fs/promises';
 import { fileURLToPath } from 'url';
 import JSZip from 'jszip';
+import jwt from 'jsonwebtoken';
 import db from '../config/db.js';
 import { ingestCaptureBatch, normaliseBatch, MAX_ROWS_PER_BATCH } from '../extractor/ingest.js';
 import { isAiConfigured, aiModelName } from '../extractor/gemini.js';
@@ -770,6 +771,141 @@ export const exportLeads = async (req, res) => {
 // Status
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// Auto-run targets: valid email / WhatsApp-valid number progress for one run
+// ---------------------------------------------------------------------------
+
+export const targetProgress = async (req, res) => {
+  try {
+    const sinceRaw = String(req.query.since || '').trim();
+    const parsed = sinceRaw && !Number.isNaN(Date.parse(sinceRaw))
+      ? new Date(sinceRaw).toISOString()
+      : new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+    const { rows } = await db._pool.query(
+      `SELECT
+          COUNT(*) FILTER (WHERE email_valid IS TRUE)::int AS valid_emails,
+          COUNT(*) FILTER (WHERE whatsapp_valid IS TRUE)::int AS valid_phones,
+          COUNT(*)::int AS total
+         FROM extractor_leads
+        WHERE workspace_id = $1 AND created_at >= $2`,
+      [WORKSPACE, parsed],
+    );
+    const r = rows[0] || {};
+    return res.json({
+      ok: true,
+      since: parsed,
+      validEmails: r.valid_emails || 0,
+      validPhones: r.valid_phones || 0,
+      total: r.total || 0,
+    });
+  } catch (err) {
+    return res.status(500).json({ message: err?.message || 'Could not read run target progress.' });
+  }
+};
+
+// Deterministic next-search generator for auto-runs that have not reached their
+// stop-at target yet. Extends the initial search terms across Indian cities so
+// the extension never runs dry while valid emails / numbers are still short.
+const CITY_POOL = [
+  'Delhi', 'New Delhi', 'Mumbai', 'Navi Mumbai', 'Thane', 'Pune', 'Pimpri-Chinchwad', 'Nagpur', 'Nashik',
+  'Aurangabad', 'Solapur', 'Kolhapur', 'Amravati', 'Nanded', 'Sangli', 'Jalgaon', 'Akola', 'Latur',
+  'Ahmedabad', 'Surat', 'Vadodara', 'Rajkot', 'Bhavnagar', 'Jamnagar', 'Gandhinagar', 'Junagadh',
+  'Bengaluru', 'Bangalore', 'Mysuru', 'Mangaluru', 'Hubballi', 'Belagavi', 'Davangere', 'Shivamogga',
+  'Chennai', 'Coimbatore', 'Madurai', 'Tiruchirappalli', 'Salem', 'Tiruppur', 'Vellore', 'Erode',
+  'Hyderabad', 'Secunderabad', 'Warangal', 'Vijayawada', 'Visakhapatnam', 'Guntur', 'Nellore', 'Tirupati',
+  'Kolkata', 'Howrah', 'Durgapur', 'Asansol', 'Siliguri', 'Bhubaneswar', 'Cuttack', 'Rourkela',
+  'Patna', 'Gaya', 'Muzaffarpur', 'Bhagalpur', 'Ranchi', 'Jamshedpur', 'Dhanbad', 'Bokaro',
+  'Lucknow', 'Kanpur', 'Agra', 'Varanasi', 'Prayagraj', 'Meerut', 'Ghaziabad', 'Noida', 'Greater Noida',
+  'Moradabad', 'Bareilly', 'Aligarh', 'Jhansi', 'Gwalior', 'Bhopal', 'Indore', 'Jabalpur', 'Ujjain', 'Sagar',
+  'Jaipur', 'Jodhpur', 'Udaipur', 'Kota', 'Ajmer', 'Bikaner', 'Alwar', 'Bhilwara',
+  'Chandigarh', 'Mohali', 'Panchkula', 'Ludhiana', 'Amritsar', 'Jalandhar', 'Patiala', 'Bathinda',
+  'Gurugram', 'Faridabad', 'Panipat', 'Rohtak', 'Hisar', 'Karnal', 'Sonipat', 'Ambala',
+  'Dehradun', 'Haridwar', 'Rishikesh', 'Haldwani', 'Srinagar', 'Jammu', 'Shimla',
+  'Guwahati', 'Dispur', 'Dibrugarh', 'Silchar', 'Jorhat', 'Imphal', 'Shillong', 'Agartala', 'Aizawl', 'Kohima', 'Itanagar',
+  'Raipur', 'Bilaspur', 'Durg', 'Bhilai', 'Goa', 'Panaji', 'Margao', 'Puducherry', 'Kochi', 'Ernakulam',
+  'Thiruvananthapuram', 'Kozhikode', 'Thrissur', 'Kollam', 'Kottayam', 'Alappuzha', 'Palakkad', 'Kannur',
+];
+
+const stripSeed = (value) => {
+  let s = String(value || '').trim();
+  s = s.split(/\s+·\s+/)[0].trim();
+  s = s.replace(/\s+in\s+[^,]+$/i, '').trim();
+  return s.replace(/\s+/g, ' ').slice(0, 60);
+};
+
+export const suggestExtractorSearches = async (req, res) => {
+  try {
+    const body = req.body || {};
+    const count = clampInt(body.count, 5, 1, 20);
+    const exclude = new Set();
+    for (const item of Array.isArray(body.exclude) ? body.exclude : []) {
+      const raw = String(item || '').trim().toLowerCase();
+      if (!raw) continue;
+      exclude.add(raw);
+      exclude.add(raw.replace(/\s+·\s+/g, ' in '));
+    }
+
+    let seeds = (Array.isArray(body.seeds) ? body.seeds : [])
+      .map(stripSeed)
+      .filter((s) => s.length >= 2);
+    seeds = [...new Map(seeds.map((s) => [s.toLowerCase(), s])).values()].slice(0, 8);
+    if (seeds.length === 0) {
+      const kw = await db._pool.query(
+        `SELECT keyword FROM extractor_ai_keywords WHERE workspace_id = $1 ORDER BY created_at DESC LIMIT 10`,
+        [WORKSPACE],
+      );
+      seeds = kw.rows.map((row) => stripSeed(row.keyword)).filter((s) => s.length >= 2);
+    }
+    if (seeds.length === 0) seeds = ['hospital', 'clinic', 'dentist', 'doctor'];
+
+    const regions = [
+      ...new Set(
+        [
+          ...(Array.isArray(body.regions) ? body.regions : []),
+          ...String(body.region || '').split(/[,\n;]+/),
+        ].map((r) => String(r || '').trim()).filter(Boolean),
+      ),
+    ].slice(0, 12);
+    const cities = [...new Map([...regions, ...CITY_POOL].map((c) => [c.toLowerCase(), c])).values()];
+
+    const out = [];
+    const seen = new Set();
+    const push = (candidate) => {
+      if (out.length >= count) return;
+      const value = candidate.replace(/\s+/g, ' ').trim();
+      const key = value.toLowerCase();
+      if (!value || exclude.has(key) || seen.has(key)) return;
+      seen.add(key);
+      out.push(value);
+    };
+
+    const suffixes = ['', ' clinic', ' centre', ' hospital', ' services', ' near me'];
+    for (const seed of seeds) {
+      for (const city of cities) {
+        push(`${seed} in ${city}`);
+        if (out.length >= count) break;
+      }
+      if (out.length >= count) break;
+    }
+    if (out.length < count) {
+      for (const suffix of suffixes) {
+        if (!suffix) continue;
+        for (const seed of seeds) {
+          for (const city of cities) {
+            push(`${seed}${suffix} in ${city}`);
+            if (out.length >= count) break;
+          }
+          if (out.length >= count) break;
+        }
+        if (out.length >= count) break;
+      }
+    }
+    return res.json({ queries: out });
+  } catch (err) {
+    return res.status(500).json({ message: err?.message || 'Could not suggest searches.' });
+  }
+};
+
 export const status = async (req, res) => {
   try {
     const tables = await db._pool.query(
@@ -818,6 +954,7 @@ const EXTENSION_FILES = [
   'background.js',
   'content.js',
   'sidepanel.html',
+  'sidepanel.js',
   'sidepanel.css',
   'icons/icon16.png',
   'icons/icon32.png',
@@ -894,7 +1031,24 @@ export const downloadExtension = async (req, res) => {
       });
     }
 
-    const token = (req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim();
+    // The panel's own login JWT expires after 24h, which silently stopped the
+    // installed extension from polling one day after download. Mint a
+    // long-lived token for the extension using the same user identity so it
+    // keeps working until the package is re-downloaded.
+    const sessionToken = (req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim();
+    let token = sessionToken;
+    if (process.env.JWT_SECRET) {
+      try {
+        const decoded = jwt.verify(sessionToken, process.env.JWT_SECRET);
+        const payload = { ...decoded };
+        delete payload.iat;
+        delete payload.exp;
+        token = jwt.sign(payload, process.env.JWT_SECRET, { expiresIn: '365d' });
+      } catch {
+        // Fall back to the session token if it cannot be decoded (route auth
+        // would already have rejected it, so this is only defensive).
+      }
+    }
     const forwardedProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
     const proto = forwardedProto || req.protocol || 'http';
     const host = String(req.headers['x-forwarded-host'] || req.get('host') || 'localhost:5000')

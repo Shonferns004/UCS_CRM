@@ -220,6 +220,28 @@ async function findEmailForLead(lead) {
 async function markLead(leadId, result) {
   const now = new Date().toISOString();
   if (result.status === 'found') {
+    // One email belongs to one lead: shared business/website emails must not
+    // be copied onto multiple branch leads, otherwise bulk email shows
+    // duplicates (e.g. 201 valid rows vs 194 unique recipients).
+    const duplicate = await db._pool.query(
+      `SELECT id FROM extractor_leads
+        WHERE workspace_id = $1 AND id <> $2 AND lower(email) = lower($3)
+        LIMIT 1`,
+      [WORKSPACE, leadId, result.email],
+    );
+    if (duplicate.rows[0]) {
+      await db._pool.query(
+        `UPDATE extractor_leads
+            SET email_status = 'duplicate',
+                email_checked_at = $2,
+                email_attempts = COALESCE(email_attempts, 0) + 1,
+                email_reason = $3,
+                updated_at = NOW()
+          WHERE id = $1 AND workspace_id = $4`,
+        [leadId, now, 'Duplicate email already assigned to another lead.', WORKSPACE],
+      );
+      return;
+    }
     await db._pool.query(
       `UPDATE extractor_leads
           SET email = $2,

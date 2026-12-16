@@ -130,7 +130,7 @@ function initialsFor(value) {
   return text.slice(0, 2).toUpperCase();
 }
 
-export default function BulkEmail() {
+export default function BulkEmail({ initialTab = 'bulk', embedded = false } = {}) {
   const [source, setSource] = useState('extractor');
   const [search, setSearch] = useState('');
   const [manualText, setManualText] = useState('');
@@ -156,7 +156,10 @@ const [sending, setSending] = useState(false);
   const [templateName, setTemplateName] = useState('');
   const [templateSaving, setTemplateSaving] = useState(false);
   const [templateError, setTemplateError] = useState(null);
-  const [activeTab, setActiveTab] = useState('bulk');
+  const [activeTab, setActiveTab] = useState(initialTab || 'bulk');
+  useEffect(() => {
+    if (initialTab) setActiveTab(initialTab);
+  }, [initialTab]);
   const [editingTemplateId, setEditingTemplateId] = useState(null);
   const [templateForm, setTemplateForm] = useState({ name: '', subject: '', body: '' });
   const [builderTemplateId, setBuilderTemplateId] = useState(null);
@@ -817,7 +820,8 @@ mediaFiles.forEach((m) => form.append('attachments', m.file));
   }, [logs]);
 
   return (
-    <div className="be-page">
+    <div className={`be-page${embedded ? ' be-embedded' : ''}`}>
+      {!embedded && (<>
       <div className="be-head">
         <div className="be-head-main">
           <span className="be-head-icon" aria-hidden="true">
@@ -855,6 +859,7 @@ mediaFiles.forEach((m) => form.append('attachments', m.file));
           );
         })}
       </div>
+      </>)}
 
       {error && <div className="be-alert">{error}</div>}
 

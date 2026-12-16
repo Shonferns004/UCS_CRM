@@ -262,9 +262,26 @@
   transition: border-color 140ms ease, background 140ms ease;
 }
 
+.social-sidebar button.ss-account-card {
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+}
+
 .social-sidebar .ss-account-card:hover {
   background: var(--ss-bg-hover);
   border-color: var(--ss-border-strong);
+}
+
+.social-sidebar .ss-account-gear {
+  color: var(--ss-text-muted);
+  flex-shrink: 0;
+  transition: color 140ms ease;
+}
+
+.social-sidebar .ss-account-card:hover .ss-account-gear {
+  color: var(--ss-brand-olive-deep);
 }
 
 .social-sidebar .ss-account-left {

@@ -1,5 +1,5 @@
 import { useState, lazy, Suspense, useEffect, useRef } from 'react'
-import { Routes, Route, Navigate, NavLink, useLocation } from 'react-router-dom'
+import { Routes, Route, Navigate, NavLink, useLocation, useNavigate } from 'react-router-dom'
 import { useUcs } from '../../store'
 import SocialDailyReport from './pages/SocialDailyReport'
 import SocialLeadsReport from './pages/SocialLeadsReport'
@@ -30,6 +30,7 @@ const WhatsAppBulkPage = lazy(() => import('./pages/SocialWhatsAppBulk'))
 const MetaAdsPage = lazy(() => import('../accounts/pages/MetaAdsTab'))
 const SocialGoogleAds = lazy(() => import('./pages/SocialGoogleAds'))
 const SocialExtractor = lazy(() => import('./pages/SocialExtractor'))
+const SocialSettings = lazy(() => import('./pages/SocialSettings'))
 
 // Social Media Manager workspace. Mirrors the Developer panel's self-contained
 // shell (inline styles, own toast host) and hosts the report, the shared monthly
@@ -42,7 +43,7 @@ const NAV = [
   { id: 'monthly-report', path: '/social/monthly-report', label: 'Report Card', icon: 'reportcard' },
   { id: 'leads', path: '/social/leads', label: 'Leads Report', icon: 'leads' },
   { id: 'bulk', path: '/social/bulk', label: 'Bulk', icon: 'mail' },
-  { id: 'whatsapp-bulk', path: '/social/whatsapp-bulk', label: 'WhatsApp Bulk', icon: 'send' },
+  { id: 'whatsapp-bulk', path: '/social/whatsapp-bulk', label: 'Meta WhatsApp', icon: 'send' },
   { id: 'google-ads', path: '/social/google-ads', label: 'Google Analytics', icon: 'analytics' },
   { id: 'meta-ads', path: '/social/meta-ads', label: 'Meta Ads', icon: 'meta' },
   { id: 'extractor', path: '/social/extractor', label: 'Extractor', icon: 'extractor' },
@@ -67,7 +68,7 @@ const ICONS = {
   send: <svg className="ss-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>,
   analytics: <svg className="ss-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>,
   meta: <svg className="ss-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="m9 9 5 12 2-5 5-2z"/><path d="M5 4v3M3.5 5.5h3M20 3v2M19 4h2"/></svg>,
-  extractor: <svg className="ss-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>,
+  extractor: <svg className="ss-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><circle cx="10.5" cy="10.5" r="6.5"/><line x1="20.5" y1="20.5" x2="15.2" y2="15.2"/><line x1="8" y1="10.5" x2="13" y2="10.5"/><line x1="10.5" y1="8" x2="10.5" y2="13"/></svg>,
   help: <svg className="ss-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>,
   logout: <svg className="ss-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>,
 }
@@ -87,6 +88,7 @@ const initialsOf = (name) => String(name || '')
 
 export default function SocialPanel() {
   const location = useLocation()
+  const navigate = useNavigate()
   const { user } = useUcs()
   const isSuperAdmin = user?.role === 'super_admin'
   const [query, setQuery] = useState('')
@@ -117,6 +119,7 @@ export default function SocialPanel() {
   }, [])
 
   const activeNav = NAV.find((n) => location.pathname === n.path)
+  const pageTitle = location.pathname.endsWith('/settings') ? 'Settings' : activeNav?.label || 'Social Panel'
   const q = query.trim().toLowerCase()
   const visibleItems = NAV.filter((item) => (
     (!item.headOnly || canAssign)
@@ -190,7 +193,13 @@ export default function SocialPanel() {
 
           <div className="ss-divider" />
 
-          <div className="ss-account-card" title={displayName}>
+          <button
+            type="button"
+            className="ss-account-card"
+            title={`${displayName} · Open settings`}
+            aria-label="Open Social Panel settings"
+            onClick={() => navigate('/social/settings')}
+          >
             <div className="ss-account-left">
               <div className="ss-account-avatar">{initialsOf(displayName) || '?'}</div>
               <div style={{ minWidth: 0 }}>
@@ -198,13 +207,14 @@ export default function SocialPanel() {
                 <div className="ss-account-role">Social Panel · Online</div>
               </div>
             </div>
-          </div>
+            <svg className="ss-account-gear" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.1-1.55 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.55-1.1 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34h.01a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.55 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87v.01a1.7 1.7 0 0 0 1.55 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1z"/></svg>
+          </button>
         </div>
       </aside>
 
       <main className="social-main" style={{ flex: 1, overflow: 'hidden', display: 'flex', flexDirection: 'column', minWidth: 0 }}>
         <header className="panel-dev-topbar" style={{ padding: '10px 20px', borderBottom: '1px solid var(--line)', background: 'var(--card-bg)', display: 'flex', alignItems: 'center', gap: 12, flexShrink: 0 }}>
-          <div style={{ fontSize: 14, fontWeight: 700 }}>{activeNav?.label || 'Social Panel'}</div>
+          <div style={{ fontSize: 14, fontWeight: 700 }}>{pageTitle}</div>
         </header>
 
         {/* Chat runs edge to edge (no padding, no second scrollbar) so the
@@ -281,6 +291,11 @@ export default function SocialPanel() {
             <Route path="extractor" element={
               <Suspense fallback={<div style={{ padding: 8, color: 'var(--ink-soft)', fontSize: 13 }}>Loading extractor…</div>}>
                 <SocialExtractor />
+              </Suspense>
+            } />
+            <Route path="settings" element={
+              <Suspense fallback={<div style={{ padding: 8, color: 'var(--ink-soft)', fontSize: 13 }}>Loading settings…</div>}>
+                <SocialSettings />
               </Suspense>
             } />
             <Route path="chat" element={<ChatWorkspace />} />

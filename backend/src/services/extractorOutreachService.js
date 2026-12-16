@@ -129,6 +129,7 @@ export async function getExtractorOutreachCounts() {
         FROM extractor_leads
        WHERE phone_e164 IS NOT NULL
          AND phone_line_type = 'mobile'
+         AND whatsapp_valid IS TRUE
     )
     SELECT COUNT(*)::int AS total,
            COUNT(*) FILTER (
@@ -174,7 +175,12 @@ export async function listExtractorCandidates(options = {}) {
   const offset = Math.max(0, parseInt(options.offset, 10) || 0);
 
   const params = [];
-  const where = ["l.phone_e164 IS NOT NULL", "l.phone_line_type = 'mobile'"];
+  // Bulk WhatsApp picker only offers numbers validated as real WhatsApp users.
+  const where = [
+    'l.phone_e164 IS NOT NULL',
+    "l.phone_line_type = 'mobile'",
+    'l.whatsapp_valid IS TRUE',
+  ];
 
   if (q) {
     params.push(`%${q}%`);
@@ -244,6 +250,7 @@ export async function listExtractorCandidates(options = {}) {
      WHERE category IS NOT NULL
        AND phone_e164 IS NOT NULL
        AND phone_line_type = 'mobile'
+       AND whatsapp_valid IS TRUE
      GROUP BY category
      ORDER BY count DESC, category
   `);
