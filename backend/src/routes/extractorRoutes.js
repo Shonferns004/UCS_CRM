@@ -36,7 +36,9 @@ import {
 } from '../controllers/extractorDiscoverController.js';
 import {
   emailStatus,
+  emailValidationStatusController,
   findEmails,
+  validateEmails,
 } from '../controllers/extractorEmailController.js';
 import { extractorReport } from '../controllers/extractorReportController.js';
 import {
@@ -45,9 +47,13 @@ import {
   exportFolderXlsx,
   listFolders,
 } from '../controllers/extractorFolderController.js';
+import {
+  phoneValidationStats,
+  validatePhoneNumbers,
+} from '../controllers/extractorPhoneController.js';
 
 const router = Router();
-const guard = authenticateRole('accounts', 'super_admin');
+const guard = authenticateRole('accounts', 'super_admin', 'social', 'digital');
 
 /**
  * Express 4 does not catch rejected async handlers: one DB or OSM failure
@@ -86,9 +92,15 @@ router.delete('/folders/:id', guard, safe(deleteFolder));
 // Extractor activity report (runs, keywords, unique contacts, email sends).
 router.get('/report', guard, safe(extractorReport));
 
+// WhatsApp number validation: checks every lead phone against Meta contacts.
+router.get('/phones/validation', guard, safe(phoneValidationStats));
+router.post('/phones/validate', guard, safe(validatePhoneNumbers));
+
 // Website email finder: fills missing emails from the lead's own website.
 router.get('/emails/status', guard, safe(emailStatus));
 router.post('/emails/find', guard, safe(findEmails));
+router.get('/emails/validate/status', guard, safe(emailValidationStatusController));
+router.post('/emails/validate', guard, safe(validateEmails));
 
 // Free OpenStreetMap discovery (no key, no billing).
 router.get('/discover', guard, safe(discover));

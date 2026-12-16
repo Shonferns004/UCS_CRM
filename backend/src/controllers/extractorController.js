@@ -65,6 +65,11 @@ function mapLead(row) {
     aiProcessedAt: row.ai_processed_at,
     emailStatus: row.email_status,
     emailCheckedAt: row.email_checked_at,
+    emailValid: row.email_valid,
+    emailValidatedAt: row.email_validated_at,
+    emailValidationReason: row.email_validation_reason,
+    whatsappValid: row.whatsapp_valid,
+    whatsappCheckedAt: row.whatsapp_checked_at,
     sourceNames: row.source_names || [],
     sourceUrl: row.source_url,
     folderId: row.folder_id || null,
@@ -200,6 +205,13 @@ function buildLeadWhere(query = {}) {
   const hasEmail = String(query.hasEmail ?? '').toLowerCase();
   if (hasEmail === 'true') clauses.push('l.email IS NOT NULL');
   if (hasEmail === 'false') clauses.push('l.email IS NULL');
+
+  const emailValid = String(query.emailValid ?? '').toLowerCase();
+  if (emailValid === 'valid' || emailValid === 'true') clauses.push('l.email_valid IS TRUE');
+  if (emailValid === 'invalid' || emailValid === 'false') clauses.push('l.email_valid IS FALSE');
+  if (emailValid === 'pending') {
+    clauses.push("l.email IS NOT NULL AND l.email <> '' AND l.email_valid IS NULL");
+  }
 
   const capturedFrom = text(query.capturedFrom, 40);
   if (capturedFrom) {

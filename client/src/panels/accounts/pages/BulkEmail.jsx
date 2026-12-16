@@ -985,7 +985,7 @@ mediaFiles.forEach((m) => form.append('attachments', m.file));
               </span>
               {source === 'extractor' && !loading && (
                 <span className="be-recipient-hint">
-                  Only extractor leads with a valid email appear here; duplicate emails count once.
+                  Only extractor leads whose email passed SMTP verification appear here. Use Validate emails in Extractor if empty; duplicate emails count once.
                 </span>
               )}
             </div>

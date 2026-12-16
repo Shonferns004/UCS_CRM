@@ -76,6 +76,17 @@ function dateToDdmmyyyy(date) {
   return `${pad2(date.getDate())}/${pad2(date.getMonth() + 1)}/${date.getFullYear()}`;
 }
 
+const EMAIL_CHECK_REASONS = {
+  smtp_ok: "Mail server accepted this mailbox.",
+  invalid_syntax: "Invalid email format.",
+  disposable_domain: "Disposable email domain.",
+  no_mail_server: "Domain has no mail server (MX record).",
+  mailbox_rejected: "Mailbox does not exist on the mail server.",
+  mailbox_temp_rejected: "Mail server temporarily rejected the address.",
+  mail_server_unreachable: "Mail server did not answer — sending would bounce.",
+  validation_error: "Address could not be verified.",
+};
+
 const FILTER_LABELS = {
   q: "Search",
   category: "Category",
@@ -84,6 +95,7 @@ const FILTER_LABELS = {
   folderId: "Folder",
   hasPhone: "Has phone",
   hasEmail: "Has email",
+  emailValid: "Email check",
   capturedFrom: "From",
   capturedTo: "To",
 };
@@ -121,6 +133,7 @@ const EMPTY_FILTERS = {
   folderId: "",
   hasPhone: "",
   hasEmail: "",
+  emailValid: "",
   capturedFrom: "",
   capturedTo: "",
 };
@@ -143,6 +156,7 @@ export default function Extractor() {
   const [statusInfo, setStatusInfo] = useState(null);
   const [extensionOnline, setExtensionOnline] = useState(null);
   const [emailFinder, setEmailFinder] = useState(null);
+  const [emailValidation, setEmailValidation] = useState(null);
   const [exporting, setExporting] = useState("");
   const [downloading, setDownloading] = useState(false);
 
@@ -216,6 +230,15 @@ export default function Extractor() {
     }
   }, []);
 
+  const loadEmailValidation = useCallback(async () => {
+    try {
+      const data = await apiGet("/accounts/extractor/emails/validate/status");
+      setEmailValidation(data);
+    } catch {
+      // Validation is optional; a status failure must not block the page.
+    }
+  }, []);
+
   const loadStatus = useCallback(async () => {
     try {
       const data = await apiGet("/accounts/extractor/status");
@@ -263,9 +286,13 @@ export default function Extractor() {
 
   useEffect(() => {
     loadEmailStatus();
-    const timer = setInterval(loadEmailStatus, 15000);
+    loadEmailValidation();
+    const timer = setInterval(() => {
+      loadEmailStatus();
+      loadEmailValidation();
+    }, 15000);
     return () => clearInterval(timer);
-  }, [loadEmailStatus]);
+  }, [loadEmailStatus, loadEmailValidation]);
 
   useEffect(() => {
     if (!emailFinder?.running) return undefined;
@@ -290,6 +317,29 @@ export default function Extractor() {
     }, 4000);
     return () => clearInterval(timer);
   }, [emailFinder?.running, loadCategories, loadLeads, loadStats]);
+
+  useEffect(() => {
+    if (!emailValidation?.running) return undefined;
+    const timer = setInterval(async () => {
+      try {
+        const data = await apiGet("/accounts/extractor/emails/validate/status");
+        setEmailValidation(data);
+        if (!data?.running) {
+          const run = data?.lastRun;
+          setNotice(
+            run
+              ? `Email validation finished: ${run.valid ?? 0} valid, ${run.invalid ?? 0} invalid.`
+              : "Email validation finished.",
+          );
+          loadLeads();
+          loadStats();
+        }
+      } catch {
+        // Next poll retries.
+      }
+    }, 3000);
+    return () => clearInterval(timer);
+  }, [emailValidation?.running, loadLeads, loadStats]);
 
   const applyFilter = (key, value) => {
     setFilters((f) => ({ ...f, [key]: value }));
@@ -416,6 +466,30 @@ export default function Extractor() {
     }
   };
 
+  const startEmailValidation = async () => {
+    setError("");
+    setNotice("");
+    try {
+      const data = await apiPost("/accounts/extractor/emails/validate", { limit: 500 });
+      if (data?.started) {
+        setNotice(`Validating ${data.queued} email${data.queued === 1 ? "" : "s"} in the background…`);
+      } else {
+        setNotice(data?.message || "No unchecked emails to validate.");
+      }
+      await loadEmailValidation();
+    } catch (e) {
+      setError(e?.message || "Could not start email validation.");
+    }
+  };
+
+  const emailCheckLabel = (lead) => {
+    if (!lead.email) return "";
+    const title = EMAIL_CHECK_REASONS[lead.emailValidationReason] || lead.emailValidationReason || undefined;
+    if (lead.emailValid === true) return { text: "Valid", tone: "is-valid", title };
+    if (lead.emailValid === false) return { text: "Invalid", tone: "is-invalid", title };
+    return { text: "Unchecked", tone: "is-pending", title };
+  };
+
   const pageCount = Math.max(1, Math.ceil(total / pageSize));
   const activeFilterCount = useMemo(
     () => Object.values(appliedFilters).filter((v) => v !== "").length,
@@ -453,7 +527,7 @@ export default function Extractor() {
             <ExtractorKpi
               label="Total Captures"
               value={stats?.total ?? "—"}
-              hint={`${(stats?.withEmail ?? 0).toLocaleString()} with email`}
+              hint="All captured businesses"
               badge="All time"
               badgeTone="purple"
               icon={
@@ -473,6 +547,23 @@ export default function Extractor() {
               icon={
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.3 1.7.6 2.5a2 2 0 0 1-.5 2.1L8 9.5a16 16 0 0 0 6 6l1.2-1.2a2 2 0 0 1 2.1-.5c.8.3 1.6.5 2.5.6a2 2 0 0 1 1.7 2z" />
+                </svg>
+              }
+            />
+            <ExtractorKpi
+              label="Emails Found"
+              value={stats?.withEmail ?? "—"}
+              hint={
+                emailValidation?.counts
+                  ? `${emailValidation.counts.valid ?? 0} valid · ${emailValidation.counts.invalid ?? 0} invalid`
+                  : "Email addresses on file"
+              }
+              badge="Email"
+              badgeTone="purple"
+              icon={
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <rect x="3" y="5" width="18" height="14" rx="2" />
+                  <path d="M3 7l9 6 9-6" />
                 </svg>
               }
             />
@@ -571,6 +662,17 @@ export default function Extractor() {
                 <button
                   type="button"
                   className="btn btn-outline"
+                  onClick={startEmailValidation}
+                  disabled={emailValidation?.running || loading}
+                  title="Check email syntax, MX record and SMTP mailbox acceptance — unverified emails are never sent"
+                >
+                  {emailValidation?.running
+                    ? `Validating… ${emailValidation?.lastRun?.processed ?? 0}/${emailValidation?.lastRun?.queued ?? 0}`
+                    : "Validate emails"}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-outline"
                   onClick={() => exportCsv("whatsapp")}
                   disabled={exporting !== "" || total === 0}
                   title="WhatsApp-ready CSV for the current filters"
@@ -651,6 +753,19 @@ export default function Extractor() {
                   onChange={(e) => applyFilter("hasEmail", e.target.checked ? "true" : "")}
                 />
                 Has email
+              </label>
+
+              <label className="extractor-field">
+                <span>Email check</span>
+                <select
+                  value={filters.emailValid}
+                  onChange={(e) => applyFilter("emailValid", e.target.value)}
+                >
+                  <option value="">Any</option>
+                  <option value="valid">Valid</option>
+                  <option value="invalid">Invalid</option>
+                  <option value="pending">Unchecked</option>
+                </select>
               </label>
 
               <label className="extractor-field extractor-date">
@@ -753,7 +868,9 @@ export default function Extractor() {
                   </tr>
                 </thead>
                 <tbody>
-                  {leads.map((lead) => (
+                  {leads.map((lead) => {
+                    const emailCheck = emailCheckLabel(lead);
+                    return (
                     <tr key={lead.id}>
                       <td>
                         <div className="extractor-business-name">{lead.displayName}</div>
@@ -766,14 +883,25 @@ export default function Extractor() {
                       <td className="extractor-phone">{lead.phoneE164 || lead.phoneRaw || "—"}</td>
                       <td className="extractor-email">
                         {lead.email ? (
-                          <a href={`mailto:${lead.email}`} title={lead.email}>{lead.email}</a>
+                          <>
+                            <a href={`mailto:${lead.email}`} title={lead.email}>{lead.email}</a>
+                            {emailCheck && (
+                              <span
+                                className={`extractor-email-tag ${emailCheck.tone}`}
+                                title={emailCheck.title}
+                              >
+                                {emailCheck.text}
+                              </span>
+                            )}
+                          </>
                         ) : "—"}
                       </td>
                       <td>{lead.categoryLabel || lead.category || "—"}</td>
                       <td className="extractor-muted-cell">{fmtDate(lead.capturedAt)}</td>
                       <td><StatusChip status={lead.leadStatus} /></td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

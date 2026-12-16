@@ -1,7 +1,7 @@
 "use strict";
 (() => {
   // src/autorun.ts
-  var AUTO_MAX_JOBS = 100;
+  var AUTO_MAX_JOBS = 1e5;
   var AUTO_MAX_SCROLLS = 60;
   var AUTO_MIN_SCROLLS = 0;
   var AUTO_MIN_GAP_MS = 4e3;
@@ -549,6 +549,7 @@
       activeTab: source.activeTab === true,
       targetPhones: clampNumber(source.targetPhones, 0, 1e4, 0),
       targetEmails: clampNumber(source.targetEmails, 0, 1e4, 0),
+      ultimateScroll: source.ultimateScroll === true,
       aiGenerate: source.aiGenerate === true,
       aiBatchSize: clampNumber(source.aiBatchSize, 1, 10, 5),
       autoResume: source.autoResume !== false
@@ -985,14 +986,23 @@
           broadcastAutoRun();
         }
         let emptyScrolls = 0;
-        for (let step = 0; step < state.settings.scrollSteps; step += 1) {
+        const hasTarget = state.settings.targetPhones > 0 || state.settings.targetEmails > 0;
+        const ultimate = state.settings.ultimateScroll && hasTarget;
+        const maxScrolls = ultimate ? 1e5 : state.settings.scrollSteps;
+        for (let step = 0; step < maxScrolls; step += 1) {
           const scrolled = await scrollTab(tabId);
           if (cancelled(token)) throw new AutoCancelled();
           emptyScrolls = scrolled ? 0 : emptyScrolls + 1;
-          state.message = `Scrolling ${job.label} (${step + 1}/${state.settings.scrollSteps})\u2026`;
+          state.message = ultimate ? `Ultimate scroll \xB7 ${job.label} (${step + 1})\u2026` : `Scrolling ${job.label} (${step + 1}/${maxScrolls})\u2026`;
           broadcastAutoRun();
           await autoSleep(AUTO_SCROLL_PAUSE_MS);
           if (cancelled(token)) throw new AutoCancelled();
+          const live = sessions.get(tabId);
+          const livePhones = totalPhones + (live?.withPhone ?? 0);
+          const liveEmails = totalEmails + (live?.withEmail ?? 0);
+          if (state.settings.targetPhones > 0 && livePhones >= state.settings.targetPhones || state.settings.targetEmails > 0 && liveEmails >= state.settings.targetEmails) {
+            break;
+          }
           if (mapsDeep && mapsPlaces.size < AUTO_MAPS_DETAIL_MAX) {
             rememberPlaces(await collectMapsLinks(tabId, 60));
           }

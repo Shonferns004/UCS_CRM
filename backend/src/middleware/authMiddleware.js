@@ -134,7 +134,7 @@ export const requireWhatsAppAdmin = async (req, res, next) => {
 
 // Staff-side roles that keep access to the WhatsApp admin routes exactly as
 // before this guard existed.
-const WA_STAFF_ROLES = new Set(['super_admin', 'accounts', 'master']);
+const WA_STAFF_ROLES = new Set(['super_admin', 'accounts', 'master', 'social', 'digital']);
 
 export const authenticateAdmin = authenticateRole('master', 'super_admin');
 export const authenticateWorker = authenticateRole('worker', 'fro');

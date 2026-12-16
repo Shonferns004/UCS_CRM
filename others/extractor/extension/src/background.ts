@@ -624,6 +624,7 @@ function normalizeSettings(raw: unknown): AutoRunSettings {
     activeTab: source.activeTab === true,
     targetPhones: clampNumber(source.targetPhones, 0, 10_000, 0),
     targetEmails: clampNumber(source.targetEmails, 0, 10_000, 0),
+    ultimateScroll: source.ultimateScroll === true,
     aiGenerate: source.aiGenerate === true,
     aiBatchSize: clampNumber(source.aiBatchSize, 1, 10, 5),
     autoResume: source.autoResume !== false
@@ -1236,16 +1237,31 @@ async function runAutoLoop(token: number): Promise<void> {
       }
 
       let emptyScrolls = 0;
-      for (let step = 0; step < state.settings.scrollSteps; step += 1) {
+      const hasTarget = state.settings.targetPhones > 0 || state.settings.targetEmails > 0;
+      const ultimate = state.settings.ultimateScroll && hasTarget;
+      const maxScrolls = ultimate ? 100000 : state.settings.scrollSteps;
+      for (let step = 0; step < maxScrolls; step += 1) {
         const scrolled = await scrollTab(tabId);
         if (cancelled(token)) throw new AutoCancelled();
 
         emptyScrolls = scrolled ? 0 : emptyScrolls + 1;
-        state.message = `Scrolling ${job.label} (${step + 1}/${state.settings.scrollSteps})…`;
+        state.message = ultimate
+          ? `Ultimate scroll · ${job.label} (${step + 1})…`
+          : `Scrolling ${job.label} (${step + 1}/${maxScrolls})…`;
         broadcastAutoRun();
 
         await autoSleep(AUTO_SCROLL_PAUSE_MS);
         if (cancelled(token)) throw new AutoCancelled();
+
+        const live = sessions.get(tabId);
+        const livePhones = totalPhones + (live?.withPhone ?? 0);
+        const liveEmails = totalEmails + (live?.withEmail ?? 0);
+        if (
+          (state.settings.targetPhones > 0 && livePhones >= state.settings.targetPhones) ||
+          (state.settings.targetEmails > 0 && liveEmails >= state.settings.targetEmails)
+        ) {
+          break;
+        }
 
         if (mapsDeep && mapsPlaces.size < AUTO_MAPS_DETAIL_MAX) {
           rememberPlaces(await collectMapsLinks(tabId, 60));

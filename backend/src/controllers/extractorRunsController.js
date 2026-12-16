@@ -35,6 +35,7 @@ function normaliseSettings(raw) {
     activeTab: source.activeTab === true,
     targetPhones: clampInt(source.targetPhones, 0, 0, 10000),
     targetEmails: clampInt(source.targetEmails, 0, 0, 10000),
+    ultimateScroll: source.ultimateScroll === true,
     aiGenerate: source.aiGenerate === true,
     aiBatchSize: clampInt(source.aiBatchSize, 5, 1, 10),
     autoResume: source.autoResume !== false,
@@ -179,18 +180,22 @@ export const createRun = async (req, res) => {
       ],
     );
 
-    const values = [];
-    const placeholders = [];
-    let i = 1;
-    parsed.jobs.forEach((job, position) => {
-      placeholders.push(`($${i++}, $${i++}, $${i++}, $${i++}, $${i++}, 'pending')`);
-      values.push(id, position, job.site, job.label, job.url);
-    });
-    await client.query(
-      `INSERT INTO extractor_capture_run_jobs (run_id, position, site, label, url, status)
-       VALUES ${placeholders.join(', ')}`,
-      values,
-    );
+    const chunkSize = 1000;
+    for (let start = 0; start < parsed.jobs.length; start += chunkSize) {
+      const chunk = parsed.jobs.slice(start, start + chunkSize);
+      const values = [];
+      const placeholders = [];
+      let i = 1;
+      chunk.forEach((job, offset) => {
+        placeholders.push(`($${i++}, $${i++}, $${i++}, $${i++}, $${i++}, 'pending')`);
+        values.push(id, start + offset, job.site, job.label, job.url);
+      });
+      await client.query(
+        `INSERT INTO extractor_capture_run_jobs (run_id, position, site, label, url, status)
+         VALUES ${placeholders.join(', ')}`,
+        values,
+      );
+    }
     await client.query('COMMIT');
   } catch (err) {
     try { await client.query('ROLLBACK'); } catch { /* dead connection */ }
@@ -409,7 +414,7 @@ export const updateProgress = async (req, res) => {
     return res.json({ cancel: true, status: run.status });
   }
 
-  const rawJobs = Array.isArray(req.body?.jobs) ? req.body.jobs.slice(0, 80) : [];
+  const rawJobs = Array.isArray(req.body?.jobs) ? req.body.jobs.slice(0, 1000) : [];
   const jobs = rawJobs.map((job) => ({
     position: clampInt(job?.position, -1, 0, 79),
     status: ['pending', 'running', 'done', 'failed'].includes(job?.status) ? job.status : 'pending',

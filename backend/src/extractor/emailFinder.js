@@ -1,4 +1,5 @@
 import db from '../config/db.js';
+import { validateEmailValue } from './emailValidator.js';
 
 /**
  * Website email finder for captured leads.
@@ -45,6 +46,7 @@ const BLOCKED_TLDS = /\.(png|jpg|jpeg|gif|webp|svg|css|js|ico|woff2?|ttf|eot)$/i
 let running = false;
 let lastRun = null;
 let autoTimer = null;
+let autoDraining = false;
 
 function normalizeWebsite(value) {
   const raw = String(value || '').trim();
@@ -204,7 +206,11 @@ async function findEmailForLead(lead) {
   }
 
   const best = chooseBest(candidates, website.hostname);
-  if (best) return { status: 'found', email: best.email, reason: `Found on ${best.source}` };
+  if (best) {
+    const check = await validateEmailValue(best.email);
+    if (check.valid) return { status: 'found', email: best.email, reason: `Found on ${best.source}` };
+    return { status: 'not_found', reason: `Candidate email was invalid (${check.reason}).` };
+  }
   return {
     status: 'not_found',
     reason: errors.length ? `No email found. ${errors[0]}` : 'No public email on the website pages checked.',
@@ -221,6 +227,9 @@ async function markLead(leadId, result) {
               email_checked_at = $3,
               email_attempts = COALESCE(email_attempts, 0) + 1,
               email_reason = $4,
+              email_valid = TRUE,
+              email_validated_at = NOW(),
+              email_validation_reason = 'smtp_ok',
               updated_at = NOW()
         WHERE id = $1 AND workspace_id = $5`,
       [leadId, result.email, now, result.reason, WORKSPACE],
@@ -325,13 +334,33 @@ export async function startEmailFinder({ limit = 25, scope = 'pending' } = {}) {
  * for emails on the newly captured websites. Debounced so a 50-row batch or a
  * multi-page run does not launch several finders at once.
  */
-export function scheduleEmailFinder({ delayMs = 6000, limit = 15 } = {}) {
+export function scheduleEmailFinder({ delayMs = 6000 } = {}) {
   if (autoTimer) clearTimeout(autoTimer);
   autoTimer = setTimeout(() => {
     autoTimer = null;
-    void startEmailFinder({ limit, scope: 'pending' }).catch((error) => {
-      console.error('extractor auto email finder:', error?.message || error);
-    });
+    if (autoDraining) return;
+    autoDraining = true;
+    void (async () => {
+      try {
+        // Keep draining in small batches until every pending website lead has
+        // been attempted, so no manual "Find emails" button is needed.
+        while (true) {
+          const res = await startEmailFinder({ limit: 25, scope: 'pending' });
+          if (!res.started) {
+            if (res.running) {
+              await new Promise((resolve) => setTimeout(resolve, 3000));
+              continue;
+            }
+            break;
+          }
+          while (running) await new Promise((resolve) => setTimeout(resolve, 1500));
+        }
+      } catch (error) {
+        console.error('extractor auto email finder:', error?.message || error);
+      } finally {
+        autoDraining = false;
+      }
+    })();
   }, Math.max(1000, delayMs));
   if (typeof autoTimer.unref === 'function') autoTimer.unref();
 }

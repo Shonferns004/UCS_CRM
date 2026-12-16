@@ -45,6 +45,8 @@ export interface AutoRunSettings {
   targetPhones: number;
   /** Stop the run once this many captured rows also carry an email (0 = no target). */
   targetEmails: number;
+  /** Keep scrolling until the phone/email target is reached or the page ends. */
+  ultimateScroll: boolean;
   /** When true, ask the backend AI for new search queries when the queue empties or target not met. */
   aiGenerate: boolean;
   /** How many new queries to request per AI batch. */
@@ -69,7 +71,7 @@ export interface AutoRunState {
   folderId?: string | null;
 }
 
-export const AUTO_MAX_JOBS = 100;
+export const AUTO_MAX_JOBS = 100000;
 export const AUTO_MAX_SCROLLS = 60;
 export const AUTO_MIN_SCROLLS = 0;
 export const AUTO_MIN_GAP_MS = 4000;
