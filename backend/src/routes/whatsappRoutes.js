@@ -10,6 +10,7 @@ import {
   listTemplates,
   sendBulkTemplate,
   listBulkRecipientStatuses,
+  listFailedBulkRecipients,
   getAccountHealth,
   listCampaigns,
   getCampaign,
@@ -54,6 +55,7 @@ router.get('/templates', authenticateRole('accounts', 'super_admin', 'admin', 's
 router.post('/send-bulk-template', whatsappUser, sendBulkTemplate);
 router.post('/validate-contacts', authenticateRole('accounts', 'super_admin', 'admin', 'master', 'user', 'fro', 'agent', 'social', 'digital'), validateWhatsAppContacts);
 router.get('/bulk/statuses', whatsappUser, listBulkRecipientStatuses);
+router.get('/bulk/failed-recipients', whatsappUser, listFailedBulkRecipients);
 
 // Recipient pickers for the "Station / Donor" mode of Bulk send.
 router.get('/bulk/stations', whatsappUser, getStations);

@@ -108,13 +108,22 @@ async function resolveSenderForCampaign(campaign) {
  * Leads captured by Accounts > Extractor. Only rows with a real email are
  * useful here; the extractor stores email when the page exposed one.
  */
-async function fetchExtractorSource(search, limit) {
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+async function fetchExtractorSource(search, limit, folderId) {
   const q = cleanSearch(search);
   const params = [];
   let where = `email IS NOT NULL AND email <> ''
     AND email ~* '^[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}$'
     AND email_valid IS TRUE
     AND COALESCE(lead_status, 'new') <> 'invalid'`;
+  const folder = String(folderId || '').trim();
+  if (folder === 'none') {
+    where += ' AND folder_id IS NULL';
+  } else if (folder && UUID_RE.test(folder)) {
+    params.push(folder);
+    where += ` AND folder_id = $${params.length}`;
+  }
   if (q) {
     params.push(`%${q}%`);
     where += ` AND (
@@ -155,11 +164,11 @@ async function fetchSource(source, search, limit) {
   return rows.map((r) => ({ email: r.email, name: r.name }));
 }
 
-export async function listBulkEmailRecipients({ source, search = '', limit = 1000 } = {}) {
+export async function listBulkEmailRecipients({ source, search = '', limit = 1000, folderId = '' } = {}) {
   const max = Math.min(5000, Math.max(1, Number(limit) || 1000));
   const rows = [];
   if (source === 'extractor') {
-    rows.push(...(await fetchExtractorSource(search, max)));
+    rows.push(...(await fetchExtractorSource(search, max, folderId)));
   } else if (source === 'all') {
     const [donors, beneficiaries] = await Promise.all([
       fetchSource('donors', search, max),
@@ -172,7 +181,30 @@ export async function listBulkEmailRecipients({ source, search = '', limit = 100
   const recipients = normalizeRecipients(rows);
   const unsubscribed = await getUnsubscribedSet();
   const allowed = recipients.filter((recipient) => !unsubscribed.has(recipient.email));
-  return { recipients: allowed, total: allowed.length, skipped: recipients.length - allowed.length };
+  let sentSet = new Set();
+  try {
+    const { rows: sentRows } = await db._pool.query(
+      `SELECT DISTINCT lower(r->>'email') AS email
+         FROM bulk_email_logs c
+         CROSS JOIN LATERAL jsonb_array_elements(c.recipients) r
+        WHERE lower(COALESCE(r->>'ok', '')) = 'true'`,
+    );
+    sentSet = new Set(sentRows.map((row) => row.email));
+  } catch {
+    sentSet = new Set();
+  }
+  const withStatus = allowed.map((recipient) => ({
+    ...recipient,
+    sent: sentSet.has(recipient.email),
+  }));
+  const sentCount = withStatus.filter((recipient) => recipient.sent).length;
+  return {
+    recipients: withStatus,
+    total: withStatus.length,
+    sent: sentCount,
+    unsent: withStatus.length - sentCount,
+    skipped: recipients.length - allowed.length,
+  };
 }
 
 function textToHtml(text) {
@@ -247,9 +279,28 @@ async function finishCampaign(id, recipients, status, lastError = null) {
  * happens in the background via runBulkEmailCampaign().
  */
 export async function createBulkEmailCampaign({ subject, text, html, source, recipients, attachments, createdBy, senderId } = {}) {
-  const requested = normalizeRecipients(recipients);
+  let requested = normalizeRecipients(recipients);
   if (!requested.length) throw new Error('No valid recipients selected');
   if (!String(subject || '').trim()) throw new Error('Subject is required');
+
+  // Extractor campaigns only send to emails that passed SMTP verification, even
+  // if an older client or stale list handed over an unverified address.
+  if (source === 'extractor') {
+    const emails = requested.map((recipient) => recipient.email);
+    const { rows: validRows } = await db._pool.query(
+      `SELECT DISTINCT lower(email) AS email
+         FROM extractor_leads
+        WHERE workspace_id = 'default'
+          AND email IS NOT NULL AND email <> ''
+          AND email_valid IS TRUE
+          AND COALESCE(lead_status, 'new') <> 'invalid'
+          AND lower(email) = ANY($1::text[])`,
+      [emails],
+    );
+    const validSet = new Set(validRows.map((row) => row.email));
+    requested = requested.filter((recipient) => validSet.has(recipient.email));
+    if (!requested.length) throw new Error('No SMTP-valid extractor emails selected');
+  }
 
   // Fail before creating the campaign row: a queued campaign must always have a
   // usable sender, otherwise Resume would keep failing.
@@ -672,7 +723,7 @@ export async function listBulkEmailReplies({ search = '', limit = 500 } = {}) {
 
 export async function listBulkEmailTemplates() {
   const { rows } = await db._pool.query(
-    `SELECT t.id, t.name, t.subject, t.body, t.created_by, t.created_at, t.updated_at,
+    `SELECT t.id, t.name, t.subject, t.body, t.created_by, t.created_at, t.updated_at, t.company_id,
             t.attachment_name, t.attachment_type,
             (t.attachment_data IS NOT NULL) AS has_attachment,
             (SELECT COUNT(*)::int FROM bulk_email_attachments a WHERE a.owner_type = 'template' AND a.owner_id = t.id) AS attachment_count,
@@ -691,7 +742,7 @@ export async function listBulkEmailTemplates() {
 
 export async function getBulkEmailTemplate(id) {
   const { rows } = await db._pool.query(
-    `SELECT t.id, t.name, t.subject, t.body, t.design, t.html, t.created_by, t.created_at, t.updated_at,
+    `SELECT t.id, t.name, t.subject, t.body, t.design, t.html, t.created_by, t.created_at, t.updated_at, t.company_id,
             t.attachment_name, t.attachment_type,
             (t.attachment_data IS NOT NULL) AS has_attachment,
             (SELECT COUNT(*)::int FROM bulk_email_attachments a WHERE a.owner_type = 'template' AND a.owner_id = t.id) AS attachment_count,
@@ -761,12 +812,17 @@ export async function getBulkEmailTemplateAttachment(id, attachmentId = null) {
   return { filename: row.filename || 'attachment', contentType: row.content_type || 'application/octet-stream', content: row.data };
 }
 
-export async function createBulkEmailTemplate({ name, subject, body, createdBy, attachments, design, html } = {}) {
+function normalizeCompanyId(value) {
+  const s = String(value || '').trim();
+  return s && UUID_RE.test(s) ? s : null;
+}
+
+export async function createBulkEmailTemplate({ name, subject, body, createdBy, attachments, design, html, company_id } = {}) {
   const { rows } = await db._pool.query(
     `INSERT INTO bulk_email_templates
-       (name, subject, body, created_by, design, html)
-     VALUES ($1, $2, $3, $4, $5::jsonb, $6)
-     RETURNING id, name, subject, body, created_by, created_at, updated_at,
+       (name, subject, body, created_by, design, html, company_id)
+     VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7::uuid)
+     RETURNING id, name, subject, body, created_by, created_at, updated_at, company_id,
                (design IS NOT NULL) AS has_design,
                (html IS NOT NULL) AS has_html`,
     [
@@ -776,6 +832,7 @@ export async function createBulkEmailTemplate({ name, subject, body, createdBy, 
       createdBy || null,
       design ? JSON.stringify(design) : null,
       html || null,
+      normalizeCompanyId(company_id),
     ],
   );
   const templateId = rows[0].id;
@@ -794,9 +851,12 @@ export async function createBulkEmailTemplate({ name, subject, body, createdBy, 
   return full || rows[0];
 }
 
-export async function updateBulkEmailTemplate(id, { name, subject, body, attachments, removeAttachments, design, html } = {}) {
+export async function updateBulkEmailTemplate(id, { name, subject, body, attachments, removeAttachments, design, html, company_id } = {}) {
   const sets = ['name = $2', 'subject = $3', 'body = $4', 'updated_at = NOW()'];
   const params = [id, name, subject, body];
+  if (company_id !== undefined) {
+    sets.push(`company_id = $${params.push(normalizeCompanyId(company_id))}::uuid`);
+  }
   if (design !== undefined) {
     const value = design ? JSON.stringify(design) : null;
     sets.push(`design = $${params.push(value)}::jsonb`);

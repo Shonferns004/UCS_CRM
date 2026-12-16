@@ -23,13 +23,20 @@ function normalizeRow(row) {
     smtp_host: String(row.smtp_host || '').trim() || 'smtp.gmail.com',
     smtp_port: Number(row.smtp_port) || 465,
     is_active: row.is_active !== false,
+    company_id: row.company_id || null,
   };
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function normalizeCompanyId(value) {
+  const s = String(value || '').trim();
+  return s && UUID_RE.test(s) ? s : null;
 }
 
 export async function listSenders({ activeOnly = false } = {}) {
   try {
     const { rows } = await db._pool.query(
-      `SELECT id, display_name, email, app_password, smtp_host, smtp_port, is_active, created_at, updated_at
+      `SELECT id, display_name, email, app_password, smtp_host, smtp_port, is_active, company_id, created_at, updated_at
          FROM bulk_email_senders
         ${activeOnly ? 'WHERE is_active = TRUE' : ''}
         ORDER BY created_at ASC, id ASC`,
@@ -78,7 +85,7 @@ export async function getSenderByEmail(email) {
   }
 }
 
-export async function createSender({ display_name, email, app_password, smtp_host, smtp_port } = {}) {
+export async function createSender({ display_name, email, app_password, smtp_host, smtp_port, company_id } = {}) {
   const normalizedEmail = normalizeSenderEmail(email);
   if (!normalizedEmail) throw new Error('Email address is required');
   if (!isValidSenderEmail(normalizedEmail)) throw new Error('Enter a valid email address');
@@ -89,8 +96,8 @@ export async function createSender({ display_name, email, app_password, smtp_hos
 
   try {
     const { rows } = await db._pool.query(
-      `INSERT INTO bulk_email_senders (display_name, email, app_password, smtp_host, smtp_port)
-       VALUES ($1, $2, $3, $4, $5)
+      `INSERT INTO bulk_email_senders (display_name, email, app_password, smtp_host, smtp_port, company_id)
+       VALUES ($1, $2, $3, $4, $5, $6)
        RETURNING *`,
       [
         String(display_name || '').trim() || null,
@@ -98,6 +105,7 @@ export async function createSender({ display_name, email, app_password, smtp_hos
         password,
         host,
         port,
+        normalizeCompanyId(company_id),
       ],
     );
     return normalizeRow(rows[0]);
@@ -150,6 +158,9 @@ export async function updateSender(id, updates = {}) {
   }
   if (updates.is_active !== undefined) {
     push('is_active', updates.is_active !== false);
+  }
+  if (updates.company_id !== undefined) {
+    push('company_id', normalizeCompanyId(updates.company_id));
   }
 
   if (!fields.length) throw new Error('No fields to update');

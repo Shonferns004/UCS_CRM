@@ -202,8 +202,10 @@
       const stored = await chrome.storage.local.get(["apiBaseUrl", "token"]);
       const baseValue = stored["apiBaseUrl"];
       const tokenValue = stored["token"];
-      apiBaseUrl = typeof baseValue === "string" && baseValue.trim().length > 0 ? baseValue.replace(/\/+$/, "") : DEFAULT_API_BASE;
-      authToken = typeof tokenValue === "string" && tokenValue.trim().length > 0 ? tokenValue.trim() : DEFAULT_TOKEN;
+      const injectedBase = typeof INJECTED_CONFIG.apiBase === "string" && INJECTED_CONFIG.apiBase.trim().length > 0;
+      const injectedToken = typeof INJECTED_CONFIG.token === "string" && INJECTED_CONFIG.token.trim().length > 0;
+      apiBaseUrl = injectedBase ? DEFAULT_API_BASE : typeof baseValue === "string" && baseValue.trim().length > 0 ? baseValue.replace(/\/+$/, "") : DEFAULT_API_BASE;
+      authToken = injectedToken ? DEFAULT_TOKEN : typeof tokenValue === "string" && tokenValue.trim().length > 0 ? tokenValue.trim() : DEFAULT_TOKEN;
     } catch {
       apiBaseUrl = DEFAULT_API_BASE;
       authToken = DEFAULT_TOKEN;
@@ -856,17 +858,37 @@
     if (session) mergeMapsDetails(session, details);
     return { links: places.length, visited, found, panelOpened };
   }
-  async function fetchAiSuggestions(region, exclude, count) {
+  async function fetchAiSuggestions(region, exclude, count, seeds = [], regions = []) {
     try {
-      const response = await fetch(`${apiBaseUrl}/api/ai/suggest-searches`, {
+      const headers = { "Content-Type": "application/json" };
+      if (authToken) headers.Authorization = `Bearer ${authToken}`;
+      const response = await fetch(`${apiBaseUrl}/api/accounts/extractor/ai/suggest-searches`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ region, count, exclude })
+        headers,
+        body: JSON.stringify({ region, regions, seeds, count, exclude })
       }).then((r) => r.json().catch(() => ({})));
       if (Array.isArray(response.queries)) return response.queries;
     } catch {
     }
     return [];
+  }
+  async function fetchValidTargetProgress(since) {
+    try {
+      const headers = {};
+      if (authToken) headers.Authorization = `Bearer ${authToken}`;
+      const response = await fetch(
+        `${apiBaseUrl}/api/accounts/extractor/target-progress?since=${encodeURIComponent(since)}`,
+        { headers, signal: AbortSignal.timeout(15e3) }
+      );
+      if (!response.ok) return null;
+      const data = await response.json();
+      return {
+        validEmails: Number(data.validEmails) || 0,
+        validPhones: Number(data.validPhones) || 0
+      };
+    } catch {
+      return null;
+    }
   }
   async function runAutoLoop(token) {
     const state = autoState;
@@ -877,7 +899,7 @@
     startKeepAlive();
     await persistAutoRun();
     broadcastAutoRun();
-    const usedQueries = new Set(state.jobs.map((j) => j.label));
+    const usedQueries = new Set(state.jobs.map((j) => j.label.toLowerCase()));
     let totalPhones = state.jobs.reduce((t, j) => t + (j.phones || 0), 0);
     let totalEmails = state.jobs.reduce((t, j) => t + (j.emails || 0), 0);
     const aiRegions = [
@@ -885,45 +907,90 @@
         state.jobs.map((job) => job.label.includes("\xB7") ? job.label.split("\xB7").pop()?.trim() ?? "" : "").filter((region) => region.length > 0)
       )
     ];
+    const initialSeeds = [
+      ...new Set(
+        state.jobs.map((job) => (job.label.includes("\xB7") ? job.label.split("\xB7")[0] : job.label).trim()).filter((seed) => seed.length > 0)
+      )
+    ].slice(0, 8);
+    const targetSince = state.startedAt || (/* @__PURE__ */ new Date()).toISOString();
+    const targetsActive = state.settings.targetPhones > 0 || state.settings.targetEmails > 0;
+    const readTargetCounts = async () => {
+      if (!targetsActive) return { phones: totalPhones, emails: totalEmails };
+      const progress = await fetchValidTargetProgress(targetSince);
+      return progress ? { phones: progress.validPhones, emails: progress.validEmails } : { phones: totalPhones, emails: totalEmails };
+    };
     while (true) {
       if (cancelled(token)) return;
-      if (state.settings.targetPhones > 0 && totalPhones >= state.settings.targetPhones) {
-        break;
-      }
-      if (state.settings.targetEmails > 0 && totalEmails >= state.settings.targetEmails) {
-        break;
-      }
-      if (state.index >= state.jobs.length) {
-        if (state.settings.aiGenerate && state.jobs.length < AUTO_MAX_JOBS) {
-          state.message = "Asking AI for more searches\u2026";
-          broadcastAutoRun();
-          const region = aiRegions.join(", ");
-          const newQueries = await fetchAiSuggestions(
-            region,
-            [...usedQueries],
-            state.settings.aiBatchSize
-          );
-          if (cancelled(token)) return;
-          if (newQueries.length === 0) break;
-          const site = state.jobs[0]?.site ?? "google_maps";
-          let added = 0;
-          for (const q of newQueries) {
-            const room = AUTO_MAX_JOBS - state.jobs.length;
-            if (room <= 0) break;
-            const parsed = parseJobLines(q, site, region);
-            for (const job2 of parsed.jobs.slice(0, room)) {
-              state.jobs.push(job2);
-              usedQueries.add(job2.label);
-              added += 1;
-            }
-          }
-          await persistAutoRun();
-          broadcastAutoRun();
-          if (added === 0) break;
-          if (state.index >= state.jobs.length) break;
-        } else {
+      if (targetsActive) {
+        const counts = await readTargetCounts();
+        if (state.settings.targetPhones > 0 && counts.phones >= state.settings.targetPhones) {
           break;
         }
+        if (state.settings.targetEmails > 0 && counts.emails >= state.settings.targetEmails) {
+          break;
+        }
+      }
+      if (state.index >= state.jobs.length) {
+        const shouldGenerate = state.settings.aiGenerate || targetsActive;
+        if (!shouldGenerate || state.jobs.length >= AUTO_MAX_JOBS) break;
+        if (targetsActive) {
+          state.message = "Checking valid emails and numbers so far\u2026";
+          broadcastAutoRun();
+          let targetReached = false;
+          for (let attempt = 0; attempt < 3; attempt += 1) {
+            await autoSleep(4e3);
+            if (cancelled(token)) return;
+            const counts = await readTargetCounts();
+            const phonesDone = state.settings.targetPhones <= 0 || counts.phones >= state.settings.targetPhones;
+            const emailsDone = state.settings.targetEmails <= 0 || counts.emails >= state.settings.targetEmails;
+            if (phonesDone && emailsDone) {
+              targetReached = true;
+              break;
+            }
+          }
+          if (targetReached) break;
+        }
+        state.message = targetsActive ? "Target not reached yet \u2014 finding more searches\u2026" : "Asking AI for more searches\u2026";
+        broadcastAutoRun();
+        const region = aiRegions.join(", ");
+        const newQueries = await fetchAiSuggestions(
+          region,
+          [...usedQueries],
+          Math.max(5, state.settings.aiBatchSize || 5),
+          initialSeeds,
+          aiRegions
+        );
+        if (cancelled(token)) return;
+        if (newQueries.length === 0) break;
+        const site = state.jobs[0]?.site ?? "google_maps";
+        let added = 0;
+        for (const rawQuery of newQueries) {
+          if (state.jobs.length >= AUTO_MAX_JOBS) break;
+          const label = String(rawQuery || "").replace(/\s+/g, " ").trim().slice(0, 120);
+          if (!label) continue;
+          const key = label.toLowerCase();
+          if (usedQueries.has(key)) continue;
+          state.jobs.push({
+            id: crypto.randomUUID(),
+            site,
+            label,
+            url: buildSearchUrl(site, label, ""),
+            status: "pending",
+            rows: 0,
+            phones: 0,
+            emails: 0,
+            duplicates: 0,
+            batchIds: [],
+            error: null,
+            startedAt: null,
+            finishedAt: null
+          });
+          usedQueries.add(key);
+          added += 1;
+        }
+        await persistAutoRun();
+        broadcastAutoRun();
+        if (added === 0) break;
       }
       if (cancelled(token)) return;
       const job = state.jobs[state.index];
@@ -1338,6 +1405,9 @@
     if (!autoState) return [];
     return autoState.jobs.map((job, position) => ({
       position,
+      site: job.site,
+      label: job.label,
+      url: job.url,
       status: job.status,
       rows: job.rows,
       phones: job.phones,
@@ -1353,6 +1423,15 @@
     serverRunId = null;
     if (autoState) autoState.serverRunId = null;
     await persistAutoRun();
+    try {
+      await serverFetch(`/runs/${runId}/progress`, {
+        deviceId,
+        status,
+        message: message || autoState?.message || "",
+        jobs: jobSnapshot()
+      }).catch(() => null);
+    } catch {
+    }
     try {
       await serverFetch(`/runs/${runId}/finish`, {
         deviceId,

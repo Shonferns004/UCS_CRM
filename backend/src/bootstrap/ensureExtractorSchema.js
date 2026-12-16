@@ -155,6 +155,7 @@ async function ensureTables() {
     done_jobs         INTEGER NOT NULL DEFAULT 0,
     rows_captured     INTEGER NOT NULL DEFAULT 0,
     phones_captured   INTEGER NOT NULL DEFAULT 0,
+    emails_captured   INTEGER NOT NULL DEFAULT 0,
     message           TEXT,
     error             TEXT,
     created_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -171,6 +172,7 @@ async function ensureTables() {
     status       TEXT NOT NULL DEFAULT 'pending',
     rows         INTEGER NOT NULL DEFAULT 0,
     phones       INTEGER NOT NULL DEFAULT 0,
+    emails       INTEGER NOT NULL DEFAULT 0,
     duplicates   INTEGER NOT NULL DEFAULT 0,
     batch_ids    TEXT[] NOT NULL DEFAULT '{}',
     error        TEXT,
@@ -244,6 +246,12 @@ async function ensureColumns() {
   );
   await db._pool.query(
     `ALTER TABLE extractor_capture_batches ADD COLUMN IF NOT EXISTS user_id TEXT`,
+  );
+  await db._pool.query(
+    `ALTER TABLE extractor_capture_runs ADD COLUMN IF NOT EXISTS emails_captured INTEGER NOT NULL DEFAULT 0`,
+  );
+  await db._pool.query(
+    `ALTER TABLE extractor_capture_run_jobs ADD COLUMN IF NOT EXISTS emails INTEGER NOT NULL DEFAULT 0`,
   );
 }
 

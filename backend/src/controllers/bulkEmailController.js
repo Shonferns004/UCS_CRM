@@ -71,8 +71,8 @@ function publicBaseUrl(req) {
 
 export async function listRecipients(req, res) {
   try {
-    const { source = 'donors', search = '', limit } = req.query;
-    const data = await listBulkEmailRecipients({ source, search, limit });
+    const { source = 'donors', search = '', limit, folderId = '' } = req.query;
+    const data = await listBulkEmailRecipients({ source, search, limit, folderId });
     return res.json(data);
   } catch (error) {
     return res.status(400).json({ message: error.message });
@@ -200,6 +200,7 @@ const template = await createBulkEmailTemplate({
   attachments: attachments || [],
   design,
   html: rendered?.html || null,
+  company_id: req.body?.company_id,
 });
     return res.status(201).json(template);
   } catch (error) {
@@ -241,6 +242,7 @@ const template = await updateBulkEmailTemplate(req.params.id, {
   removeAttachments,
   design: designProvided ? design : undefined,
   html: designProvided ? (rendered?.html || null) : undefined,
+  company_id: Object.prototype.hasOwnProperty.call(req.body || {}, 'company_id') ? req.body.company_id : undefined,
 });
     if (!template) return res.status(404).json({ message: 'Template not found' });
     return res.json(template);
@@ -452,7 +454,7 @@ export async function listSenders(req, res) {
 
 export async function createSender(req, res) {
   try {
-    const { display_name, email, app_password, smtp_host, smtp_port } = req.body || {};
+    const { display_name, email, app_password, smtp_host, smtp_port, company_id } = req.body || {};
     const normalizedEmail = normalizeSenderEmail(email);
     if (!normalizedEmail) return res.status(400).json({ message: 'Email address is required' });
     if (!isValidSenderEmail(normalizedEmail)) return res.status(400).json({ message: 'Enter a valid email address' });
@@ -470,6 +472,7 @@ export async function createSender(req, res) {
       app_password: password,
       smtp_host: host,
       smtp_port: port,
+      company_id,
     });
     // Saved first, then verified: a temporary SMTP outage must not lose the
     // account, but the UI still needs to know the login was not confirmed.
@@ -490,7 +493,7 @@ export async function createSender(req, res) {
 
 export async function updateSender(req, res) {
   try {
-    const { display_name, email, app_password, smtp_host, smtp_port, is_active } = req.body || {};
+    const { display_name, email, app_password, smtp_host, smtp_port, is_active, company_id } = req.body || {};
     if (email !== undefined && !isValidSenderEmail(email)) {
       return res.status(400).json({ message: 'Enter a valid email address' });
     }
@@ -502,6 +505,7 @@ export async function updateSender(req, res) {
       smtp_host,
       smtp_port,
       is_active,
+      company_id,
     });
     if (!sender) return res.status(404).json({ message: 'Sender not found' });
 

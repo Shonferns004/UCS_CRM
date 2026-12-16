@@ -81,7 +81,20 @@ export default function WhatsAppBulk() {
   const [healthModal, setHealthModal] = useState(false);
   const [healthData, setHealthData] = useState(null);
   const [detailRow, setDetailRow] = useState(null);
-  const [showFailureBanner, setShowFailureBanner] = useState(true);
+  const [dismissedFailedByAccount, setDismissedFailedByAccount] = useState(() => {
+    try { return JSON.parse(localStorage.getItem('wa_failed_banner_dismissed_v1') || '{}') || {}; }
+    catch { return {}; }
+  });
+  const [loadingFailed, setLoadingFailed] = useState(false);
+
+  const hideFailedBannerFor = useCallback((accountId, count) => {
+    if (!accountId) return;
+    setDismissedFailedByAccount((prev) => {
+      const next = { ...prev, [String(accountId)]: Number(count) || 0 };
+      try { localStorage.setItem('wa_failed_banner_dismissed_v1', JSON.stringify(next)); } catch { /* ignore */ }
+      return next;
+    });
+  }, []);
   const pollTimer = useRef(null);
   const campaignIdRef = useRef(null);
   const fileRef = useRef(null);
@@ -603,6 +616,7 @@ export default function WhatsAppBulk() {
       parameters: paramsArr.map(v => v === '{{name}}' ? r.name : v),
       extractorLeadId: r.extractorLeadId || null,
       ngoId: r.ngoId || null,
+      retryFailed: Boolean(r.retryFailed),
     }));
 
     try {
@@ -667,6 +681,44 @@ export default function WhatsAppBulk() {
     }
   };
 
+  const loadFailedRecipients = async () => {
+    if (!selectedAccountId) {
+      toast('error', 'Select a WhatsApp account first');
+      return;
+    }
+    setLoadingFailed(true);
+    try {
+      const data = await apiGet(`/whatsapp/bulk/failed-recipients?accountId=${encodeURIComponent(selectedAccountId)}&limit=20000`);
+      const rows = (Array.isArray(data?.rows) ? data.rows : []).map((row) => ({
+        name: row.recipient_name || row.phone,
+        phone: normalizePhone(row.phone),
+        station: '',
+        ngo: '',
+        source: 'failed',
+        valid: true,
+        failed: true,
+        retryFailed: true,
+        error: row.failure_reason || 'Failed',
+      })).filter((row) => row.phone);
+      if (!rows.length) {
+        toast('info', 'No failed recipients found for this account');
+        return;
+      }
+      setRecipients((prev) => {
+        const byPhone = new Map(prev.map((r) => [String(r.phone), r]));
+        rows.forEach((r) => byPhone.set(String(r.phone), { ...(byPhone.get(String(r.phone)) || {}), ...r }));
+        return [...byPhone.values()];
+      });
+      setSelectedRecipients([]);
+      hideFailedBannerFor(selectedAccountId, statusCounts.failed);
+      toast('success', `${rows.length} failed recipient(s) loaded with reason. Select the ones to send again.`);
+    } catch (e) {
+      toast('error', e?.message || 'Could not load failed recipients');
+    } finally {
+      setLoadingFailed(false);
+    }
+  };
+
   const exportFailed = () => {
     const failed = recipients.filter(r => r.failed || !r.valid);
     if (!failed.length) return;
@@ -683,14 +735,16 @@ export default function WhatsAppBulk() {
   return (
     <div className="wa-page" style={{  minHeight: '100vh', padding: 0, fontFamily: 'Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif' }}>
 
-      {showFailureBanner && Number(statusCounts.failed || 0) > 0 && (
+      {Number(statusCounts.failed || 0) > Number(dismissedFailedByAccount[String(selectedAccountId)] || 0) && (
         <div style={{ background: '#fde2e5', border: '1px solid #fca5a5', borderRadius: 12, padding: 12, marginBottom: 12, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
           <span style={{ color: '#a8182b', fontWeight: 600 }}>
             {Number(statusCounts.failed || 0)} failed messages need review
           </span>
           <div style={{ display: 'flex', gap: 8 }}>
-            <button className="wa-btn wa-btn-outline" onClick={() => setStatusFilter('failed')}>Review failures</button>
-            <button className="wa-btn wa-btn-outline" onClick={() => setShowFailureBanner(false)}>Dismiss</button>
+            <button className="wa-btn wa-btn-outline" onClick={loadFailedRecipients} disabled={loadingFailed}>
+              {loadingFailed ? 'Loading…' : 'Load failed recipients'}
+            </button>
+            <button className="wa-btn wa-btn-outline" onClick={() => hideFailedBannerFor(selectedAccountId, statusCounts.failed)}>Dismiss</button>
           </div>
         </div>
       )}
@@ -1162,7 +1216,16 @@ export default function WhatsAppBulk() {
                   <td style={{ padding: 6 }}>{r.phone}</td>
                   <td style={{ padding: 6 }}>{r.station || '—'}</td>
                   <td style={{ padding: 6 }}>{r.source}</td>
-                  <td style={{ padding: 6 }}>{r.valid ? (r.failed ? 'Failed' : 'Valid') : 'Invalid'}</td>
+                  <td style={{ padding: 6, maxWidth: 300 }}>
+                    <span style={{ color: r.failed ? '#a8182b' : (r.valid ? 'inherit' : '#5B6070'), fontWeight: r.failed ? 600 : 400 }}>
+                      {r.valid ? (r.failed ? 'Failed' : 'Valid') : 'Invalid'}
+                    </span>
+                    {r.failed && r.error && (
+                      <div style={{ fontSize: 10.5, color: '#a8182b', marginTop: 2, whiteSpace: 'normal', lineHeight: 1.35 }}>
+                        {r.error}
+                      </div>
+                    )}
+                  </td>
                 </tr>
               ))}
               {recipients.length === 0 && (

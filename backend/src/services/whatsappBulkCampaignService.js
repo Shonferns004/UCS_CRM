@@ -56,6 +56,9 @@ function normalizeQueueItem(item) {
     // recorded against the global used list.
     extractorLeadId: item?.extractorLeadId ? String(item.extractorLeadId) : null,
     ngoId: item?.ngoId ? String(item.ngoId) : null,
+    // Failed-message retries are explicitly allowed to resend a number that
+    // was already marked used by an earlier (failed) attempt.
+    retryFailed: item?.retryFailed === true,
     status,
     error: item?.error || null,
   };
@@ -273,7 +276,7 @@ export async function createWhatsAppCampaign({
   // Numbers that already received a bulk message are skipped, no matter which
   // source they came from. This is the server-side half of the used/unused rule.
   const alreadyUsed = await usedPhoneSet(queue.map((item) => item.phone));
-  const fresh = queue.filter((item) => !alreadyUsed.has(item.phone));
+  const fresh = queue.filter((item) => item.retryFailed || !alreadyUsed.has(item.phone));
   const skippedUsed = queue.length - fresh.length;
   if (!fresh.length) {
     throw badRequest('All selected numbers have already been messaged.');

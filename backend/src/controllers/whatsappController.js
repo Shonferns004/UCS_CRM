@@ -1009,6 +1009,41 @@ export async function listBulkRecipientStatuses(req, res) {
   }
 }
 
+// Failed bulk messages for one account, newest first, one row per phone with
+// the latest failure reason. Used by "Load failed recipients" in Bulk send so
+// operators can put those numbers back into the recipient list and retry them.
+export async function listFailedBulkRecipients(req, res) {
+  try {
+    const accountId = req.query.accountId ? String(req.query.accountId) : null;
+    const limit = Math.min(20000, Math.max(1, parseInt(req.query.limit, 10) || 10000));
+    let query = db
+      .from('whatsapp_bulk_recipients')
+      .select('id, account_id, campaign_id, template_name, recipient_name, phone, status, failure_reason, status_updated_at, created_at')
+      .ilike('status', 'failed')
+      .order('created_at', { ascending: false })
+      .limit(limit);
+    if (accountId) query = query.eq('account_id', accountId);
+    const { data, error } = await query;
+    if (error) throw error;
+    const rows = [];
+    const seen = new Set();
+    for (const row of data || []) {
+      const digits = String(row.phone || '').replace(/\D/g, '');
+      if (!digits || seen.has(digits)) continue;
+      seen.add(digits);
+      rows.push(row);
+    }
+    return res.json({
+      rows,
+      failedRows: (data || []).length,
+      unique: rows.length,
+      limit,
+    });
+  } catch (error) {
+    return res.status(500).json({ message: error.message });
+  }
+}
+
 export async function createCampaign(req, res) {
   try {
     const body = req.body || {};

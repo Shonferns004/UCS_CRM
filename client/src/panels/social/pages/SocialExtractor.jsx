@@ -516,11 +516,11 @@ export default function SocialExtractor() {
                         <span className={`ex-run-status ${st.cls}`}>{st.label}</span>
                       </div>
                       <p className="ex-run-meta">
-                        {n(run.doneJobs)} of {n(run.totalJobs)} searches captured · {n(run.rowsCaptured)} rows saved · {n(run.phonesCaptured)} numbers found
+                        {n(run.doneJobs)} of {n(run.totalJobs)} searches captured · {n(run.rowsCaptured)} rows saved · {n(run.phonesCaptured)} numbers found · {n(run.emailsCaptured)} emails found
                       </p>
                       <div className="ex-track"><div className="ex-track-fill" style={{ width: `${Math.max(3, pct)}%` }} /></div>
                       <div className="ex-run-foot">
-                        <span>{n(run.rowsCaptured)} rows · {n(run.phonesCaptured)} phones</span>
+                        <span>{n(run.rowsCaptured)} rows · {n(run.phonesCaptured)} phones · {n(run.emailsCaptured)} emails</span>
                         <div className="ex-run-actions">
                           <button type="button" className="ex-mini-btn" onClick={() => viewRunLeads(run)} disabled={!n(run.rowsCaptured)}>View leads</button>
                           <button type="button" className="ex-mini-btn is-ghost" onClick={() => toggleSearches(run)}>{open ? 'Hide' : 'Searches'}</button>

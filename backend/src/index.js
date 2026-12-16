@@ -62,6 +62,7 @@ import scraperRoutes from './routes/scraperRoutes.js';
 import googlePlacesRoutes from './routes/googlePlacesRoutes.js';
 import businessFinderRoutes from './routes/businessFinderRoutes.js';
 import extractorRoutes from './routes/extractorRoutes.js';
+import socialSettingsRoutes from './routes/socialSettingsRoutes.js';
 import osmPlacesRoutes from './routes/osmPlacesRoutes.js';
 import webhookRoutes from './routes/webhookRoutes.js';
 import bankStatementRoutes from './routes/bankStatementRoutes.js';
@@ -380,6 +381,7 @@ app.use('/api/accounts/scraper', scraperRoutes);
 app.use('/api/accounts/google-places', googlePlacesRoutes);
 app.use('/api/accounts/business-finder', businessFinderRoutes);
 app.use('/api/accounts/extractor', extractorRoutes);
+app.use('/api/social-settings', socialSettingsRoutes);
 app.use('/api/accounts/osm-places', osmPlacesRoutes);
 app.use('/api/accounts/bulk-email', bulkEmailRoutes);
 // Mount bank-audit BEFORE the generic /api/accounts router. accountsRoutes ends

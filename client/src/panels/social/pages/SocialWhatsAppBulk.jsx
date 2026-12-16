@@ -1,18 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../../../api/auth'
-import WhatsAppAccountsManager from '../../accounts/components/WhatsAppAccountsManager'
-import CampaignsDeliveryPanel from './CampaignsDeliveryPanel'
 import './socialWhatsAppBulk.css'
 
 const apiGet = (p) => api(p, { _prefix: 'ucs' })
 const apiPost = (p, b) => api(p, { method: 'POST', body: JSON.stringify(b), _prefix: 'ucs' })
 const apiUpload = (p, fd) => api(p, { method: 'POST', body: fd, _prefix: 'ucs' })
-
-const TABS = [
-  { key: 'chats', label: 'Chats', icon: 'forum' },
-  { key: 'accounts', label: 'Accounts', icon: 'manage_accounts' },
-  { key: 'campaigns', label: 'Campaigns & Delivery', icon: 'campaign' },
-]
 
 const QUICK_REPLIES = [
   'Sharing 80G PDF shortly',
@@ -129,7 +121,6 @@ const chipClass = (chip) => {
 }
 
 export default function SocialWhatsAppBulk() {
-  const [tab, setTab] = useState('chats')
   const [accounts, setAccounts] = useState([])
   const [threads, setThreads] = useState([])
   const [loadingThreads, setLoadingThreads] = useState(true)
@@ -375,27 +366,7 @@ export default function SocialWhatsAppBulk() {
     <div className="social-wa">
       {toast && <div className="wa-toast" role="status">{toast}</div>}
 
-      <header className="wa-head">
-        <div className="wa-tabs" role="tablist" aria-label="WhatsApp Bulk Sections">
-          {TABS.map((t) => (
-            <button
-              key={t.key}
-              type="button"
-              role="tab"
-              aria-selected={tab === t.key}
-              className={`wa-tab${tab === t.key ? ' is-active' : ''}`}
-              onClick={() => setTab(t.key)}
-            >
-              <Icon name={t.icon} size={17} />
-              <span>{t.label}</span>
-              {t.key === 'chats' && <span className="wa-tab-count">{threads.length}</span>}
-            </button>
-          ))}
-        </div>
-      </header>
-
-      {tab === 'chats' && (
-        <div className="wa-workspace">
+      <div className="wa-workspace">
           {/* Left: conversation list */}
           <section className="wa-card wa-list-card" aria-label="Conversations">
             <div className="wa-list-head">
@@ -634,15 +605,7 @@ export default function SocialWhatsAppBulk() {
               </div>
             )}
           </section>
-        </div>
-      )}
-
-      {tab !== 'chats' && (
-        <div className="wa-other-tab">
-          {tab === 'accounts' && <WhatsAppAccountsManager />}
-          {tab === 'campaigns' && <CampaignsDeliveryPanel />}
-        </div>
-      )}
+      </div>
 
       {/* New chat modal */}
       {newOpen && (
