@@ -132,7 +132,37 @@
 .bulk-wa .bulk-step-chevron { display: inline-flex; color: var(--bk-outline); }
 .bulk-wa .bulk-stepper-total { font-family: var(--bk-mono); font-size: 11px; line-height: 16px; color: var(--bk-ink-soft); white-space: nowrap; font-variant-numeric: tabular-nums; }
 
-.bulk-wa .bulk-insights { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px; padding: 13px 20px; }
+.bulk-wa .bulk-insights,
+.social-bulk .bulk-email-insights { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px; padding: 13px 20px; }
+.bulk-wa .bulk-insights-left,
+.social-bulk .bulk-email-insights .bulk-insights-left { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; min-width: 0; }
+.bulk-wa .bulk-insights-title,
+.social-bulk .bulk-email-insights .bulk-insights-title { display: flex; flex-direction: column; gap: 1px; }
+.bulk-wa .bulk-insights-title strong,
+.social-bulk .bulk-email-insights .bulk-insights-title strong { font-size: 15px; line-height: 20px; font-weight: 600; color: var(--bk-ink); }
+.bulk-wa .bulk-insights-title span,
+.social-bulk .bulk-email-insights .bulk-insights-title span { font-size: 12px; line-height: 18px; color: var(--bk-ink-soft); }
+.bulk-wa .bulk-insight-pills,
+.social-bulk .bulk-email-insights .bulk-insight-pills { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.bulk-wa .bulk-stat-pill,
+.social-bulk .bulk-email-insights .bulk-stat-pill {
+  display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border-radius: 999px;
+  background: var(--bk-container); color: var(--bk-ink-soft); font-family: var(--bk-mono); font-size: 11px; line-height: 16px; font-weight: 500; white-space: nowrap;
+}
+.bulk-wa .bulk-stat-pill strong,
+.social-bulk .bulk-email-insights .bulk-stat-pill strong { color: var(--bk-ink); font-weight: 600; }
+.bulk-wa .bulk-stat-pill.is-delivered,
+.social-bulk .bulk-email-insights .bulk-stat-pill.is-delivered { background: var(--bk-tertiary-container); color: var(--bk-on-tertiary-container); }
+.bulk-wa .bulk-stat-pill.is-delivered strong,
+.social-bulk .bulk-email-insights .bulk-stat-pill.is-delivered strong { color: var(--bk-on-tertiary-container); }
+.bulk-wa .bulk-stat-pill.is-read,
+.social-bulk .bulk-email-insights .bulk-stat-pill.is-read { background: var(--bk-variant); color: var(--bk-primary); }
+.bulk-wa .bulk-stat-pill.is-read strong,
+.social-bulk .bulk-email-insights .bulk-stat-pill.is-read strong { color: var(--bk-primary); }
+.bulk-wa .bulk-stat-pill.is-failed,
+.social-bulk .bulk-email-insights .bulk-stat-pill.is-failed { background: var(--bk-error-container); color: var(--bk-on-error-container); }
+.bulk-wa .bulk-stat-pill.is-failed strong,
+.social-bulk .bulk-email-insights .bulk-stat-pill.is-failed strong { color: var(--bk-on-error-container); }
 .bulk-wa .bulk-insights-left { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; min-width: 0; }
 .bulk-wa .bulk-insights-title { display: flex; flex-direction: column; gap: 1px; }
 .bulk-wa .bulk-insights-title strong { font-size: 15px; line-height: 20px; font-weight: 600; color: var(--bk-ink); }

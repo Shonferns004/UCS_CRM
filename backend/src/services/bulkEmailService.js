@@ -207,6 +207,71 @@ export async function listBulkEmailRecipients({ source, search = '', limit = 100
   };
 }
 
+function buildEmailOpenPixel(baseUrl, logId, email) {
+  const root = String(baseUrl || '').trim().replace(/\/+$/, '');
+  if (!root || !logId || !email) return '';
+  const url = `${root}/api/track/email-open/${encodeURIComponent(logId)}?email=${encodeURIComponent(email)}`;
+  return `<img src="${url}" width="1" height="1" alt="" style="display:block;width:1px;height:1px;border:0;opacity:0;" />`;
+}
+
+export async function recordBulkEmailOpen({ logId, email }) {
+  const id = Number(logId);
+  const normalized = normalizeEmail(email);
+  if (!Number.isInteger(id) || id <= 0 || !normalized) return false;
+  await db._pool.query(
+    `INSERT INTO bulk_email_opens (log_id, email, opened_at, open_count)
+     VALUES ($1::bigint, $2, NOW(), 1)
+     ON CONFLICT (log_id, email)
+     DO UPDATE SET open_count = bulk_email_opens.open_count + 1`,
+    [id, normalized],
+  );
+  return true;
+}
+
+export async function getBulkEmailInsights({ senderId } = {}) {
+  const senderNum = Number(senderId);
+  const hasSender = Number.isInteger(senderNum) && senderNum > 0;
+  const where = hasSender ? 'WHERE c.sender_id = $1::bigint' : '';
+  const params = hasSender ? [senderNum] : [];
+  const { rows } = await db._pool.query(
+    `SELECT c.id, c.status, c.recipients FROM bulk_email_logs c ${where}`,
+    params,
+  );
+  let accepted = 0;
+  let sent = 0;
+  let delivered = 0;
+  let failed = 0;
+  let total = 0;
+  for (const row of rows) {
+    const recipients = Array.isArray(row.recipients) ? row.recipients : [];
+    for (const recipient of recipients) {
+      total += 1;
+      if (recipient?.ok === true) {
+        sent += 1;
+        delivered += 1;
+      } else if (recipient?.ok === false) {
+        failed += 1;
+      } else {
+        accepted += 1;
+      }
+    }
+  }
+  let read = 0;
+  try {
+    const { rows: openRows } = await db._pool.query(
+      `SELECT COUNT(*)::int AS count
+         FROM bulk_email_opens o
+         JOIN bulk_email_logs c ON c.id = o.log_id
+         ${where}`,
+      params,
+    );
+    read = Number(openRows[0]?.count || 0);
+  } catch {
+    read = 0;
+  }
+  return { accepted, sent, delivered, read, failed, total };
+}
+
 function textToHtml(text) {
   const escaped = String(text || '')
     .replace(/&/g, '&amp;')
@@ -535,22 +600,38 @@ export async function runBulkEmailCampaign(id, { unsubscribeBaseUrl } = {}) {
       const batchIndexes = pendingIndexes.slice(i, i + batchSize);
       const settled = await Promise.allSettled(batchIndexes.map(async (recipientIndex) => {
         const recipient = recipients[recipientIndex];
-        const unsubscribeUrl = buildUnsubscribeUrl(unsubscribeBaseUrl, recipient.email);
+        // Manual sends (source === 'manual') are one-off messages, not
+        // marketing campaigns, so they must not carry the unsubscribe footer
+        // or List-Unsubscribe headers.
+        const includeUnsubscribe = String(campaign.source || '').toLowerCase() !== 'manual';
+        const unsubscribeUrl = includeUnsubscribe
+          ? buildUnsubscribeUrl(unsubscribeBaseUrl, recipient.email)
+          : '';
         const personalizedText = personalize(campaign.body, recipient);
         const personalizedHtml = htmlTemplate
           ? personalize(htmlTemplate, recipient, { html: true })
           : textToHtml(personalizedText);
 
+        const htmlWithUnsubscribe = includeUnsubscribe
+          ? appendUnsubscribeHtml(personalizedHtml, unsubscribeUrl)
+          : personalizedHtml;
+        const trackingPixel = buildEmailOpenPixel(unsubscribeBaseUrl, id, recipient.email);
+        const unsubscribeHeaders = includeUnsubscribe
+          ? {
+            'List-Unsubscribe': `<${unsubscribeUrl}>`,
+            'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+          }
+          : undefined;
+
         await transporter.sendMail({
           from: fromHeader,
           to: recipient.email,
           subject: personalize(campaign.subject, recipient),
-          text: appendUnsubscribeText(personalizedText, unsubscribeUrl),
-          html: appendUnsubscribeHtml(personalizedHtml, unsubscribeUrl),
-          headers: {
-            'List-Unsubscribe': `<${unsubscribeUrl}>`,
-            'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
-          },
+          text: includeUnsubscribe
+            ? appendUnsubscribeText(personalizedText, unsubscribeUrl)
+            : personalizedText,
+          html: `${htmlWithUnsubscribe}${trackingPixel}`,
+          headers: unsubscribeHeaders,
           attachments,
         });
       }));

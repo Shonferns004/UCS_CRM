@@ -1,18 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   ResponsiveContainer, ComposedChart, Bar, Line, XAxis, YAxis,
-  Tooltip, CartesianGrid, Legend,
+  Tooltip, CartesianGrid,
 } from 'recharts'
 import { fetchSocialLeadsOverview } from '../../../api/socialLeads'
 import './socialLeads.css'
 
-// Social Media panel → Leads Report.
-//
-// A LeadPulse-style overview of the leads the digital team brings in (Meta lead
-// ads, Google lead forms, WhatsApp bulk replies, bulk email, LinkedIn). Every
-// number comes from the backend aggregation, so the KPIs, charts and tables can
-// never disagree with each other. Spend / CPL appear only when a Meta ad
-// account is configured; the lead counts work regardless.
+// Social Media panel → Leads Report (design-matched to the Leads Report mockup).
+// All figures come from the backend aggregation; the report only slices them.
 
 const num = (n) => Number(n || 0).toLocaleString('en-IN')
 const pct = (n) => `${Math.round((Number(n) || 0) * 1000) / 10}%`
@@ -20,20 +15,25 @@ const money = (n) => {
   if (n == null || Number.isNaN(Number(n))) return '—'
   return Number(n).toLocaleString('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 })
 }
+const safe = (n, d = 0) => (Number.isFinite(Number(n)) ? Number(n) : d)
 const fmtDate = (d) => {
   if (!d) return '—'
   const dt = new Date(String(d).slice(0, 10) + 'T00:00:00')
   return Number.isNaN(dt.getTime()) ? '—' : dt.toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })
 }
-const fmtDateTime = (d) => (d ? new Date(d).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—')
-const safe = (n, d = 0) => (Number.isFinite(Number(n)) ? Number(n) : d)
+const fmtDateTime = (d) => {
+  if (!d) return '—'
+  const dt = new Date(d)
+  if (Number.isNaN(dt.getTime())) return '—'
+  return dt.toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: true }).toLowerCase()
+}
 
 const SOURCE_COLOR = {
-  meta: '#2563eb',
-  google: '#d97706',
-  whatsapp: '#059669',
-  email: '#7c3aed',
-  linkedin: '#0891b2',
+  meta: '#0369A1',
+  google: '#904D00',
+  whatsapp: '#3E4F32',
+  email: '#6C7668',
+  linkedin: '#7C3AED',
 }
 const SOURCE_LABEL = {
   meta: 'Meta',
@@ -42,71 +42,216 @@ const SOURCE_LABEL = {
   email: 'Email replies',
   linkedin: 'LinkedIn',
 }
-const TIER_OPTIONS = [
-  { value: '', label: 'All tiers' },
-  { value: 'interested', label: 'Hot / Interested' },
-  { value: 'review', label: 'Review' },
-  { value: 'low', label: 'Low / Standard' },
-]
+const SOURCE_BADGE = {
+  meta: 'is-meta',
+  google: 'is-google',
+  whatsapp: 'is-whatsapp',
+  email: 'is-email',
+  linkedin: 'is-linkedin',
+}
+function Icon({ name, size = 16 }) {
+  const c = {
+    width: size, height: size, viewBox: '0 0 24 24', fill: 'none',
+    stroke: 'currentColor', strokeWidth: 1.9, strokeLinecap: 'round',
+    strokeLinejoin: 'round', 'aria-hidden': true,
+  }
+  switch (name) {
+    case 'groups': return <svg {...c}><circle cx="9" cy="8" r="3.2" /><path d="M2.5 20a6.5 6.5 0 0 1 13 0" /><path d="M16 5.2a3 3 0 0 1 0 5.6" /><path d="M17.5 14.2A5.5 5.5 0 0 1 21.5 19.5" /></svg>
+    case 'share': return <svg {...c}><circle cx="18" cy="5" r="2.5" /><circle cx="6" cy="12" r="2.5" /><circle cx="18" cy="19" r="2.5" /><line x1="8.2" y1="10.8" x2="15.8" y2="6.3" /><line x1="8.2" y1="13.2" x2="15.8" y2="17.7" /></svg>
+    case 'payments': return <svg {...c}><rect x="2.5" y="5" width="19" height="14" rx="2" /><path d="M2.5 10h19" /><path d="M6 15h4" /></svg>
+    case 'insights': return <svg {...c}><path d="M3 3v18h18" /><path d="m7 14 3-3 3 3 4-6" /></svg>
+    case 'check': return <svg {...c}><circle cx="12" cy="12" r="9" /><polyline points="8.5 12.5 11 15 15.5 9.5" /></svg>
+    case 'refresh': return <svg {...c}><polyline points="23 4 23 10 17 10" /><polyline points="1 20 1 14 7 14" /><path d="M3.5 9a9 9 0 0 1 14.9-3.4L23 10" /><path d="M20.5 15a9 9 0 0 1-14.9 3.4L1 14" /></svg>
+    case 'download': return <svg {...c}><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" /></svg>
+    case 'mail': return <svg {...c}><rect x="2.5" y="4.5" width="19" height="15" rx="2" /><path d="m3 7 9 6 9-6" /></svg>
+    case 'chat': return <svg {...c}><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg>
+    default: return null
+  }
+}
 
-function KpiIcon({ color, bg, children }) {
-  return <span className="sl-kpi-icon" style={{ background: bg, color }}>{children}</span>
+function SourceBadge({ sourceKey, text }) {
+  const key = sourceKey || 'other'
+  return <span className={`sl-source-badge ${SOURCE_BADGE[key] || 'is-email'}`}>{SOURCE_LABEL[key] || text || '—'}</span>
+}
+
+function LeadsReportSkeleton() {
+  return (
+    <div className="social-leads" aria-busy="true" aria-label="Loading leads overview">
+      <header className="sl-page-head">
+        <div>
+          <h1>Leads Report</h1>
+          <p>Cross-channel lead ingestion, conversion funnel, campaign attribution, and live inbound feed.</p>
+        </div>
+        <span className="sl-skel sl-skel-pill" />
+      </header>
+
+      <section className="sl-card sl-filters sl-skel-card">
+        <div className="sl-filter-row">
+          <span className="sl-skel sl-skel-control is-date" />
+          <span className="sl-skel sl-skel-control" />
+          <span className="sl-skel sl-skel-control" />
+          <span className="sl-skel sl-skel-control" />
+        </div>
+        <div className="sl-filter-foot">
+          <span className="sl-skel sl-skel-line" style={{ width: 230 }} />
+          <div className="sl-filter-actions">
+            <span className="sl-skel sl-skel-btn" />
+            <span className="sl-skel sl-skel-btn is-short" />
+            <span className="sl-skel sl-skel-btn is-primary" />
+          </div>
+        </div>
+      </section>
+
+      <section className="sl-kpi-section">
+        <div className="sl-card sl-skel-hero sl-skel-card">
+          <div className="sl-skel-row">
+            <div style={{ flex: 1 }}>
+              <span className="sl-skel sl-skel-line" style={{ width: '42%' }} />
+              <span className="sl-skel sl-skel-title" style={{ width: '58%' }} />
+            </div>
+            <span className="sl-skel sl-skel-icon" />
+          </div>
+          <div className="sl-skel-tiles">
+            <span className="sl-skel sl-skel-tile" />
+            <span className="sl-skel sl-skel-tile" />
+          </div>
+        </div>
+        <div className="sl-kpi-grid">
+          {[0, 1, 2, 3].map((i) => (
+            <div className="sl-card sl-skel-card" key={i}>
+              <div className="sl-skel-row">
+                <span className="sl-skel sl-skel-line" style={{ width: '38%' }} />
+                <span className="sl-skel sl-skel-icon is-sm" />
+              </div>
+              <span className="sl-skel sl-skel-title" style={{ width: '52%' }} />
+              <span className="sl-skel sl-skel-line" style={{ width: '100%' }} />
+              <span className="sl-skel sl-skel-line" style={{ width: '76%' }} />
+            </div>
+          ))}
+        </div>
+      </section>
+
+      <section className="sl-outreach-grid">
+        {[0, 1].map((i) => (
+          <div className="sl-card sl-skel-card" key={i}>
+            <div className="sl-skel-row">
+              <span className="sl-skel sl-skel-line" style={{ width: '42%' }} />
+              <span className="sl-skel sl-skel-pill is-sm" />
+            </div>
+            <span className="sl-skel sl-skel-title" style={{ width: '48%' }} />
+            <span className="sl-skel sl-skel-line" style={{ width: '100%' }} />
+            <span className="sl-skel sl-skel-line" style={{ width: '70%' }} />
+          </div>
+        ))}
+      </section>
+
+      <section className="sl-two-col">
+        <div className="sl-card sl-skel-card">
+          <div className="sl-skel-row">
+            <div style={{ flex: 1 }}>
+              <span className="sl-skel sl-skel-line" style={{ width: '45%' }} />
+              <span className="sl-skel sl-skel-line" style={{ width: '65%' }} />
+            </div>
+            <span className="sl-skel sl-skel-pill is-sm" />
+          </div>
+          <span className="sl-skel sl-skel-chart" />
+        </div>
+        <div className="sl-card sl-skel-card">
+          {[0, 1, 2].map((i) => (
+            <span className="sl-skel sl-skel-channel" key={i} />
+          ))}
+        </div>
+      </section>
+
+      <section className="sl-two-col is-funnel">
+        <div className="sl-card sl-skel-card">
+          {[0, 1, 2, 3].map((i) => (
+            <div className="sl-skel-card" key={i}>
+              <span className="sl-skel sl-skel-line" style={{ width: '62%' }} />
+              <span className="sl-skel sl-skel-line" style={{ width: '100%', height: 10 }} />
+            </div>
+          ))}
+        </div>
+        <div className="sl-card sl-skel-card">
+          <div className="sl-ngo-grid">
+            {[0, 1, 2, 3].map((i) => (
+              <span className="sl-skel sl-skel-ngo" key={i} />
+            ))}
+          </div>
+        </div>
+      </section>
+
+      <section className="sl-two-col is-tables">
+        {[0, 1].map((i) => (
+          <div className="sl-card sl-skel-card" key={i}>
+            <div className="sl-skel-row">
+              <div style={{ flex: 1 }}>
+                <span className="sl-skel sl-skel-line" style={{ width: '46%' }} />
+                <span className="sl-skel sl-skel-line" style={{ width: '32%' }} />
+              </div>
+              <span className="sl-skel sl-skel-pill is-sm" />
+            </div>
+            {[0, 1, 2, 3, 4].map((r) => (
+              <span className="sl-skel sl-skel-row-line" key={r} />
+            ))}
+          </div>
+        ))}
+      </section>
+
+      <section className="sl-card sl-skel-card">
+        <div className="sl-skel-row">
+          <div style={{ flex: 1 }}>
+            <span className="sl-skel sl-skel-line" style={{ width: '28%' }} />
+            <span className="sl-skel sl-skel-line" style={{ width: '40%' }} />
+          </div>
+          <span className="sl-skel sl-skel-pill is-sm" />
+        </div>
+        {[0, 1, 2, 3, 4, 5].map((r) => (
+          <span className="sl-skel sl-skel-row-line" key={r} />
+        ))}
+      </section>
+    </div>
+  )
 }
 
 export default function SocialLeadsReport() {
-  const [days, setDays] = useState('30')
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
   const [source, setSource] = useState('')
   const [ngo, setNgo] = useState('')
   const [platform, setPlatform] = useState('')
-  const [tier, setTier] = useState('')
-  const [search, setSearch] = useState('')
-  const [debounced, setDebounced] = useState('')
   const [data, setData] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [page, setPage] = useState(1)
   const PAGE_SIZE = 10
 
-  useEffect(() => {
-    const t = setTimeout(() => setDebounced(search.trim()), 400)
-    return () => clearTimeout(t)
-  }, [search])
-
   const load = useCallback(() => {
     let alive = true
     setLoading(true)
     setError('')
-    const params = { source, platform, tier, q: debounced }
+    const params = { source, platform }
     if (ngo) params.ngo = ngo
-    // An explicit from/to range wins server-side; only send `days` when the
-    // range is not fully set so the rolling window stays the default.
     if (from && to) {
       params.from = from
       params.to = to
-    } else {
-      params.days = days
     }
     fetchSocialLeadsOverview(params)
       .then((res) => { if (alive) setData(res) })
       .catch((e) => { if (alive) setError(e?.message || 'Could not load the leads overview.') })
       .finally(() => { if (alive) setLoading(false) })
     return () => { alive = false }
-  }, [days, from, to, source, ngo, platform, tier, debounced])
+  }, [from, to, source, ngo, platform])
 
   useEffect(() => load(), [load])
-  useEffect(() => { setPage(1) }, [days, from, to, source, ngo, platform, tier, debounced])
+  useEffect(() => { setPage(1) }, [from, to, source, ngo, platform])
 
   const resetFilters = () => {
-    setDays('30')
     setFrom('')
     setTo('')
     setSource('')
     setNgo('')
     setPlatform('')
-    setTier('')
-    setSearch('')
   }
 
   const totals = data?.totals || {}
@@ -119,11 +264,20 @@ export default function SocialLeadsReport() {
   const adsMeta = data?.ads?.meta || {}
   const funnel = adsMeta?.funnel || null
   const insights = adsMeta?.totals || null
+  const campaigns = data?.campaigns || {
+    email: { count: 0, recipients: 0, sent: 0, reach_pct: 0, replies: 0, reply_rate: 0 },
+    whatsapp: { count: 0, recipients: 0, sent: 0, reach_pct: 0, leads: 0, response_rate: 0 },
+  }
+  const emailCamp = campaigns.email || {}
+  const waCamp = campaigns.whatsapp || {}
+  const emailReach = Math.max(0, Math.min(100, safe(emailCamp.reach_pct)))
+  const waReach = Math.max(0, Math.min(100, safe(waCamp.reach_pct)))
 
-  const sourceMax = Math.max(1, ...bySource.map((s) => s.leads))
-  const qualityTotal = Math.max(1, safe(totals.interested) + safe(totals.review) + safe(totals.low) + safe(totals.unscored))
+  const qualityTotal = Math.max(1, safe(totals.hot) + safe(totals.review) + safe(totals.low) + safe(totals.unscored))
   const placedRate = totals.leads ? safe(totals.placed) / totals.leads : 0
-  const custom = Boolean(data?.custom)
+  const mappedRate = totals.leads ? safe(totals.mapped) / totals.leads : 0
+  const socialTotal = Math.max(1, safe(totals.facebook) + safe(totals.instagram))
+  const fbShare = (safe(totals.facebook) / socialTotal) * 100
 
   const pageCount = Math.max(1, Math.ceil(recent.length / PAGE_SIZE))
   const safePage = Math.min(page, pageCount)
@@ -134,18 +288,17 @@ export default function SocialLeadsReport() {
 
   const funnelSteps = funnel
     ? [
-      { label: 'Impressions served', value: funnel.impressions || 0, color: '#93c5fd' },
-      { label: 'Ad clicks', value: funnel.clicks || 0, color: '#60a5fa' },
-      { label: 'Meta lead submits', value: funnel.meta_leads || 0, color: '#3b82f6' },
-      { label: 'CRM ingested', value: funnel.crm_leads || totals.leads || 0, color: '#2563eb' },
-      { label: 'Placed in station', value: funnel.placed_leads || totals.placed || 0, color: '#4f46e5' },
+      { label: 'Impressions served', value: safe(funnel.impressions), color: '#3E4F32' },
+      { label: 'Link clicks', value: safe(funnel.clicks), color: '#526644' },
+      { label: 'Leads captured', value: safe(totals.leads || funnel.crm_leads), color: '#0369A1' },
+      { label: 'Station placed', value: safe(totals.placed || funnel.placed_leads), color: '#904D00' },
     ]
     : [
-      { label: 'Captured leads', value: totals.leads || 0, color: '#3b82f6' },
-      { label: 'Interested (hot)', value: totals.hot || 0, color: '#059669' },
-      { label: 'Placed in station', value: totals.placed || 0, color: '#4f46e5' },
+      { label: 'Leads captured', value: safe(totals.leads), color: '#3E4F32' },
+      { label: 'Hot / interested', value: safe(totals.hot), color: '#526644' },
+      { label: 'Station placed', value: safe(totals.placed), color: '#904D00' },
     ]
-  const funnelMax = Math.max(1, ...funnelSteps.map((s) => s.value))
+  const funnelBase = Math.max(1, funnelSteps[0]?.value || 0, ...funnelSteps.map((s) => s.value))
 
   const exportCsv = () => {
     const header = ['Date', 'Name', 'Phone', 'Email', 'Source', 'Platform', 'Campaign', 'Form', 'NGO', 'Status', 'Tier', 'Placed']
@@ -166,333 +319,386 @@ export default function SocialLeadsReport() {
   }
 
   if (loading && !data) {
-    return <div className="social-leads"><div className="sl-card sl-empty">Loading leads overview…</div></div>
+    return <LeadsReportSkeleton />
   }
+
+  const partners = data?.ngo_options?.length || byNgo.length
+  const delta = totals.change_pct
 
   return (
     <div className="social-leads">
-      {/* ── Filter toolbar ─────────────────────────────────────────── */}
-      <div className="sl-toolbar">
-        <label className="sl-field">
-          <span>Period</span>
-          <select
-            className="sl-select"
-            value={from && to ? 'custom' : days}
-            onChange={(e) => { setDays(e.target.value); setFrom(''); setTo('') }}
-          >
-            <option value="7">Last 7 days</option>
-            <option value="30">Last 30 days</option>
-            <option value="90">Last 90 days</option>
-            {from && to && <option value="custom">Custom range</option>}
-          </select>
-        </label>
-
-        <label className="sl-field">
-          <span>From</span>
-          <input className="sl-input" type="date" value={from} max={to || undefined} onChange={(e) => setFrom(e.target.value)} />
-        </label>
-
-        <label className="sl-field">
-          <span>To</span>
-          <input className="sl-input" type="date" value={to} min={from || undefined} onChange={(e) => setTo(e.target.value)} />
-        </label>
-
-        <label className="sl-field">
-          <span>Source</span>
-          <select className="sl-select" value={source} onChange={(e) => setSource(e.target.value)}>
-            <option value="">All sources</option>
-            {(data?.sources || []).map((s) => (
-              <option key={s.source} value={s.source}>{SOURCE_LABEL[s.key] || s.source}</option>
-            ))}
-          </select>
-        </label>
-
-        <label className="sl-field">
-          <span>NGO</span>
-          <select className="sl-select" value={ngo} onChange={(e) => setNgo(e.target.value)}>
-            <option value="">All NGOs</option>
-            {(data?.ngo_options || [
-              { ngo: 'BSCT' }, { ngo: 'AFLF' }, { ngo: 'MANN' }, { ngo: 'Unmapped' },
-            ]).map((o) => (
-              <option key={o.ngo} value={o.ngo}>
-                {o.ngo}{typeof o.count === 'number' ? ` (${o.count})` : ''}
-              </option>
-            ))}
-          </select>
-        </label>
-
-        <label className="sl-field">
-          <span>Platform</span>
-          <select className="sl-select" value={platform} onChange={(e) => setPlatform(e.target.value)}>
-            <option value="">All</option>
-            <option value="fb">Facebook</option>
-            <option value="ig">Instagram</option>
-          </select>
-        </label>
-
-        <label className="sl-field">
-          <span>Intent tier</span>
-          <select className="sl-select" value={tier} onChange={(e) => setTier(e.target.value)}>
-            {TIER_OPTIONS.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
-          </select>
-        </label>
-
-        <label className="sl-field sl-search">
-          <span>Search</span>
-          <input
-            className="sl-input"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Name, phone, email or campaign"
-          />
-        </label>
-
-        <div className="sl-toolbar-actions">
-          <button className="sl-btn" type="button" onClick={load} disabled={loading}>{loading ? 'Loading…' : 'Refresh'}</button>
-          <button className="sl-btn" type="button" onClick={resetFilters}>Reset</button>
-          <button className="sl-btn sl-btn-primary" type="button" onClick={exportCsv} disabled={!recent.length}>Export CSV</button>
+      {/* Page header */}
+      <header className="sl-page-head sl-stagger" style={{ '--stagger': 0 }}>
+        <div>
+          <h1>Leads Report</h1>
+          <p>Cross-channel lead ingestion, conversion funnel, campaign attribution, and live inbound feed.</p>
         </div>
-      </div>
+        <span className="sl-range-pill">{data?.from || '—'} → {data?.to || '—'}</span>
+      </header>
+
+      {/* Compact 5-filter analytics toolbar */}
+      <section className="sl-card sl-filters sl-stagger" style={{ '--stagger': 1 }} aria-label="Lead report filters">
+        <div className="sl-filter-row">
+          <div className="sl-date-range">
+            <span className="sl-filter-label">From</span>
+            <input
+              className="sl-date-input"
+              type="date"
+              aria-label="From date"
+              value={from}
+              max={to || undefined}
+              onChange={(e) => setFrom(e.target.value)}
+            />
+            <span className="sl-range-arrow" aria-hidden="true">→</span>
+            <span className="sl-filter-label">To</span>
+            <input
+              className="sl-date-input"
+              type="date"
+              aria-label="To date"
+              value={to}
+              min={from || undefined}
+              onChange={(e) => setTo(e.target.value)}
+            />
+          </div>
+
+          <label className="sl-inline-select">
+            <span className="sl-filter-label">Source</span>
+            <select aria-label="Filter by source" value={source} onChange={(e) => setSource(e.target.value)}>
+              <option value="">All sources</option>
+              {(data?.sources || []).map((s) => (
+                <option key={s.source} value={s.source}>{SOURCE_LABEL[s.key] || s.source}</option>
+              ))}
+            </select>
+          </label>
+
+          <label className="sl-inline-select">
+            <span className="sl-filter-label">NGO</span>
+            <select aria-label="Filter by NGO" value={ngo} onChange={(e) => setNgo(e.target.value)}>
+              <option value="">All NGOs</option>
+              {(data?.ngo_options || []).map((o) => (
+                <option key={o.ngo} value={o.ngo}>{o.ngo}</option>
+              ))}
+            </select>
+          </label>
+
+          <label className="sl-inline-select">
+            <span className="sl-filter-label">Platform</span>
+            <select aria-label="Filter by platform" value={platform} onChange={(e) => setPlatform(e.target.value)}>
+              <option value="">All</option>
+              <option value="fb">Facebook</option>
+              <option value="ig">Instagram</option>
+            </select>
+          </label>
+        </div>
+
+        <div className="sl-filter-foot">
+          <div className="sl-status-line">
+            <i aria-hidden="true" />
+            <span className="sl-filter-summary">
+              Showing all {num(totals.leads)} leads across {partners} NGO{partners === 1 ? '' : 's'} partner{partners === 1 ? '' : 's'}
+            </span>
+          </div>
+          <div className="sl-filter-actions">
+            <button type="button" className="sl-btn" onClick={load} disabled={loading}>
+              <Icon name="refresh" size={15} /> {loading ? 'Loading…' : 'Refresh'}
+            </button>
+            <button type="button" className="sl-btn sl-btn-text" onClick={resetFilters}>Reset</button>
+            <button type="button" className="sl-btn sl-btn-primary" onClick={exportCsv} disabled={!recent.length}>
+              <Icon name="download" size={15} /> Export CSV
+            </button>
+          </div>
+        </div>
+      </section>
 
       {error && <div className="sl-error">{error}</div>}
 
-      {/* ── KPI row ────────────────────────────────────────────────── */}
-      <div className="sl-kpis">
-        <div className="sl-kpi">
-          <div className="sl-kpi-top">
-            <span className="sl-kpi-label">Total leads</span>
-            <KpiIcon color="#4f46e5" bg="#eef2ff">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" /></svg>
-            </KpiIcon>
+      {/* KPI hero + supporting 2x2 */}
+      <section className="sl-kpi-section" aria-label="Lead KPI summary">
+        <article className="sl-hero sl-stagger" style={{ '--stagger': 2 }}>
+          <div className="sl-hero-top">
+            <div>
+              <span className="sl-hero-eyebrow">Total Leads · {data?.days || 30} Days</span>
+              <div className="sl-hero-value-row">
+                <span className="sl-hero-value">{num(totals.leads)}</span>
+                {delta != null && (
+                  <span className="sl-hero-delta">
+                    {delta > 0 ? '▲' : delta < 0 ? '▼' : '■'} {Math.abs(delta)}% vs {num(totals.previous)}
+                  </span>
+                )}
+              </div>
+            </div>
+            <span className="sl-hero-icon"><Icon name="groups" size={20} /></span>
           </div>
-          <div className="sl-kpi-value">
-            {num(totals.leads)}
-            {totals.change_pct != null && (
-              <span className={`sl-delta ${totals.change_pct > 0 ? 'up' : totals.change_pct < 0 ? 'down' : 'flat'}`}>
-                {totals.change_pct > 0 ? '▲' : totals.change_pct < 0 ? '▼' : '■'} {Math.abs(totals.change_pct)}%
-              </span>
-            )}
-          </div>
-          <div className="sl-kpi-sub">
-            <span>{custom ? `${num(totals.range_end)} on ${fmtDate(data?.to)}` : `${num(totals.today)} today`}</span>
-            <span>vs {num(totals.previous)} prev</span>
-          </div>
-        </div>
 
-        <div className="sl-kpi">
-          <div className="sl-kpi-top">
-            <span className="sl-kpi-label">Hot / interested</span>
-            <KpiIcon color="#b45309" bg="#fffbeb">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M13 2 3 14h7l-1 8 10-12h-7l1-8z" /></svg>
-            </KpiIcon>
+          <div className="sl-hero-tiles">
+            <div className="sl-hero-tile">
+              <span>Station Placed</span>
+              <div><strong>{num(totals.placed)}</strong><em>{pct(placedRate)}</em></div>
+            </div>
+            <div className="sl-hero-tile">
+              <span>Hot / Interested</span>
+              <div><strong>{num(totals.hot)}</strong><em>Avg {num(totals.avg_score)}</em></div>
+            </div>
           </div>
-          <div className="sl-kpi-value">{num(totals.hot)}</div>
-          <div className="sl-kpi-sub">
-            <span>Avg score {totals.avg_score || 0}</span>
-            <span>{num(totals.scored)} scored</span>
-          </div>
-        </div>
+        </article>
 
-        <div className="sl-kpi">
-          <div className="sl-kpi-top">
-            <span className="sl-kpi-label">Station placed</span>
-            <KpiIcon color="#0891b2" bg="#ecfeff">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m9 12 2 2 4-4" /><circle cx="12" cy="12" r="9" /></svg>
-            </KpiIcon>
-          </div>
-          <div className="sl-kpi-value">{num(totals.placed)}</div>
-          <div className="sl-kpi-sub">
-            <span>{pct(placedRate)} placement</span>
-            <span>{num(totals.mapped)} mapped</span>
-          </div>
-        </div>
+        <div className="sl-kpi-grid">
+          <article className="sl-kpi-card sl-stagger" style={{ '--stagger': 3 }}>
+            <div className="sl-kpi-card-head">
+              <span>Social Split</span>
+              <i className="is-sage"><Icon name="share" size={15} /></i>
+            </div>
+            <div className="sl-social-split">
+              <span className="sl-fb">{num(totals.facebook)}</span><small>FB</small>
+              <span className="sl-sep">/</span>
+              <span className="sl-ig">{num(totals.instagram)}</span><small>IG</small>
+            </div>
+            <div className="sl-split-bar">
+              <i style={{ width: `${fbShare}%`, background: '#0369A1' }} />
+              <i style={{ width: `${100 - fbShare}%`, background: '#904D00' }} />
+            </div>
+            <div className="sl-kpi-card-foot">
+              <span>{num(totals.google)} Google</span>
+              <span>{num(totals.unscored)} unscored</span>
+            </div>
+          </article>
 
-        <div className="sl-kpi">
-          <div className="sl-kpi-top">
-            <span className="sl-kpi-label">Social split</span>
-            <KpiIcon color="#7c3aed" bg="#f5f3ff">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="9" /><path d="M12 3v9h9" /></svg>
-            </KpiIcon>
-          </div>
-          <div className="sl-kpi-value">
-            <span style={{ color: '#2563eb' }}>{num(totals.facebook)}</span>
-            <small>FB</small>
-            <span style={{ color: '#cbd5e1' }}>/</span>
-            <span style={{ color: '#db2777' }}>{num(totals.instagram)}</span>
-            <small>IG</small>
-          </div>
-          <div className="sl-kpi-sub">
-            <span>{num(totals.google)} Google</span>
-            <span>{num(totals.unscored)} unscored</span>
-          </div>
-        </div>
+          <article className="sl-kpi-card sl-stagger" style={{ '--stagger': 4 }}>
+            <div className="sl-kpi-card-head">
+              <span>Meta Spend / CPL</span>
+              <i className="is-sage"><Icon name="payments" size={15} /></i>
+            </div>
+            <div className="sl-spend-row">
+              <strong>{insights ? money(insights.cpl) : '—'}</strong>
+              <span className="sl-mini-pill">{insights ? `${num(insights.clicks)} clicks` : 'No Meta account'}</span>
+            </div>
+            <div className="sl-kpi-card-foot is-line">
+              <span>Total Spend</span>
+              <strong>{insights ? money(insights.spend) : '—'}</strong>
+            </div>
+          </article>
 
-        <div className="sl-kpi">
-          <div className="sl-kpi-top">
-            <span className="sl-kpi-label">Meta spend / CPL</span>
-            <KpiIcon color="#059669" bg="#ecfdf5">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 1v22M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6" /></svg>
-            </KpiIcon>
-          </div>
-          <div className="sl-kpi-value">{insights ? money(insights.cpl) : '—'}</div>
-          <div className="sl-kpi-sub">
-            {insights
-              ? <><span>Spend {money(insights.spend)}</span><span>{num(insights.clicks)} clicks</span></>
-              : <span>{custom ? 'Custom range: rolling-period metric' : 'Connect a Meta ad account'}</span>}
-          </div>
-        </div>
+          <article className="sl-kpi-card sl-stagger" style={{ '--stagger': 5 }}>
+            <div className="sl-kpi-card-head">
+              <span>Lead Quality</span>
+              <i className="is-amber"><Icon name="insights" size={15} /></i>
+            </div>
+            <div className="sl-quality-bar">
+              <i style={{ width: `${(safe(totals.hot) / qualityTotal) * 100}%`, background: '#904D00' }} />
+              <i style={{ width: `${(safe(totals.review) / qualityTotal) * 100}%`, background: '#3E4F32' }} />
+              <i style={{ width: `${(safe(totals.low) / qualityTotal) * 100}%`, background: '#B8C2B3' }} />
+              <i style={{ width: `${(safe(totals.unscored) / qualityTotal) * 100}%`, background: '#DCE2D8' }} />
+            </div>
+            <div className="sl-quality-legend">
+              <span><strong>{num(totals.hot)}</strong> Hot</span>
+              <span><strong>{num(totals.review)}</strong> Review</span>
+              <span><strong>{num(totals.low)}</strong> Low</span>
+              <span><strong>{num(totals.unscored)}</strong> —</span>
+            </div>
+          </article>
 
-        <div className="sl-kpi">
-          <div className="sl-kpi-top">
-            <span className="sl-kpi-label">Lead quality</span>
-            <KpiIcon color="#64748b" bg="#f1f5f9">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 3v18h18" /><path d="M7 14l3-3 3 3 4-6" /></svg>
-            </KpiIcon>
-          </div>
-          <div className="sl-bar" style={{ marginTop: 4, height: 10 }}>
-            <i style={{ width: `${(safe(totals.interested) / qualityTotal) * 100}%`, background: '#059669', float: 'left' }} />
-            <i style={{ width: `${(safe(totals.review) / qualityTotal) * 100}%`, background: '#d97706', float: 'left' }} />
-            <i style={{ width: `${(safe(totals.low) / qualityTotal) * 100}%`, background: '#cbd5e1', float: 'left' }} />
-            <i style={{ width: `${(safe(totals.unscored) / qualityTotal) * 100}%`, background: '#e2e8f0', float: 'left' }} />
-          </div>
-          <div className="sl-kpi-sub">
-            <span>Hot {num(totals.interested)} · Review {num(totals.review)}</span>
-            <span>Low {num(totals.low)} · — {num(totals.unscored)}</span>
-          </div>
+          <article className="sl-kpi-card sl-stagger" style={{ '--stagger': 6 }}>
+            <div className="sl-kpi-card-head">
+              <span>Mapping Coverage</span>
+              <i className="is-blue"><Icon name="check" size={15} /></i>
+            </div>
+            <div className="sl-spend-row">
+              <strong>{num(totals.mapped)} / {num(totals.leads)}</strong>
+              <span className="sl-mini-pill is-blue">{pct(mappedRate)}</span>
+            </div>
+            <div className="sl-kpi-card-foot is-line">
+              <span>{num(totals.scored)} scored</span>
+              <span>{num(totals.today)} today</span>
+            </div>
+          </article>
         </div>
-      </div>
+      </section>
 
-      {/* ── Trend + channel mix ────────────────────────────────────── */}
-      <div className="sl-grid-2">
-        <div className="sl-card">
+      {/* Outreach campaigns: two balanced cards */}
+      <section className="sl-outreach-grid" aria-label="Outreach campaigns">
+        <article className="sl-card sl-outreach-card sl-stagger" style={{ '--stagger': 7 }}>
+          <div className="sl-outreach-card-top">
+            <div className="sl-outreach-card-title">
+              <span className="sl-outreach-icon is-sage"><Icon name="mail" size={18} /></span>
+              <span>Email Campaigns</span>
+            </div>
+            <span className="sl-mini-pill">{pct(emailReach / 100)} reach</span>
+          </div>
+          <div className="sl-outreach-stats">
+            <div>
+              <strong>{num(emailCamp.count)}</strong>
+              <span>campaigns sent</span>
+            </div>
+            <span className="sl-outreach-recipients">{num(emailCamp.recipients)} recipients</span>
+          </div>
+          <div className="sl-outreach-bar">
+            <i style={{ width: `${emailReach}%`, background: 'var(--sl-primary)' }} />
+          </div>
+          <div className="sl-outreach-foot">
+            <span>{num(emailCamp.replies)} email replies</span>
+            <span>{pct(safe(emailCamp.reply_rate) / 100)} reply rate</span>
+          </div>
+        </article>
+
+        <article className="sl-card sl-outreach-card sl-stagger" style={{ '--stagger': 8 }}>
+          <div className="sl-outreach-card-top">
+            <div className="sl-outreach-card-title">
+              <span className="sl-outreach-icon is-blue"><Icon name="chat" size={18} /></span>
+              <span>WhatsApp Campaigns</span>
+            </div>
+            <span className="sl-mini-pill is-blue">{pct(waReach / 100)} reach</span>
+          </div>
+          <div className="sl-outreach-stats">
+            <div>
+              <strong>{num(waCamp.count)}</strong>
+              <span>broadcasts sent</span>
+            </div>
+            <span className="sl-outreach-recipients">{num(waCamp.recipients)} recipients</span>
+          </div>
+          <div className="sl-outreach-bar">
+            <i style={{ width: `${waReach}%`, background: 'var(--sl-tertiary)' }} />
+          </div>
+          <div className="sl-outreach-foot">
+            <span>{num(waCamp.leads)} inbound leads</span>
+            <span>{pct(safe(waCamp.response_rate) / 100)} response</span>
+          </div>
+        </article>
+      </section>
+
+      {/* Ingestion chart + Channel mix */}
+      <section className="sl-two-col" aria-label="Lead trajectory and channel mix">
+        <article className="sl-card sl-chart-card sl-stagger" style={{ '--stagger': 10 }}>
           <div className="sl-card-head">
             <div>
-              <h3 className="sl-card-title">Leads ingestion &amp; trajectory</h3>
-              <div className="sl-card-sub">Daily leads by source, with hot and placed lines</div>
+              <h2>Leads ingestion &amp; trajectory</h2>
+              <p>Daily leads by source, with hot and placed trend lines</p>
             </div>
             <span className="sl-pill">{data?.days || 30}-day view</span>
           </div>
           <div className="sl-chart">
             <ResponsiveContainer>
-              <ComposedChart data={series} margin={{ top: 4, right: 8, left: -18, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
-                <XAxis dataKey="date" tickFormatter={fmtDate} tick={{ fontSize: 10 }} interval="preserveStartEnd" />
-                <YAxis tick={{ fontSize: 10 }} allowDecimals={false} />
-                <Tooltip labelFormatter={fmtDate} />
-                <Legend wrapperStyle={{ fontSize: 11 }} />
-                <Bar dataKey="meta" name="Meta" stackId="s" fill={SOURCE_COLOR.meta} />
-                <Bar dataKey="google" name="Google" stackId="s" fill={SOURCE_COLOR.google} />
-                <Bar dataKey="whatsapp" name="WhatsApp" stackId="s" fill={SOURCE_COLOR.whatsapp} />
-                <Bar dataKey="email" name="Email" stackId="s" fill={SOURCE_COLOR.email} />
-                <Bar dataKey="linkedin" name="LinkedIn" stackId="s" fill={SOURCE_COLOR.linkedin} />
-                <Line type="monotone" dataKey="hot" name="Hot" stroke="#059669" strokeWidth={2} dot={false} />
-                <Line type="monotone" dataKey="placed" name="Placed" stroke="#4f46e5" strokeWidth={2} dot={false} strokeDasharray="4 3" />
+              <ComposedChart data={series} margin={{ top: 6, right: 10, left: -16, bottom: 0 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#DCE2D8" vertical={false} />
+                <XAxis dataKey="date" tickFormatter={fmtDate} tick={{ fontSize: 10, fill: '#485244', fontFamily: 'DM Mono, monospace' }} interval="preserveStartEnd" axisLine={{ stroke: '#6C7668' }} tickLine={false} />
+                <YAxis tick={{ fontSize: 10, fill: '#485244', fontFamily: 'DM Mono, monospace' }} allowDecimals={false} axisLine={false} tickLine={false} />
+                <Tooltip labelFormatter={fmtDate} contentStyle={{ fontSize: 12, borderRadius: 10, border: '1px solid #DCE2D8' }} />
+                <Bar dataKey="meta" name="Meta" stackId="s" fill="#0369A1" radius={[2, 2, 0, 0]} />
+                <Bar dataKey="google" name="Google" stackId="s" fill="#904D00" />
+                <Bar dataKey="whatsapp" name="WhatsApp" stackId="s" fill="#3E4F32" />
+                <Bar dataKey="email" name="Email" stackId="s" fill="#6C7668" />
+                <Line type="monotone" dataKey="placed" name="Placed" stroke="#0369A1" strokeWidth={2} strokeDasharray="4 3" dot={false} />
+                <Line type="monotone" dataKey="hot" name="Hot" stroke="#904D00" strokeWidth={2} dot={false} />
               </ComposedChart>
             </ResponsiveContainer>
           </div>
-        </div>
+          <div className="sl-chart-legend">
+            <span><i className="is-sq" style={{ background: '#0369A1' }} />Meta</span>
+            <span><i className="is-sq" style={{ background: '#3E4F32' }} />WhatsApp</span>
+            <span><i className="is-sq" style={{ background: '#904D00' }} />Google</span>
+            <span><i className="is-line" style={{ background: '#904D00' }} />Hot</span>
+            <span><i className="is-line" style={{ background: '#0369A1' }} />Placed</span>
+          </div>
+        </article>
 
-        <div className="sl-card">
+        <article className="sl-card sl-channel-card sl-stagger" style={{ '--stagger': 11 }}>
           <div className="sl-card-head">
             <div>
-              <h3 className="sl-card-title">Channel mix</h3>
-              <div className="sl-card-sub">Share of volume + placement yield</div>
+              <h2>Channel mix</h2>
+              <p>Volume share &amp; yield</p>
             </div>
-            <span className="sl-pill">{num(totals.leads)} leads</span>
+            <span className="sl-pill">{num(totals.leads)}</span>
           </div>
-          <div className="sl-mix">
+          <div className="sl-channel-list">
             {bySource.map((s) => {
               const share = totals.leads ? s.leads / totals.leads : 0
               const yieldPct = s.leads ? s.placed / s.leads : 0
+              const color = SOURCE_COLOR[s.key] || '#6C7668'
               return (
-                <div key={s.source}>
-                  <div className="sl-mix-head">
-                    <span className="sl-mix-name">
-                      <span className="sl-dot" style={{ background: SOURCE_COLOR[s.key] || '#94a3b8' }} />
-                      {SOURCE_LABEL[s.key] || s.source}
-                    </span>
-                    <span className="sl-mix-meta">{num(s.leads)} · {pct(share)}</span>
+                <div className="sl-channel-item" key={s.source}>
+                  <div className="sl-channel-top">
+                    <span className="sl-channel-name"><i style={{ background: color }} />{SOURCE_LABEL[s.key] || s.source}</span>
+                    <span className="sl-channel-meta">{num(s.leads)} · {pct(share)}</span>
                   </div>
-                  <div className="sl-bar">
-                    <i style={{ width: `${(s.leads / sourceMax) * 100}%`, background: SOURCE_COLOR[s.key] || '#94a3b8' }} />
+                  <div className="sl-channel-bar">
+                    <i style={{ width: `${Math.max(2, share * 100)}%`, background: color }} />
                   </div>
-                  <div className="sl-mix-head" style={{ marginTop: 3, marginBottom: 0 }}>
-                    <span className="sl-soft" style={{ fontSize: 10.5 }}>Placed {num(s.placed)}</span>
-                    <span className="sl-soft" style={{ fontSize: 10.5 }}>Yield {pct(yieldPct)}</span>
+                  <div className="sl-channel-foot">
+                    <span>{num(s.placed)} placed</span>
+                    <span>{pct(yieldPct)} yield</span>
                   </div>
                 </div>
               )
             })}
             {!bySource.length && <div className="sl-empty">No leads in this period.</div>}
           </div>
-        </div>
-      </div>
+        </article>
+      </section>
 
-      {/* ── Funnel + NGO matrix ────────────────────────────────────── */}
-      <div className="sl-grid-eq">
-        <div className="sl-card">
+      {/* Funnel + NGO cards */}
+      <section className="sl-two-col is-funnel" aria-label="Conversion funnel and partner fulfilment">
+        <article className="sl-card sl-stagger" style={{ '--stagger': 12 }}>
           <div className="sl-card-head">
             <div>
-              <h3 className="sl-card-title">Conversion funnel</h3>
-              <div className="sl-card-sub">{funnel ? 'Meta ad impressions through station placement' : 'Captured leads through station placement'}</div>
+              <h2>Conversion funnel</h2>
+              <p>Impressions to station placement</p>
             </div>
             <span className="sl-pill">{pct(placedRate)} placed</span>
           </div>
-          <div className="sl-funnel">
+          <div className="sl-funnel-list">
             {funnelSteps.map((step, i) => (
-              <div className="sl-funnel-row" key={step.label}>
+              <div className="sl-funnel-step" key={step.label}>
                 <div className="sl-funnel-head">
-                  <span><b style={{ color: 'var(--ink-soft)', marginRight: 6 }}>{i + 1}</b>{step.label}</span>
-                  <b>{num(step.value)}</b>
+                  <span><b>{i + 1}.</b> {step.label}</span>
+                  <em>{num(step.value)}{step.label === 'Station placed' ? ` · ${pct(placedRate)} placed` : ''}</em>
                 </div>
-                <div className="sl-bar" style={{ height: 10 }}>
-                  <i style={{ width: `${Math.max(1.5, (step.value / funnelMax) * 100)}%`, background: step.color }} />
+                <div className="sl-funnel-bar">
+                  <i style={{ width: `${Math.max(2, (step.value / funnelBase) * 100)}%`, background: step.color }} />
                 </div>
               </div>
             ))}
           </div>
-        </div>
+        </article>
 
-        <div className="sl-card">
+        <article className="sl-card sl-stagger" style={{ '--stagger': 13 }}>
           <div className="sl-card-head">
             <div>
-              <h3 className="sl-card-title">NGO &amp; station fulfilment</h3>
-              <div className="sl-card-sub">Leads and placements per partner</div>
+              <h2>NGO &amp; station fulfilment</h2>
+              <p>Leads and placements per partner</p>
             </div>
             <span className="sl-pill">{byNgo.length} partners</span>
           </div>
-          <div className="sl-ngo">
+          <div className="sl-ngo-grid">
             {byNgo.map((n) => {
               const rate = n.leads ? n.placed / n.leads : 0
+              const tone = rate >= 0.5 ? 'is-primary' : n.placed > 0 ? 'is-blue' : 'is-muted'
               return (
-                <div className="sl-ngo-row" key={n.ngo}>
-                  <div className="sl-ngo-head">
-                    <span className="sl-ngo-name">
-                      {n.ngo}
-                      {n.ngo === 'Unmapped'
-                        ? <span className="sl-tag">QUEUE</span>
-                        : <span className="sl-tag">{n.placed} placed</span>}
-                    </span>
-                    <span className="sl-ngo-meta">{num(n.leads)} leads · {pct(rate)}</span>
+                <div className="sl-ngo-card" key={n.ngo}>
+                  <div className="sl-ngo-card-top">
+                    <strong>{n.ngo === 'Unmapped' ? 'Other' : n.ngo}</strong>
+                    <span className={`sl-mini-pill ${tone}`}>{num(n.placed)} placed</span>
                   </div>
-                  <div className="sl-bar">
-                    <i style={{ width: `${Math.max(1.5, rate * 100)}%`, background: n.ngo === 'Unmapped' ? '#d97706' : 'var(--primary)' }} />
+                  <div className="sl-channel-bar">
+                    <i style={{ width: `${Math.max(0, Math.min(100, rate * 100))}%`, background: rate >= 0.5 ? '#3E4F32' : n.placed > 0 ? '#0369A1' : '#B8C2B3' }} />
+                  </div>
+                  <div className="sl-ngo-card-foot">
+                    <span>{num(n.leads)} leads</span>
+                    <span>{pct(rate)} rate</span>
                   </div>
                 </div>
               )
             })}
             {!byNgo.length && <div className="sl-empty">No leads in this period.</div>}
           </div>
-        </div>
-      </div>
+        </article>
+      </section>
 
-      {/* ── Campaign + form tables ─────────────────────────────────── */}
-      <div className="sl-grid-eq">
-        <div className="sl-card">
+      {/* Campaign + form tables */}
+      <section className="sl-two-col is-tables" aria-label="Campaign and form performance">
+        <article className="sl-card sl-table-card is-wide sl-stagger" style={{ '--stagger': 14 }}>
           <div className="sl-card-head">
             <div>
-              <h3 className="sl-card-title">Campaign performance</h3>
-              <div className="sl-card-sub">Top campaigns by leads</div>
+              <h2>Campaign performance</h2>
+              <p>Top campaigns by leads</p>
             </div>
             <span className="sl-pill">{byCampaign.length} campaigns</span>
           </div>
@@ -508,26 +714,26 @@ export default function SocialLeadsReport() {
                 </tr>
               </thead>
               <tbody>
-                {byCampaign.map((c, i) => (
+                {byCampaign.slice(0, 12).map((c, i) => (
                   <tr key={`${c.source}-${c.campaign_id || c.campaign_name || i}`}>
-                    <td className="sl-clip sl-strong" title={c.campaign_name || c.campaign_id}>{c.campaign_name || c.campaign_id || '—'}</td>
+                    <td className="sl-strong sl-clip" title={c.campaign_name || c.campaign_id}>{c.campaign_name || c.campaign_id || '—'}</td>
                     <td><SourceBadge sourceKey={data?.sources?.find((s) => s.source === c.source)?.key} text={c.source} /></td>
-                    <td className="num sl-strong">{num(c.leads)}</td>
-                    <td className="num">{num(c.hot)}</td>
-                    <td className="num">{num(c.placed)}</td>
+                    <td className="num sl-mono">{num(c.leads)}</td>
+                    <td className="num sl-mono sl-muted">{num(c.hot)}</td>
+                    <td className="num sl-mono">{num(c.placed)}</td>
                   </tr>
                 ))}
                 {!byCampaign.length && <tr><td colSpan={5}><div className="sl-empty">No campaigns yet.</div></td></tr>}
               </tbody>
             </table>
           </div>
-        </div>
+        </article>
 
-        <div className="sl-card">
+        <article className="sl-card sl-table-card sl-stagger" style={{ '--stagger': 15 }}>
           <div className="sl-card-head">
             <div>
-              <h3 className="sl-card-title">Form performance</h3>
-              <div className="sl-card-sub">Lead assets by NGO</div>
+              <h2>Form performance</h2>
+              <p>Lead assets by NGO</p>
             </div>
             <span className="sl-pill">{byForm.length} forms</span>
           </div>
@@ -543,33 +749,33 @@ export default function SocialLeadsReport() {
                 </tr>
               </thead>
               <tbody>
-                {byForm.map((f, i) => (
+                {byForm.slice(0, 12).map((f, i) => (
                   <tr key={`${f.source}-${f.form_id || f.form_name || i}`}>
-                    <td className="sl-clip sl-strong" title={f.form_name || f.form_id}>{f.form_name || f.form_id || '—'}</td>
-                    <td className="sl-soft">{f.ngo || '—'}</td>
-                    <td className="num sl-strong">{num(f.leads)}</td>
-                    <td className="num">{num(f.hot)}</td>
-                    <td className="num">{num(f.placed)}</td>
+                    <td className="sl-strong sl-clip" title={f.form_name || f.form_id}>{f.form_name || f.form_id || '—'}</td>
+                    <td className="sl-mono sl-muted">{f.ngo || '—'}</td>
+                    <td className="num sl-mono">{num(f.leads)}</td>
+                    <td className="num sl-mono sl-muted">{num(f.hot)}</td>
+                    <td className="num sl-mono">{num(f.placed)}</td>
                   </tr>
                 ))}
                 {!byForm.length && <tr><td colSpan={5}><div className="sl-empty">No forms yet.</div></td></tr>}
               </tbody>
             </table>
           </div>
-        </div>
-      </div>
+        </article>
+      </section>
 
-      {/* ── Live feed ──────────────────────────────────────────────── */}
-      <div className="sl-card">
-        <div className="sl-feed-head">
+      {/* Live inbound leads */}
+      <section className="sl-card sl-live-card sl-stagger" style={{ '--stagger': 16 }} aria-label="Live inbound leads">
+        <div className="sl-card-head">
           <div>
-            <h3 className="sl-card-title">Live inbound leads</h3>
-            <div className="sl-card-sub">{num(recent.length)} shown · {data?.from} → {data?.to}</div>
+            <h2>Live inbound leads</h2>
+            <p>{num(recent.length)} shown · {data?.from || '—'} → {data?.to || '—'}</p>
           </div>
           <span className="sl-pill">{loading ? 'Syncing…' : 'Up to date'}</span>
         </div>
         <div className="sl-table-wrap">
-          <table className="sl-table">
+          <table className="sl-table sl-live-table">
             <thead>
               <tr>
                 <th>Time</th>
@@ -580,24 +786,24 @@ export default function SocialLeadsReport() {
                 <th>Campaign</th>
                 <th>NGO</th>
                 <th>Status</th>
-                <th>Placed</th>
+                <th className="num">Placed</th>
               </tr>
             </thead>
             <tbody>
               {paged.map((r) => (
                 <tr key={r.id}>
-                  <td className="sl-soft" style={{ whiteSpace: 'nowrap' }}>{fmtDateTime(r.created_at)}</td>
-                  <td className="sl-strong" style={{ whiteSpace: 'nowrap' }}>{r.name || '—'}</td>
-                  <td className="sl-soft" style={{ whiteSpace: 'nowrap' }}>{r.phone || '—'}</td>
+                  <td className="sl-mono sl-muted sl-nowrap">{fmtDateTime(r.created_at)}</td>
+                  <td className="sl-strong sl-nowrap">{r.name || '—'}</td>
+                  <td className="sl-mono sl-muted sl-nowrap">{r.phone || '—'}</td>
                   <td><SourceBadge sourceKey={data?.sources?.find((s) => s.source === r.source)?.key} text={r.source} /></td>
-                  <td className="sl-soft">{r.platform || '—'}</td>
-                  <td className="sl-clip" title={r.campaign_name}>{r.campaign_name || '—'}</td>
-                  <td>{r.ngo || '—'}</td>
-                  <td className="sl-soft">{r.status || '—'}</td>
-                  <td>
+                  <td className="sl-muted">{r.platform || '—'}</td>
+                  <td className="sl-clip sl-muted" title={r.campaign_name}>{r.campaign_name || '—'}</td>
+                  <td className="sl-mono">{r.ngo || '—'}</td>
+                  <td className="sl-muted">{r.status || '—'}</td>
+                  <td className="num">
                     {r.placed
-                      ? <span className="sl-badge ok">Placed</span>
-                      : <span className="sl-badge idle">—</span>}
+                      ? <span className="sl-source-badge is-whatsapp">Placed</span>
+                      : <span className="sl-muted">—</span>}
                   </td>
                 </tr>
               ))}
@@ -605,19 +811,12 @@ export default function SocialLeadsReport() {
             </tbody>
           </table>
         </div>
-        {pageCount > 1 && (
-          <div className="sl-pager">
-            <button className="sl-btn" type="button" disabled={safePage <= 1} onClick={() => setPage(safePage - 1)}>Prev</button>
-            <span>Page {safePage} / {pageCount}</span>
-            <button className="sl-btn" type="button" disabled={safePage >= pageCount} onClick={() => setPage(safePage + 1)}>Next</button>
-          </div>
-        )}
-      </div>
+        <div className="sl-live-foot">
+          <button type="button" className="sl-page-btn" disabled={safePage <= 1} onClick={() => setPage(safePage - 1)}>Prev</button>
+          <span className="sl-page-indicator">Page {safePage} / {pageCount}</span>
+          <button type="button" className="sl-page-btn is-next" disabled={safePage >= pageCount} onClick={() => setPage(safePage + 1)}>Next</button>
+        </div>
+      </section>
     </div>
   )
-}
-
-function SourceBadge({ sourceKey, text }) {
-  const key = sourceKey || 'other'
-  return <span className={`sl-badge src-${key}`}>{SOURCE_LABEL[key] || text}</span>
 }

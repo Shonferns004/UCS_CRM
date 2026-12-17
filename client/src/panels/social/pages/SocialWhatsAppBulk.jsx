@@ -176,9 +176,49 @@ export default function SocialWhatsAppBulk() {
   const loadThreads = useCallback(async ({ silent = false } = {}) => {
     if (!silent) setLoadingThreads(true)
     try {
-      const qs = accountFilter !== 'all' ? `?accountId=${encodeURIComponent(accountFilter)}` : ''
-      const data = await apiGet(`/whatsapp/chats${qs}`)
-      const list = Array.isArray(data) ? data : []
+      let list = []
+      if (accountFilter === 'all') {
+        try {
+          const data = await apiGet('/whatsapp/chats')
+          list = Array.isArray(data) ? data : []
+        } catch {
+          list = []
+        }
+        // Fallback: if the combined endpoint returns nothing, fetch every
+        // account's chats individually and merge them so "All accounts" works.
+        if (list.length === 0 && accounts.length > 0) {
+          const results = await Promise.allSettled(accounts.map(async (acc) => {
+            const data = await apiGet(`/whatsapp/chats?accountId=${encodeURIComponent(acc.id)}`)
+            return (Array.isArray(data) ? data : []).map((t) => ({
+              ...t,
+              accountId: t.accountId || acc.id,
+              accountName: t.accountName || acc.name || '',
+              project: t.project || acc.project || '',
+            }))
+          }))
+          const merged = new Map()
+          for (const result of results) {
+            if (result.status !== 'fulfilled') continue
+            for (const thread of result.value) {
+              const key = thread.threadKey || `${thread.phone}-${thread.accountId || thread.project || 'unknown'}`
+              merged.set(key, thread)
+            }
+          }
+          list = [...merged.values()]
+        }
+      } else {
+        const data = await apiGet(`/whatsapp/chats?accountId=${encodeURIComponent(accountFilter)}`)
+        list = Array.isArray(data) ? data : []
+      }
+      const accountById = new Map(accounts.map((a) => [String(a.id), a]))
+      list = list.map((t) => {
+        const acc = t.accountId ? accountById.get(String(t.accountId)) : null
+        return {
+          ...t,
+          accountName: t.accountName || acc?.name || '',
+          project: t.project || acc?.project || '',
+        }
+      })
       setThreads(list)
       setSelected((prev) => (prev ? (list.find((t) => t.threadKey === prev.threadKey) || prev) : prev))
     } catch {
@@ -186,7 +226,7 @@ export default function SocialWhatsAppBulk() {
     } finally {
       if (!silent) setLoadingThreads(false)
     }
-  }, [accountFilter])
+  }, [accountFilter, accounts])
 
   useEffect(() => {
     loadThreads()
@@ -449,7 +489,17 @@ export default function SocialWhatsAppBulk() {
                     </span>
                     <span className="wa-thread-body">
                       <span className="wa-thread-top">
-                        <span className="wa-thread-name">{displayName}</span>
+                        <span className="wa-thread-name-row">
+                          <span className="wa-thread-name">{displayName}</span>
+                          {(t.accountName || t.project || t.accountId) && (
+                            <span
+                              className="wa-account-tag"
+                              title={t.accountName || t.project || `Account #${t.accountId}`}
+                            >
+                              {t.accountName || t.project || `#${t.accountId}`}
+                            </span>
+                          )}
+                        </span>
                         <span className={`wa-thread-time${isActive ? ' is-active' : ''}`}>{time}</span>
                       </span>
                       <span className="wa-thread-preview-row">

@@ -359,6 +359,73 @@ export const getSocialLeadsOverview = async (req, res) => {
       }
     }
 
+    // Campaigns run in the selected period: bulk email campaigns and WhatsApp
+    // bulk campaigns, with reach + reply/response rates. Best-effort so missing
+    // tables never break the report.
+    let campaigns = {
+      email: { count: 0, recipients: 0, sent: 0, reach_pct: 0, replies: 0, reply_rate: 0 },
+      whatsapp: { count: 0, recipients: 0, sent: 0, reach_pct: 0, leads: 0, response_rate: 0 },
+    };
+    try {
+      const [emailCampaigns, waCampaigns, replyCounts] = await Promise.all([
+        db._pool.query(
+          `select count(*)::int as count,
+                  coalesce(sum(total_recipients), 0)::int as recipients,
+                  coalesce(sum(sent_count), 0)::int as sent
+             from bulk_email_logs
+            where created_at >= $1::date and created_at < $2::date`,
+          [start, endExclusive],
+        ),
+        db._pool.query(
+          `select count(*)::int as count,
+                  coalesce(sum(total_count), 0)::int as recipients,
+                  coalesce(sum(sent_count), 0)::int as sent
+             from campaigns
+            where lower(coalesce(channel, 'whatsapp')) = 'whatsapp'
+              and created_at >= $1::date and created_at < $2::date`,
+          [start, endExclusive],
+        ),
+        db._pool.query(
+          `select
+             count(*) filter (where l.source = 'Bulk Email')::int as email_replies,
+             count(*) filter (where l.source = 'WhatsApp Bulk Reply')::int as wa_leads
+           from leads l
+          where l.source in ('Bulk Email', 'WhatsApp Bulk Reply')
+            and ${EFFECTIVE_AT_SQL} >= $1::date
+            and ${EFFECTIVE_AT_SQL} < $2::date
+            and ${EMAIL_REPLY_SQL}`,
+          [start, endExclusive],
+        ),
+      ]);
+      const ec = emailCampaigns.rows[0] || {};
+      const wc = waCampaigns.rows[0] || {};
+      const rc = replyCounts.rows[0] || {};
+      const eRecip = Number(ec.recipients) || 0;
+      const wRecip = Number(wc.recipients) || 0;
+      const eReplies = Number(rc.email_replies) || 0;
+      const wLeads = Number(rc.wa_leads) || 0;
+      campaigns = {
+        email: {
+          count: Number(ec.count) || 0,
+          recipients: eRecip,
+          sent: Number(ec.sent) || 0,
+          reach_pct: eRecip ? Math.round(((Number(ec.sent) || 0) / eRecip) * 1000) / 10 : 0,
+          replies: eReplies,
+          reply_rate: eRecip ? Math.round((eReplies / eRecip) * 10000) / 100 : 0,
+        },
+        whatsapp: {
+          count: Number(wc.count) || 0,
+          recipients: wRecip,
+          sent: Number(wc.sent) || 0,
+          reach_pct: wRecip ? Math.round(((Number(wc.sent) || 0) / wRecip) * 1000) / 10 : 0,
+          leads: wLeads,
+          response_rate: wRecip ? Math.round((wLeads / wRecip) * 1000) / 10 : 0,
+        },
+      };
+    } catch {
+      /* campaign counts are optional */
+    }
+
     // Dropdown options for the NGO filter. Counts are over the current window
     // and ignore the selected NGO so the list stays stable while filtering.
     const ngoCountOf = (code) => allNgoCounts.get(code)?.count || 0;
@@ -381,6 +448,7 @@ export const getSocialLeadsOverview = async (req, res) => {
       by_form: [...byForm.values()].sort((a, b) => b.leads - a.leads).slice(0, 30),
       by_ngo: [...byNgo.values()].sort((a, b) => b.leads - a.leads),
       quality: { interested: totals.hot, review: totals.review, low: totals.low, unscored: totals.unscored },
+      campaigns,
       ads,
       recent,
     });

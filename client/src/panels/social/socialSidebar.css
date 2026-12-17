@@ -234,6 +234,16 @@
   color: var(--ss-brand-olive-deep);
 }
 
+.social-sidebar .ss-nav-group { display: flex; flex-direction: column; gap: 1px; }
+.social-sidebar .ss-nav-parent { cursor: pointer; }
+.social-sidebar .ss-nav-parent.is-current { color: var(--ss-brand-olive-deep); font-weight: 600; }
+.social-sidebar .ss-nav-parent.is-current .ss-nav-icon { opacity: 1; color: var(--ss-brand-olive-deep); }
+.social-sidebar .ss-nav-chevron { flex-shrink: 0; opacity: 0.65; transition: transform 140ms ease-out; }
+.social-sidebar .ss-nav-chevron.is-open { transform: rotate(180deg); }
+.social-sidebar .ss-nav-sub { display: flex; flex-direction: column; gap: 1px; padding: 2px 0 2px 14px; margin-left: 12px; border-left: 1px solid var(--ss-border-subtle); }
+.social-sidebar .ss-nav-subitem { font-size: 12px; padding: 5px 8px; }
+.social-sidebar .ss-nav-subitem .ss-nav-icon { width: 14px; height: 14px; }
+
 .social-sidebar .ss-nav-item-label {
   overflow: hidden;
   text-overflow: ellipsis;
