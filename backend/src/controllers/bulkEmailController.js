@@ -6,6 +6,7 @@ import {
   createBulkEmailCampaign,
   createBulkEmailTemplate,
   deleteBulkEmailTemplate,
+  getBulkEmailInsights,
   getBulkEmailLog,
   getBulkEmailTemplate,
   getBulkEmailTemplateAttachment,
@@ -14,6 +15,7 @@ import {
   listBulkEmailRecipients,
   listBulkEmailReplies,
   listBulkEmailTemplates,
+  recordBulkEmailOpen,
   runBulkEmailCampaign,
   updateBulkEmailTemplate,
 } from '../services/bulkEmailService.js';
@@ -77,6 +79,31 @@ export async function listRecipients(req, res) {
   } catch (error) {
     return res.status(400).json({ message: error.message });
   }
+}
+
+export async function listEmailInsights(req, res) {
+  try {
+    const insights = await getBulkEmailInsights({ senderId: req.query?.senderId });
+    return res.json(insights);
+  } catch (error) {
+    return res.status(500).json({ message: error.message });
+  }
+}
+
+// Public 1x1 tracking pixel embedded in bulk emails. Always returns a GIF so
+// mail clients never show a broken image, even for stale/invalid tokens.
+export async function trackEmailOpen(req, res) {
+  const logId = req.params?.logId;
+  const email = req.query?.email;
+  try {
+    await recordBulkEmailOpen({ logId, email });
+  } catch { /* best effort */ }
+  const gif = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64');
+  res.setHeader('Content-Type', 'image/gif');
+  res.setHeader('Content-Length', String(gif.length));
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.setHeader('Pragma', 'no-cache');
+  return res.status(200).end(gif);
 }
 
 export async function send(req, res) {

@@ -26,8 +26,7 @@ const EventReports = lazy(() => import('../event-head/pages/EventReports'))
 // works from one workspace: bulk email, WhatsApp bulk, Google Ads/Analytics
 // (incl. GA4) and the lead extractor all point at the same live data.
 const SocialBulk = lazy(() => import('./pages/SocialBulk'))
-const WhatsAppBulkPage = lazy(() => import('./pages/SocialWhatsAppBulk'))
-const MetaAdsPage = lazy(() => import('../accounts/pages/MetaAdsTab'))
+const MetaAdsPage = lazy(() => import('./pages/SocialMetaAds'))
 const SocialGoogleAds = lazy(() => import('./pages/SocialGoogleAds'))
 const SocialExtractor = lazy(() => import('./pages/SocialExtractor'))
 const SocialSettings = lazy(() => import('./pages/SocialSettings'))
@@ -41,8 +40,11 @@ const NAV = [
   { id: 'planner', path: '/social/planner', label: 'Monthly Planner', icon: 'planner' },
   { id: 'suggest-programmes', path: '/social/suggest-programmes', label: 'Suggest Programmes', icon: 'sparkle' },
   { id: 'monthly-report', path: '/social/monthly-report', label: 'Report Card', icon: 'reportcard' },
-  { id: 'leads', path: '/social/leads', label: 'Leads Report', icon: 'leads' },
-  { id: 'bulk', path: '/social/bulk', label: 'Bulk', icon: 'mail' },
+  { id: 'leads', path: '/social/leads', label: 'Dashboard', icon: 'dashboard' },
+  { id: 'bulk', path: '/social/bulk/email', label: 'Bulk', icon: 'mail', children: [
+    { id: 'bulk-email', path: '/social/bulk/email', label: 'Email', icon: 'mail' },
+    { id: 'bulk-whatsapp', path: '/social/bulk/whatsapp', label: 'WhatsApp', icon: 'chat' },
+  ] },
   { id: 'google-ads', path: '/social/google-ads', label: 'Google Analytics', icon: 'analytics' },
   { id: 'meta-ads', path: '/social/meta-ads', label: 'Meta Ads', icon: 'meta' },
   { id: 'extractor', path: '/social/extractor', label: 'Extractor', icon: 'extractor' },
@@ -61,6 +63,7 @@ const ICONS = {
   report: <svg className="ss-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>,
   reportcard: <svg className="ss-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="10" r="1.6"/><path d="M13 8.5h4M13 12h4M7 15.5h10"/></svg>,
   leads: <svg className="ss-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg>,
+  dashboard: <svg className="ss-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="7" height="9" rx="1.2"/><rect x="14" y="3" width="7" height="5" rx="1.2"/><rect x="14" y="12" width="7" height="9" rx="1.2"/><rect x="3" y="16" width="7" height="5" rx="1.2"/></svg>,
   approvals: <svg className="ss-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/></svg>,
   chat: <svg className="ss-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>,
   mail: <svg className="ss-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg>,
@@ -118,28 +121,70 @@ export default function SocialPanel() {
   }, [])
 
   const activeNav = NAV.find((n) => location.pathname === n.path)
-  const pageTitle = location.pathname.endsWith('/settings') ? 'Settings' : activeNav?.label || 'Social Panel'
+  const bulkActive = location.pathname.startsWith('/social/bulk')
+  const pageTitle = location.pathname.endsWith('/settings') ? 'Settings'
+    : location.pathname.startsWith('/social/bulk/email') ? 'Bulk Email'
+      : location.pathname.startsWith('/social/bulk/whatsapp') ? 'Bulk WhatsApp'
+        : activeNav?.label || 'Social Panel'
   const q = query.trim().toLowerCase()
+  const [bulkOpen, setBulkOpen] = useState(bulkActive)
+  useEffect(() => { if (bulkActive) setBulkOpen(true) }, [bulkActive])
   const visibleItems = NAV.filter((item) => (
     (!item.headOnly || canAssign)
-    && (!q || item.label.toLowerCase().includes(q))
+    && (!q || item.label.toLowerCase().includes(q) || (item.children || []).some((c) => c.label.toLowerCase().includes(q)))
   ))
+  const dashboardItems = visibleItems.filter((item) => item.id === 'leads')
   const planningItems = visibleItems.filter((item) => PLANNING_IDS.has(item.id))
-  const reachItems = visibleItems.filter((item) => !PLANNING_IDS.has(item.id))
+  const reachItems = visibleItems.filter((item) => item.id !== 'leads' && !PLANNING_IDS.has(item.id))
   const displayName = String(user?.name || 'Signed in').trim()
   const firstName = displayName.split(/\s+/)[0]
 
-  const renderItem = (item) => (
-    <NavLink key={item.id} to={item.path} end
-      className={({ isActive }) => `ss-nav-item${isActive ? ' is-active' : ''}`}
-      title={item.label}>
-      <span className="ss-nav-item-left">
-        {ICONS[item.icon]}
-        <span className="ss-nav-item-label">{item.label}</span>
-      </span>
-      {item.id === 'chat' && <ChatNavBadge quiet />}
-    </NavLink>
-  )
+  const renderItem = (item) => {
+    if (item.children?.length) {
+      return (
+        <div key={item.id} className="ss-nav-group">
+          <button
+            type="button"
+            className={`ss-nav-item ss-nav-parent${bulkActive ? ' is-current' : ''}`}
+            onClick={() => setBulkOpen((open) => !open)}
+            aria-expanded={bulkOpen}
+            title={item.label}
+          >
+            <span className="ss-nav-item-left">
+              {ICONS[item.icon]}
+              <span className="ss-nav-item-label">{item.label}</span>
+            </span>
+            <svg className={`ss-nav-chevron${bulkOpen ? ' is-open' : ''}`} width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9" /></svg>
+          </button>
+          {bulkOpen && (
+            <div className="ss-nav-sub">
+              {item.children.map((child) => (
+                <NavLink key={child.id} to={child.path} end
+                  className={({ isActive }) => `ss-nav-item ss-nav-subitem${isActive ? ' is-active' : ''}`}
+                  title={child.label}>
+                  <span className="ss-nav-item-left">
+                    {ICONS[child.icon]}
+                    <span className="ss-nav-item-label">{child.label}</span>
+                  </span>
+                </NavLink>
+              ))}
+            </div>
+          )}
+        </div>
+      )
+    }
+    return (
+      <NavLink key={item.id} to={item.path} end
+        className={({ isActive }) => `ss-nav-item${isActive ? ' is-active' : ''}`}
+        title={item.label}>
+        <span className="ss-nav-item-left">
+          {ICONS[item.icon]}
+          <span className="ss-nav-item-label">{item.label}</span>
+        </span>
+        {item.id === 'chat' && <ChatNavBadge quiet />}
+      </NavLink>
+    )
+  }
 
   return (
     <div style={{ display: 'flex', height: '100vh', overflow: 'hidden', background: 'var(--bg)' }}>
@@ -171,6 +216,12 @@ export default function SocialPanel() {
           </div>
 
           <div className="ss-nav-scroll">
+            {dashboardItems.length > 0 && (
+              <nav className="ss-nav-section" aria-label="Dashboard">
+                {dashboardItems.map(renderItem)}
+              </nav>
+            )}
+
             {planningItems.length > 0 && (
               <nav className="ss-nav-section" aria-label="Planning">
                 <div className="ss-section-label">Planning</div>
@@ -266,17 +317,19 @@ export default function SocialPanel() {
               </div>
             } />
             <Route path="leads" element={<SocialLeadsReport />} />
-            <Route path="bulk" element={
-              <Suspense fallback={<div style={{ padding: 8, color: 'var(--ink-soft)', fontSize: 13 }}>Loading bulk tools…</div>}>
-                <SocialBulk />
+            <Route path="bulk" element={<Navigate to="/social/bulk/email" replace />} />
+            <Route path="bulk/email" element={
+              <Suspense fallback={<div style={{ padding: 8, color: 'var(--ink-soft)', fontSize: 13 }}>Loading bulk email…</div>}>
+                <SocialBulk channel="email" />
               </Suspense>
             } />
-            <Route path="bulk-email" element={<Navigate to="/social/bulk" replace />} />
-            <Route path="whatsapp-bulk" element={
-              <Suspense fallback={<div style={{ padding: 8, color: 'var(--ink-soft)', fontSize: 13 }}>Loading WhatsApp bulk…</div>}>
-                <WhatsAppBulkPage />
+            <Route path="bulk/whatsapp" element={
+              <Suspense fallback={<div style={{ padding: 8, color: 'var(--ink-soft)', fontSize: 13 }}>Loading bulk WhatsApp…</div>}>
+                <SocialBulk channel="whatsapp" />
               </Suspense>
             } />
+            <Route path="bulk-email" element={<Navigate to="/social/bulk/email" replace />} />
+            <Route path="whatsapp-bulk" element={<Navigate to="/social/bulk/whatsapp" replace />} />
             <Route path="google-ads" element={
               <Suspense fallback={<div style={{ padding: 8, color: 'var(--ink-soft)', fontSize: 13 }}>Loading Google Analytics…</div>}>
                 <SocialGoogleAds />

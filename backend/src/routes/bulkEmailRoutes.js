@@ -10,6 +10,7 @@ import {
   getLog,
   getTemplate,
   getTemplateAttachment,
+  listEmailInsights,
   listSenders,
   listTemplateAttachments,
   listLogs,
@@ -64,6 +65,7 @@ const handleImageUpload = (req, res, next) => {
 };
 
 router.get('/recipients', roles, listRecipients);
+router.get('/insights', roles, listEmailInsights);
 router.get('/senders', roles, listSenders);
 router.post('/senders', roles, createSender);
 router.post('/senders/:id/test', roles, testSender);

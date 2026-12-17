@@ -168,6 +168,18 @@ export async function ensureBulkEmailSchema() {
     );
   `);
 
+  // Open tracking (1x1 pixel in sent emails). One row per campaign + recipient.
+  await db._pool.query(`
+    CREATE TABLE IF NOT EXISTS bulk_email_opens (
+      log_id BIGINT NOT NULL,
+      email TEXT NOT NULL,
+      opened_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      open_count INTEGER NOT NULL DEFAULT 1,
+      PRIMARY KEY (log_id, email)
+    );
+  `);
+  await db._pool.query(`CREATE INDEX IF NOT EXISTS idx_bulk_email_opens_log ON bulk_email_opens(log_id);`);
+
   // Inbound replies to bulk campaigns. One row per processed email so the IMAP
   // poller never turns the same reply into a duplicate lead. Kept separate from
   // email_import_log because the bank-alert importer also logs this inbox and

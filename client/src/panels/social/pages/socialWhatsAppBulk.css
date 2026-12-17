@@ -305,6 +305,12 @@
 
 .social-wa .wa-thread-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .social-wa .wa-thread-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.social-wa .wa-thread-name-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; }
+.social-wa .wa-account-tag {
+  flex-shrink: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere;
+  padding: 1px 8px; border-radius: 8px; background: var(--wa-variant); color: var(--wa-primary);
+  font-family: var(--wa-mono); font-size: 9.5px; line-height: 14px; font-weight: 500;
+}
 .social-wa .wa-thread-name {
   font-size: 15px;
   line-height: 21px;

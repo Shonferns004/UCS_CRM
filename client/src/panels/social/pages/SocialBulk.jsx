@@ -20,7 +20,7 @@ const EMAIL_MAIN_TABS = [
 ]
 const WA_MAIN_TABS = [
   { id: 'whatsapp-bulk', label: 'Bulk WhatsApp', icon: 'forum' },
-  { id: 'whatsapp', label: 'WhatsApp', icon: 'chat' },
+  { id: 'whatsapp', label: 'Chat', icon: 'chat' },
 ]
 const SOURCES = [
   { value: 'extractor', label: 'Extractor Leads' },
@@ -100,6 +100,8 @@ function BulkEmailComposer({ prefill }) {
   const [source, setSource] = useState('extractor')
   const [sentFilter, setSentFilter] = useState('all')
   const [recipientsVersion, setRecipientsVersion] = useState(0)
+  const [insights, setInsights] = useState({ accepted: 0, sent: 0, delivered: 0, read: 0, failed: 0, total: 0 })
+  const [insightsVersion, setInsightsVersion] = useState(0)
   const [search, setSearch] = useState('')
   const [manualText, setManualText] = useState('')
   const [recipients, setRecipients] = useState([])
@@ -178,6 +180,29 @@ function BulkEmailComposer({ prefill }) {
   useEffect(() => {
     if (senderId) localStorage.setItem('bulkEmail.senderId', senderId)
   }, [senderId])
+
+  useEffect(() => {
+    let cancelled = false
+    async function loadInsights() {
+      try {
+        const params = new URLSearchParams()
+        if (senderId) params.set('senderId', senderId)
+        const data = await apiGet(`/accounts/bulk-email/insights?${params.toString()}`)
+        if (cancelled) return
+        setInsights({
+          accepted: Number(data?.accepted || 0),
+          sent: Number(data?.sent || 0),
+          delivered: Number(data?.delivered || 0),
+          read: Number(data?.read || 0),
+          failed: Number(data?.failed || 0),
+          total: Number(data?.total || 0),
+        })
+      } catch { /* keep previous stats */ }
+    }
+    loadInsights()
+    const timer = window.setInterval(loadInsights, 15000)
+    return () => { cancelled = true; window.clearInterval(timer) }
+  }, [senderId, recipientsVersion, insightsVersion])
 
   const manualRecipients = useMemo(() => {
     const found = String(manualText || '').match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi) || []
@@ -387,7 +412,7 @@ function BulkEmailComposer({ prefill }) {
       const data = await apiForm('/accounts/bulk-email/send', 'POST', form)
       toast('success', `Bulk email queued for ${data?.total || chosen.length} recipient(s).`)
       setSelected(new Set())
-      window.setTimeout(() => setRecipientsVersion((v) => v + 1), 1800)
+      window.setTimeout(() => { setRecipientsVersion((v) => v + 1); setInsightsVersion((v) => v + 1) }, 1800)
     } catch (e) {
       setError(e?.message || 'Could not send the campaign.')
       toast('error', e?.message || 'Could not send the campaign.')
@@ -395,8 +420,34 @@ function BulkEmailComposer({ prefill }) {
   }
 
   const selectedFolder = folders.find((f) => String(f.id) === String(folderId))
+  const selectedSender = senders.find((s) => String(s.id) === String(senderId))
+  const insightsLabel = selectedSender
+    ? (selectedSender.display_name || companyName(selectedSender.company_id) || selectedSender.email)
+    : 'All email senders'
 
   return (
+    <>
+    <section className="bulk-card bulk-email-insights" aria-label="Email Delivery Insights">
+      <div className="bulk-insights-left">
+        <div className="bulk-insights-title">
+          <strong>Delivery Insights</strong>
+          <span>{insightsLabel}</span>
+        </div>
+        <div className="bulk-insight-pills">
+          {[
+            ['accepted', 'Accepted'],
+            ['sent', 'Sent'],
+            ['delivered', 'Delivered'],
+            ['read', 'Read'],
+            ['failed', 'Failed'],
+          ].map(([key, label]) => (
+            <span key={key} className={`bulk-stat-pill is-${key}`}>
+              {label} <strong>{Number(insights[key] || 0).toLocaleString('en-IN')}</strong>
+            </span>
+          ))}
+        </div>
+      </div>
+    </section>
     <div className="bulk-email-grid">
       <section className="bulk-card bulk-email-card" aria-label="Email Recipients">
         <div className="bulk-email-card-head">
@@ -711,6 +762,7 @@ function BulkEmailComposer({ prefill }) {
         </div>
       </section>
     </div>
+    </>
   )
 }
 
@@ -1276,12 +1328,21 @@ function EmailMailboxPanel() {
 }
 
 /* ------------------------------ Bulk root ------------------------------ */
-export default function SocialBulk() {
-  const [tab, setTab] = useState('email')
+export default function SocialBulk({ channel = 'email' }) {
+  const isWhatsApp = channel === 'whatsapp'
+  const [tab, setTab] = useState(isWhatsApp ? 'whatsapp-bulk' : 'email')
   const [templatePrefill, setTemplatePrefill] = useState(null)
   const [builderTemplateId, setBuilderTemplateId] = useState(null)
   const [builderOpen, setBuilderOpen] = useState(false)
   const [templatesVersion, setTemplatesVersion] = useState(0)
+
+  useEffect(() => {
+    setTab(isWhatsApp ? 'whatsapp-bulk' : 'email')
+    setBuilderOpen(false)
+    setBuilderTemplateId(null)
+  }, [isWhatsApp])
+
+  const channelTabs = isWhatsApp ? WA_MAIN_TABS : EMAIL_MAIN_TABS
 
   const renderTab = (t) => (
     <button
@@ -1305,26 +1366,26 @@ export default function SocialBulk() {
       <header className="bulk-header">
         <div className="bulk-header-top">
           <div>
-            <h1>Bulk Outreach</h1>
-            <p>Manage bulk email campaigns, WhatsApp template broadcasts, and live delivery logs.</p>
+            <h1>{isWhatsApp ? 'Bulk WhatsApp' : 'Bulk Email'}</h1>
+            <p>{isWhatsApp
+              ? 'Send WhatsApp template broadcasts and manage donor chats from one place.'
+              : 'Send bulk email campaigns, manage templates, mailbox and delivery logs.'}</p>
           </div>
-          <span className="bulk-ready-pill"><span className="bulk-dot" /> All channels ready</span>
+          <span className="bulk-ready-pill"><span className="bulk-dot" /> {isWhatsApp ? 'WhatsApp ready' : 'Email ready'}</span>
         </div>
-        <div className="bulk-main-tabs" role="tablist" aria-label="Bulk Channels">
-          {EMAIL_MAIN_TABS.map(renderTab)}
-          <span className="bulk-main-tab-divider" aria-hidden="true" />
-          {WA_MAIN_TABS.map(renderTab)}
+        <div className="bulk-main-tabs" role="tablist" aria-label={isWhatsApp ? 'WhatsApp Bulk Sections' : 'Email Bulk Sections'}>
+          {channelTabs.map(renderTab)}
         </div>
       </header>
 
-      {tab === 'email' && (
+      {!isWhatsApp && tab === 'email' && (
         <div className="bulk-email-panel">
           <BulkEmailComposer prefill={templatePrefill} />
           <EmailHistoryPanel />
         </div>
       )}
 
-      {tab === 'templates' && (
+      {!isWhatsApp && tab === 'templates' && (
         <div className="bulk-email-panel">
           {!builderOpen ? (
             <EmailTemplatesPanel
@@ -1345,20 +1406,20 @@ export default function SocialBulk() {
         </div>
       )}
 
-      {tab === 'mailbox' && (
+      {!isWhatsApp && tab === 'mailbox' && (
         <div className="bulk-email-panel">
           <EmailMailboxPanel />
         </div>
       )}
 
-      {tab === 'whatsapp-bulk' && (
+      {isWhatsApp && tab === 'whatsapp-bulk' && (
         <>
           <SocialBulkWhatsApp />
           <CampaignsDeliveryPanel />
         </>
       )}
 
-      {tab === 'whatsapp' && <SocialWhatsAppBulk />}
+      {isWhatsApp && tab === 'whatsapp' && <SocialWhatsAppBulk />}
     </div>
   )
 }
