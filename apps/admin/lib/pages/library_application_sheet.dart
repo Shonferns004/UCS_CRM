@@ -1605,7 +1605,6 @@ class _RenewMembershipDialog extends StatefulWidget {
 class _RenewMembershipDialogState extends State<_RenewMembershipDialog> {
   static const Map<String, num> _defaultPlanFees = {
     'Daily': 250,
-    'Half Monthly': 500,
     'Monthly': 1650,
     'Quarterly': 4950,
     'Half-Yearly': 9900,

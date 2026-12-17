@@ -23,7 +23,6 @@ export function buildInitialValues() {
 
 const PLAN_ADD = {
   Daily: { days: 1 },
-  'Half Monthly': { days: 15 },
   Monthly: { months: 1 },
   Quarterly: { months: 3 },
   'Half-Yearly': { months: 6 },

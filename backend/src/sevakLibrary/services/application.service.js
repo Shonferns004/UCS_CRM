@@ -259,7 +259,6 @@ export async function rejectApplication(id, reason) {
 // the plan is added to a base date with month-end clamping.
 const PLAN_ADD = {
   Daily: { days: 1 },
-  'Half Monthly': { days: 15 },
   Monthly: { months: 1 },
   Quarterly: { months: 3 },
   'Half-Yearly': { months: 6 },

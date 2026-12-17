@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import {
   X, ShieldCheck, Mail, MessageCircle, Ban, Trash2, ExternalLink, Loader2, XCircle, Pencil, Check, ImagePlus, Copy, UserRound, Contact, Eye, RefreshCw, Download
 } from 'lucide-react'
@@ -34,7 +34,15 @@ function mailActivityLabel(subject) {
   return 'Email sent'
 }
 
-const PLAN_OPTIONS = ['Daily', 'Half Monthly', 'Monthly', 'Quarterly', 'Half-Yearly', 'Annual', 'Yearly']
+const PLAN_OPTIONS = ['Daily', 'Monthly', 'Quarterly', 'Half-Yearly', 'Annual', 'Yearly']
+const PLAN_QUANTITY_LABELS = {
+  Daily: 'Number of days',
+  Monthly: 'Number of months',
+  Quarterly: 'Number of quarters',
+  'Half-Yearly': 'Number of half-years',
+  Annual: 'Number of years',
+  Yearly: 'Number of years'
+}
 const GENDER_OPTIONS = ['Male', 'Female', 'Other']
 const ID_PROOF_OPTIONS = ['Aadhaar Card', 'PAN Card', 'Driving Licence', 'Passport', 'Student ID', 'Other']
 
@@ -73,6 +81,10 @@ function buildEditValues(row) {
   }
   if (row.start_date) v.startDate = String(row.start_date).slice(0, 10)
   if (row.end_date) v.endDate = String(row.end_date).slice(0, 10)
+  v.planQuantity =
+    d.planQuantity != null && String(d.planQuantity).trim() !== ''
+      ? String(d.planQuantity)
+      : '1'
   v.discountAmount = row.discount_amount != null ? String(row.discount_amount) : ''
   v.transactionId = row.transaction_id || ''
   v.renewalPayments = Array.isArray(row.renewal_payments)
@@ -249,21 +261,44 @@ export default function ApplicationDetail({ row, onClose, refresh, startEditOnOp
     }
   }, [])
 
+  const parsePlanQty = (value) => {
+    const n = Number(String(value ?? '').trim())
+    return Number.isInteger(n) && n >= 1 ? n : null
+  }
+
+  const planActualFee = (plan, quantity = 1) => {
+    const rate = Number(planPrices[plan])
+    if (!Number.isFinite(rate) || rate < 0) return null
+    return rate * (quantity || 1)
+  }
+
   const handleEditChange = (id, value) => {
     const next = { ...editValues, [id]: value }
-    if (id === 'membershipType' && value && planPrices[value]) {
-      next.membershipFee = planPrices[value]
+    if (id === 'membershipType' && value) {
+      next.planQuantity = '1'
       next.discountAmount = ''
-    }
-    if (id === 'discountAmount') {
+      const actual = planActualFee(value, 1)
+      if (actual != null) next.membershipFee = String(actual)
+    } else if (id === 'planQuantity') {
+      const qty = parsePlanQty(value)
+      if (qty != null) {
+        const actual = planActualFee(next.membershipType, qty)
+        if (actual != null) {
+          const disc = Math.max(0, Number(next.discountAmount) || 0)
+          next.membershipFee = String(Math.max(0, actual - disc))
+        }
+      }
+    } else if (id === 'discountAmount') {
+      const qty = parsePlanQty(next.planQuantity) ?? 1
+      const planActual = planActualFee(next.membershipType, qty)
       const oldDiscount = Number(editValues.discountAmount) || 0
-      const currentFee = Number(editValues.membershipFee) || 0
-      const actual = currentFee + oldDiscount
+      const actual = planActual ?? ((Number(editValues.membershipFee) || 0) + oldDiscount)
       const newDiscount = Math.max(0, Number(value) || 0)
       next.membershipFee = String(Math.max(0, actual - newDiscount))
     }
-    if (id === 'membershipType' || id === 'startDate') {
-      next.endDate = computeEndDate(next.startDate, next.membershipType)
+    if (id === 'membershipType' || id === 'startDate' || id === 'planQuantity') {
+      const qty = parsePlanQty(next.planQuantity) ?? 1
+      next.endDate = computeEndDate(next.startDate, next.membershipType, qty)
     }
     setEditValues(next)
     saveDraft(row.id, { baseUpdatedAt: baseUpdatedAt.current, values: next, at: Date.now() })
@@ -272,6 +307,13 @@ export default function ApplicationDetail({ row, onClose, refresh, startEditOnOp
     if (field) {
       const err = validateField(field, value, next)
       setEditErrors((prev) => ({ ...prev, [id]: err }))
+    }
+    if (id === 'planQuantity') {
+      const qty = parsePlanQty(value)
+      setEditErrors((prev) => ({
+        ...prev,
+        planQuantity: qty == null ? 'Enter a whole number (1 or more).' : '',
+      }))
     }
   }
 
@@ -453,6 +495,9 @@ export default function ApplicationDetail({ row, onClose, refresh, startEditOnOp
       const e = validateField(f, editValues[f.id], editValues)
       if (e) errs[f.id] = e
     })
+    if (parsePlanQty(editValues.planQuantity) == null) {
+      errs.planQuantity = 'Enter a whole number (1 or more).'
+    }
     if (newPhotoErr.passport || newPhotoErr.identity) {
       toast('Please check the selected photos.', 'error')
       return
@@ -678,8 +723,9 @@ export default function ApplicationDetail({ row, onClose, refresh, startEditOnOp
               <p className="edit-hint">End date and fee recalculate automatically when you change the plan or start date.</p>
               <div className="edit-grid">
                 {EDIT_FIELDS.map((f) => (
-                  f.input === 'signature' ? (
-                    <div key={f.id} className="edit-field edit-wide sig-edit">
+                  <Fragment key={f.id}>
+                  {f.input === 'signature' ? (
+                    <div className="edit-field edit-wide sig-edit">
                       <span className="edit-label">{f.label}</span>
                       {!padValue && !sigRemove && (files.signature || d.applicantSignature) && (
                         <div className="sig-current">
@@ -699,7 +745,7 @@ export default function ApplicationDetail({ row, onClose, refresh, startEditOnOp
                       <SignaturePad key={sigEpoch} value={padValue} onChange={handleSigChange} />
                     </div>
                   ) : (
-                    <label key={f.id} className={`edit-field ${f.input === 'textarea' ? 'edit-wide' : ''}`}>
+                    <label className={`edit-field ${f.input === 'textarea' ? 'edit-wide' : ''}`}>
                       <span className="edit-label">{f.label}</span>
                       {f.input === 'select' ? (
                         <select value={editValues[f.id] || ''} onChange={(e) => handleEditChange(f.id, e.target.value)}>
@@ -719,7 +765,32 @@ export default function ApplicationDetail({ row, onClose, refresh, startEditOnOp
                       )}
                       {editErrors[f.id] && <span className="edit-error">{editErrors[f.id]}</span>}
                     </label>
-                  )
+                  )}
+                  {f.id === 'membershipType' && (
+                    <label className="edit-field">
+                      <span className="edit-label">
+                        {PLAN_QUANTITY_LABELS[editValues.membershipType] || 'Number of units'}
+                      </span>
+                      <input
+                        type="number"
+                        min="1"
+                        step="1"
+                        value={editValues.planQuantity ?? '1'}
+                        onChange={(e) => handleEditChange('planQuantity', e.target.value)}
+                      />
+                      {editErrors.planQuantity && (
+                        <span className="edit-error">{editErrors.planQuantity}</span>
+                      )}
+                      {(() => {
+                        const qty = parsePlanQty(editValues.planQuantity) ?? 1
+                        const actual = planActualFee(editValues.membershipType, qty)
+                        return actual != null ? (
+                          <small className="edit-hint">Actual fee {formatINR(actual)}</small>
+                        ) : null
+                      })()}
+                    </label>
+                  )}
+                  </Fragment>
                 ))}
                 <label className="edit-field">
                   <span className="edit-label">Discount (₹)</span>

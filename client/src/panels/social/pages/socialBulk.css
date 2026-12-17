@@ -46,6 +46,7 @@
 }
 .social-bulk .bulk-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--bk-primary); }
 .social-bulk .bulk-main-tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 24px; border-bottom: 1px solid var(--bk-line); }
+.social-bulk .bulk-main-tab-divider { width: 1px; height: 20px; background: var(--bk-line); align-self: center; flex-shrink: 0; }
 .social-bulk .bulk-main-tab {
   display: inline-flex; align-items: center; gap: 8px; padding: 0 0 10px; margin-bottom: -1px;
   border: none; border-bottom: 2px solid transparent; background: transparent; color: var(--bk-ink-soft);
@@ -277,10 +278,10 @@
 .bulk-wa .bulk-error-text { color: var(--bk-error); }
 
 /* ======================= Bulk Email composer ======================= */
-.social-bulk .bulk-email-grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 16px; align-items: start; }
+.social-bulk .bulk-email-grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 16px; align-items: stretch; }
 .social-bulk .bulk-email-card:first-child { grid-column: span 5; }
 .social-bulk .bulk-email-card:last-child { grid-column: span 7; }
-.social-bulk .bulk-email-card { padding: 20px; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.social-bulk .bulk-email-card { padding: 20px; display: flex; flex-direction: column; gap: 14px; min-width: 0; height: 100%; }
 .social-bulk .bulk-email-card-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 10px; }
 .social-bulk .bulk-email-head-left { display: flex; align-items: flex-start; gap: 10px; }
 .social-bulk .bulk-step-num { width: 28px; height: 28px; border-radius: 50%; background: var(--bk-primary); color: #ffffff; font-family: var(--bk-mono); font-size: 11px; font-weight: 500; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
@@ -342,7 +343,7 @@
 .social-bulk .bulk-sender-test.is-ok { color: #166534; }
 .social-bulk .bulk-sender-test.is-fail { color: var(--bk-error); }
 .social-bulk .bulk-email-body { min-height: 120px; }
-.social-bulk .bulk-email-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; padding-top: 4px; }
+.social-bulk .bulk-email-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; padding-top: 4px; margin-top: auto; }
 
 /* ======================= Bulk Email subtabs (History/Templates/Builder/Mailbox) ======================= */
 .social-bulk .bulk-email-history-card,
@@ -447,6 +448,25 @@
 .social-bulk .bulk-mail-modal-body { padding: 16px 20px 20px; display: flex; flex-direction: column; gap: 12px; }
 .social-bulk .bulk-mail-modal-foot { display: flex; justify-content: flex-end; padding-top: 4px; }
 
+/* Bulk Message composer — aligned with the Bulk Email card layout */
+.social-bulk .bulk-wa .bulk-wa-field-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; align-items: start; }
+.social-bulk .bulk-wa .bulk-wa-preview { display: flex; flex-direction: column; gap: 8px; }
+.social-bulk .bulk-wa .bulk-wa-preview .bulk-preview-body { height: 240px; flex: none; }
+.social-bulk .bulk-wa .bulk-wa-tools {
+  display: flex; flex-direction: column; gap: 10px; padding: 12px 14px;
+  border-radius: 14px; background: var(--bk-container-low); border: 1px solid var(--bk-line);
+}
+.social-bulk .bulk-wa .bulk-wa-tool-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
+.social-bulk .bulk-wa .bulk-wa-tool-row .bulk-field { flex: 1 1 140px; }
+.social-bulk .bulk-wa .bulk-wa-tool-row .bulk-field.bulk-wa-keep { flex: 0 1 150px; }
+.social-bulk .bulk-wa .bulk-wa-tool-row .bulk-input { padding-top: 7px; padding-bottom: 7px; }
+.social-bulk .bulk-recipient-status.is-valid { background: var(--bk-variant); color: var(--bk-primary); }
+.social-bulk .bulk-recipient-status.is-invalid { background: var(--bk-container); color: var(--bk-ink-soft); }
+.social-bulk .bulk-recipient-status.is-failed { background: var(--bk-error-container); color: var(--bk-on-error-container); }
+.social-bulk .bulk-wa .bulk-wa-fail-reason { margin-top: 2px; font-size: 11px; line-height: 15px; color: var(--bk-on-error-container); white-space: normal; }
+.social-bulk .bulk-wa .bulk-email-recipient-text > span { white-space: nowrap; }
+.social-bulk .bulk-wa .bulk-email-recipient-text > .bulk-wa-fail-reason { white-space: normal; }
+
 @media (max-width: 1100px) {
   .bulk-wa .bulk-setup-card, .bulk-wa .bulk-preview-card { grid-column: 1 / -1; }
   .bulk-wa .bulk-preview-card { min-height: 330px; }
@@ -462,4 +482,5 @@
   .bulk-wa .bulk-rec-controls-left, .bulk-wa .bulk-rec-controls-right { width: 100%; }
   .bulk-wa .bulk-rec-search { width: 100%; }
   .social-bulk .bulk-email-source-row { grid-template-columns: 1fr; }
+  .social-bulk .bulk-wa .bulk-wa-field-grid { grid-template-columns: 1fr; }
 }

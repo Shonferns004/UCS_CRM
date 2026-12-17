@@ -12,7 +12,6 @@ export const CHART_COLORS = ['#0ea5e9', '#22c55e', '#3b82f6', '#f59e0b', '#06b6d
 
 export const PLAN_COLORS = {
   Daily: '#f59e0b',
-  'Half Monthly': '#3b82f6',
   Monthly: '#0ea5e9',
   Quarterly: '#06b6d4',
   'Half-Yearly': '#8b5cf6',

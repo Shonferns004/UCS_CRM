@@ -43,7 +43,6 @@ const NAV = [
   { id: 'monthly-report', path: '/social/monthly-report', label: 'Report Card', icon: 'reportcard' },
   { id: 'leads', path: '/social/leads', label: 'Leads Report', icon: 'leads' },
   { id: 'bulk', path: '/social/bulk', label: 'Bulk', icon: 'mail' },
-  { id: 'whatsapp-bulk', path: '/social/whatsapp-bulk', label: 'Meta WhatsApp', icon: 'send' },
   { id: 'google-ads', path: '/social/google-ads', label: 'Google Analytics', icon: 'analytics' },
   { id: 'meta-ads', path: '/social/meta-ads', label: 'Meta Ads', icon: 'meta' },
   { id: 'extractor', path: '/social/extractor', label: 'Extractor', icon: 'extractor' },
