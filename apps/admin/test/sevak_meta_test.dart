@@ -114,8 +114,8 @@ void main() {
         DateTime(2024, 2, 29),
       );
       expect(
-        computeSevakEndDate(DateTime(2026, 1, 15), 'Half Monthly'),
-        DateTime(2026, 1, 30),
+        computeSevakEndDate(DateTime(2026, 1, 31), 'Quarterly'),
+        DateTime(2026, 4, 30),
       );
       expect(
         computeSevakEndDate(DateTime(2026, 1, 1), 'Annual'),

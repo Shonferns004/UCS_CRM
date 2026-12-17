@@ -363,7 +363,6 @@ class _PlanRule {
 
 const Map<String, _PlanRule> _planRules = {
   'Daily': _PlanRule(days: 1),
-  'Half Monthly': _PlanRule(days: 15),
   'Monthly': _PlanRule(months: 1),
   'Quarterly': _PlanRule(months: 3),
   'Half-Yearly': _PlanRule(months: 6),

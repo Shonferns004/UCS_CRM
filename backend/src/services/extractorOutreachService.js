@@ -13,6 +13,8 @@
  */
 import db from '../config/db.js';
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /** Same normalisation the bulk sender uses: digits, 10-digit numbers get 91. */
 export function canonicalPhone(value) {
   const raw = String(value || '').replace(/\D/g, '');
@@ -122,7 +124,14 @@ export async function releaseFailedExtractorPhones(phones) {
 }
 
 /** Global totals: distinct mobile numbers, and how many were messaged. */
-export async function getExtractorOutreachCounts() {
+export async function getExtractorOutreachCounts(folderId = '') {
+  const folder = String(folderId || '').trim();
+  const scopedFolder = folder && folder !== 'none' && UUID_RE.test(folder) ? folder : '';
+  const folderClause = scopedFolder
+    ? 'AND folder_id = $1'
+    : folder === 'none'
+      ? 'AND folder_id IS NULL'
+      : '';
   const { rows } = await db._pool.query(`
     WITH numbers AS (
       SELECT DISTINCT regexp_replace(phone_e164, '[^0-9]', '', 'g') AS digits
@@ -130,6 +139,7 @@ export async function getExtractorOutreachCounts() {
        WHERE phone_e164 IS NOT NULL
          AND phone_line_type = 'mobile'
          AND whatsapp_valid IS TRUE
+         ${folderClause}
     )
     SELECT COUNT(*)::int AS total,
            COUNT(*) FILTER (
@@ -138,7 +148,7 @@ export async function getExtractorOutreachCounts() {
              )
            )::int AS used
       FROM numbers
-  `);
+  `, scopedFolder ? [scopedFolder] : []);
   const total = rows[0]?.total || 0;
   const used = rows[0]?.used || 0;
   return { total, used, available: Math.max(0, total - used) };
@@ -157,12 +167,34 @@ const SORTS = {
  * `onlyUnused` is the default; `counts` are global, `filtered` is after the
  * filters so the UI can say "500 of 1,342".
  */
+/** Lead folders available in the bulk picker (same shape as /accounts/extractor/folders). */
+export async function listExtractorFolders() {
+  const { rows } = await db._pool.query(
+    `SELECT f.id, f.name, f.created_at, f.updated_at,
+            COUNT(l.id)::int AS lead_count
+       FROM extractor_folders f
+       LEFT JOIN extractor_leads l
+         ON l.folder_id = f.id AND l.workspace_id = f.workspace_id
+      WHERE f.workspace_id = 'default'
+      GROUP BY f.id
+      ORDER BY f.created_at DESC`,
+  );
+  return rows.map((row) => ({
+    id: row.id,
+    name: row.name,
+    leadCount: Number(row.lead_count) || 0,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  }));
+}
+
 export async function listExtractorCandidates(options = {}) {
   const q = String(options.q || '').trim();
   const category = String(options.category || '').trim();
   const aiTag = String(options.aiTag || '').trim();
   const city = String(options.city || '').trim();
   const batchId = String(options.batchId || '').trim();
+  const folderId = String(options.folderId || '').trim();
   const minScore = options.minScore === undefined || options.minScore === null || options.minScore === ''
     ? null
     : Math.max(0, Math.min(100, Number(options.minScore)));
@@ -210,6 +242,12 @@ export async function listExtractorCandidates(options = {}) {
        WHERE bi.row_hash = l.row_hash AND bi.batch_id = $${params.length}
     )`);
   }
+  if (folderId === 'none') {
+    where.push('l.folder_id IS NULL');
+  } else if (folderId && UUID_RE.test(folderId)) {
+    params.push(folderId);
+    where.push(`l.folder_id = $${params.length}`);
+  }
 
   const limitIndex = params.length + 1;
   const offsetIndex = params.length + 2;
@@ -241,7 +279,7 @@ export async function listExtractorCandidates(options = {}) {
     [...params, limit, offset],
   );
 
-  const counts = await getExtractorOutreachCounts();
+  const counts = await getExtractorOutreachCounts(folderId);
   const filtered = rows[0]?.filtered ?? 0;
 
   const { rows: categoryRows } = await db._pool.query(`
@@ -258,6 +296,7 @@ export async function listExtractorCandidates(options = {}) {
   return {
     counts,
     filtered,
+    folders: await listExtractorFolders(),
     categories: categoryRows.map((row) => ({
       id: row.id,
       label: row.label || row.id,

@@ -16,6 +16,7 @@ export async function listExtractorBulkLeads(req, res) {
       minScore: req.query.minScore,
       city: req.query.city,
       batchId: req.query.batchId,
+      folderId: req.query.folderId,
       onlyUnused: String(req.query.onlyUnused || 'true') !== 'false',
       usage: req.query.usage,
       sort: req.query.sort,

@@ -5,6 +5,7 @@ import EmailBuilder from '../../accounts/components/email-builder/EmailBuilder'
 import '../../accounts/pages/bulkEmail.css'
 import CampaignsDeliveryPanel from './CampaignsDeliveryPanel'
 import SocialBulkWhatsApp from './SocialBulkWhatsApp'
+import SocialWhatsAppBulk from './SocialWhatsAppBulk'
 import './socialBulk.css'
 
 const apiGet = (p) => api(p, { _prefix: 'ucs' })
@@ -12,15 +13,14 @@ const apiPost = (p, b, timeout) => api(p, { method: 'POST', body: JSON.stringify
 const apiForm = (p, method, form) => api(p, { method, body: form, _prefix: 'ucs', timeout: 300000 })
 const apiDelete = (p) => api(p, { method: 'DELETE', _prefix: 'ucs' })
 
-const MAIN_TABS = [
+const EMAIL_MAIN_TABS = [
   { id: 'email', label: 'Bulk Email', icon: 'mail' },
-  { id: 'whatsapp', label: 'Bulk Message', icon: 'forum' },
-  { id: 'campaigns', label: 'Campaigns & Delivery', icon: 'receipt' },
-]
-const EMAIL_TABS = [
-  { id: 'bulk', label: 'Bulk Message', icon: 'send' },
-  { id: 'builder', label: 'Templates', icon: 'template' },
+  { id: 'templates', label: 'Templates', icon: 'template' },
   { id: 'mailbox', label: 'Mailbox', icon: 'inbox' },
+]
+const WA_MAIN_TABS = [
+  { id: 'whatsapp-bulk', label: 'Bulk WhatsApp', icon: 'forum' },
+  { id: 'whatsapp', label: 'WhatsApp', icon: 'chat' },
 ]
 const SOURCES = [
   { value: 'extractor', label: 'Extractor Leads' },
@@ -82,6 +82,7 @@ function Icon({ name, size = 17 }) {
     case 'refresh': return <svg {...c}><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.5 9a9 9 0 0 1 14.9-3.4L23 10"/><path d="M20.5 15a9 9 0 0 1-14.9 3.4L1 14"/></svg>
     case 'save': return <svg {...c}><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
     case 'folder': return <svg {...c}><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+    case 'chat': return <svg {...c}><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
     default: return null
   }
 }
@@ -411,7 +412,7 @@ function BulkEmailComposer({ prefill }) {
         <div className="bulk-email-source-row">
           <label className="bulk-field">
             <span>SOURCE</span>
-            <select className="bulk-input bulk-select" value={source} onChange={(e) => { setSource(e.target.value); setSentFilter('all') }}>
+            <select className="bulk-input bulk-select" value={source} onChange={(e) => { setSource(e.target.value); setSentFilter('all'); setSearch('') }}>
               {SOURCES.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
             </select>
           </label>
@@ -420,6 +421,16 @@ function BulkEmailComposer({ prefill }) {
               <span>EMAIL ADDRESSES</span>
               <textarea className="bulk-input bulk-textarea" rows={3} value={manualText} onChange={(e) => setManualText(e.target.value)} placeholder={'one@example.com\ntwo@example.com'} />
             </label>
+          ) : source === 'extractor' ? (
+            <label className="bulk-field">
+              <span>FOLDER</span>
+              <select className="bulk-input bulk-select" value={folderId} onChange={(e) => setFolderId(e.target.value)}>
+                <option value="">All folders</option>
+                {folders.map((f) => (
+                  <option key={f.id} value={f.id}>{f.name}</option>
+                ))}
+              </select>
+            </label>
           ) : (
             <label className="bulk-field">
               <span>SEARCH</span>
@@ -427,19 +438,6 @@ function BulkEmailComposer({ prefill }) {
             </label>
           )}
         </div>
-        {source === 'extractor' && (
-          <div className="bulk-email-folders">
-            <span className="bulk-email-folders-label">FOLDER</span>
-            <div className="bulk-email-folder-chips">
-              <button type="button" className={`bulk-folder-chip${!folderId ? ' is-active' : ''}`} onClick={() => setFolderId('')}>All folders</button>
-              {folders.map((f) => (
-                <button key={f.id} type="button" className={`bulk-folder-chip${String(folderId) === String(f.id) ? ' is-active' : ''}`} onClick={() => setFolderId(String(f.id))}>
-                  {f.name}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
         <div className="bulk-status-filters" role="tablist" aria-label="Sent status filter">
           <button type="button" role="tab" aria-selected={sentFilter === 'all'} className={`bulk-folder-chip${sentFilter === 'all' ? ' is-active' : ''}`} onClick={() => setSentFilter('all')}>
             All ({recipients.length})
@@ -996,6 +994,9 @@ function EmailBuilderPanel({ builderTemplateId, onCancel, onSaved }) {
 /* ------------------------------ Mailbox ------------------------------ */
 function EmailMailboxPanel() {
   const [senders, setSenders] = useState([])
+  const [companies, setCompanies] = useState([])
+  const [ngos, setNgos] = useState([])
+  const [companyFilter, setCompanyFilter] = useState('')
   const [mailbox, setMailbox] = useState('')
   const [folder, setFolder] = useState('INBOX')
   const [messages, setMessages] = useState([])
@@ -1023,7 +1024,38 @@ function EmailMailboxPanel() {
       setSenders(list)
       setMailbox((prev) => prev || (list[0]?.email || ''))
     }).catch(() => {})
+    apiGet('/social-settings/companies').then((data) => {
+      setCompanies(Array.isArray(data?.companies) ? data.companies : [])
+    }).catch(() => {})
+    apiGet('/social-settings/ngos').then((data) => {
+      setNgos(Array.isArray(data?.ngos) ? data.ngos : [])
+    }).catch(() => {})
   }, [])
+
+  const filteredSenders = companyFilter
+    ? senders.filter((s) => String(s.company_id || '') === String(companyFilter))
+    : senders
+
+  const applyCompanyFilter = (next) => {
+    setCompanyFilter(next)
+    setPage(1)
+    setDetail(null)
+    setSelectedIds(new Set())
+    const eligible = next
+      ? senders.filter((s) => String(s.company_id || '') === String(next))
+      : senders
+    if (!eligible.some((s) => s.email === mailbox)) {
+      const nextEmail = eligible[0]?.email || ''
+      setMailbox(nextEmail)
+      if (!nextEmail) {
+        setMessages([])
+        setTotal(0)
+        setInboxTotal(0)
+        setSentTotal(0)
+        setUnread(0)
+      }
+    }
+  }
 
   const loadMessages = useCallback(async ({ silent = false } = {}) => {
     if (!mailbox) return
@@ -1102,9 +1134,27 @@ function EmailMailboxPanel() {
           <input className="bulk-input bulk-mailbox-search" type="search" placeholder="Search mail" value={search} onChange={(e) => { setSearch(e.target.value); setPage(1) }} />
         </div>
         <div className="bulk-mailbox-top-right">
+          <select
+            className="bulk-input bulk-select bulk-mailbox-account"
+            value={companyFilter}
+            onChange={(e) => applyCompanyFilter(e.target.value)}
+            aria-label="Filter mailboxes by company or NGO"
+          >
+            <option value="">All companies</option>
+            {companies.length > 0 && (
+              <optgroup label="Companies">
+                {companies.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </optgroup>
+            )}
+            {ngos.length > 0 && (
+              <optgroup label="NGOs">
+                {ngos.map((n) => <option key={n.id} value={n.id}>{n.name}{n.code ? ` (${n.code})` : ''}</option>)}
+              </optgroup>
+            )}
+          </select>
           <select className="bulk-input bulk-select bulk-mailbox-account" value={mailbox} onChange={(e) => { setMailbox(e.target.value); setPage(1) }}>
-            {senders.length === 0 && <option value="">No sender configured</option>}
-            {senders.map((s) => <option key={s.id} value={s.email}>{s.email}</option>)}
+            {filteredSenders.length === 0 && <option value="">{companyFilter ? 'No sender for this company' : 'No sender configured'}</option>}
+            {filteredSenders.map((s) => <option key={s.id} value={s.email}>{s.email}</option>)}
           </select>
           <span className="bulk-mailbox-range">{total === 0 ? '0' : `${startRow}–${endRow}`} of {total}</span>
           <div className="bulk-mailbox-pager">
@@ -1228,16 +1278,27 @@ function EmailMailboxPanel() {
 /* ------------------------------ Bulk root ------------------------------ */
 export default function SocialBulk() {
   const [tab, setTab] = useState('email')
-  const [emailSubTab, setEmailSubTab] = useState('bulk')
-  const [campaignCount, setCampaignCount] = useState(0)
   const [templatePrefill, setTemplatePrefill] = useState(null)
   const [builderTemplateId, setBuilderTemplateId] = useState(null)
   const [builderOpen, setBuilderOpen] = useState(false)
   const [templatesVersion, setTemplatesVersion] = useState(0)
 
-  useEffect(() => {
-    apiGet('/whatsapp/campaigns').then((rows) => setCampaignCount(Array.isArray(rows) ? rows.length : 0)).catch(() => {})
-  }, [tab])
+  const renderTab = (t) => (
+    <button
+      key={t.id}
+      type="button"
+      role="tab"
+      aria-selected={tab === t.id}
+      className={`bulk-main-tab${tab === t.id ? ' is-active' : ''}`}
+      onClick={() => {
+        setTab(t.id)
+        if (t.id !== 'templates') { setBuilderOpen(false); setBuilderTemplateId(null) }
+      }}
+    >
+      <Icon name={t.icon} size={18} />
+      <span>{t.label}</span>
+    </button>
+  )
 
   return (
     <div className="social-bulk">
@@ -1250,65 +1311,54 @@ export default function SocialBulk() {
           <span className="bulk-ready-pill"><span className="bulk-dot" /> All channels ready</span>
         </div>
         <div className="bulk-main-tabs" role="tablist" aria-label="Bulk Channels">
-          {MAIN_TABS.map((t) => (
-            <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} className={`bulk-main-tab${tab === t.id ? ' is-active' : ''}`} onClick={() => setTab(t.id)}>
-              <Icon name={t.icon} size={18} />
-              <span>{t.label}</span>
-              {t.id === 'campaigns' && campaignCount > 0 && <span className="bulk-tab-count">{campaignCount}</span>}
-            </button>
-          ))}
+          {EMAIL_MAIN_TABS.map(renderTab)}
+          <span className="bulk-main-tab-divider" aria-hidden="true" />
+          {WA_MAIN_TABS.map(renderTab)}
         </div>
       </header>
 
-      {tab === 'whatsapp' && <SocialBulkWhatsApp />}
-
-      {tab === 'campaigns' && <CampaignsDeliveryPanel />}
-
       {tab === 'email' && (
         <div className="bulk-email-panel">
-          <div className="bulk-email-subtabs-row">
-            <div className="bulk-email-subtabs" role="tablist" aria-label="Bulk Email Sections">
-              {EMAIL_TABS.map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={emailSubTab === t.id}
-                  className={`bulk-email-subtab${emailSubTab === t.id ? ' is-active' : ''}`}
-                  onClick={() => {
-                    setEmailSubTab(t.id)
-                    if (t.id === 'builder') { setBuilderOpen(false); setBuilderTemplateId(null) }
-                  }}
-                >
-                  <Icon name={t.icon} size={16} />
-                  <span>{t.label}</span>
-                </button>
-              ))}
-            </div>
-            <span className="bulk-ready-subpill">Ready to send</span>
-          </div>
+          <BulkEmailComposer prefill={templatePrefill} />
+          <EmailHistoryPanel />
+        </div>
+      )}
 
-          {emailSubTab === 'bulk' && <BulkEmailComposer prefill={templatePrefill} />}
-          {emailSubTab === 'builder' && !builderOpen && (
+      {tab === 'templates' && (
+        <div className="bulk-email-panel">
+          {!builderOpen ? (
             <EmailTemplatesPanel
               refreshKey={templatesVersion}
               onUse={(template) => {
                 setTemplatePrefill({ id: template.id, subject: template.subject, body: template.body, html: template.has_design ? (template.html || '') : '', nonce: Date.now() })
-                setEmailSubTab('bulk')
+                setTab('email')
               }}
               onOpenBuilder={(id) => { setBuilderTemplateId(id); setBuilderOpen(true) }}
             />
-          )}
-          {emailSubTab === 'builder' && builderOpen && (
+          ) : (
             <EmailBuilderPanel
               builderTemplateId={builderTemplateId}
               onCancel={() => { setBuilderOpen(false); setBuilderTemplateId(null) }}
               onSaved={() => { setBuilderOpen(false); setBuilderTemplateId(null); setTemplatesVersion((v) => v + 1) }}
             />
           )}
-          {emailSubTab === 'mailbox' && <EmailMailboxPanel />}
         </div>
       )}
+
+      {tab === 'mailbox' && (
+        <div className="bulk-email-panel">
+          <EmailMailboxPanel />
+        </div>
+      )}
+
+      {tab === 'whatsapp-bulk' && (
+        <>
+          <SocialBulkWhatsApp />
+          <CampaignsDeliveryPanel />
+        </>
+      )}
+
+      {tab === 'whatsapp' && <SocialWhatsAppBulk />}
     </div>
   )
 }

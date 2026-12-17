@@ -11,7 +11,6 @@ export const FORM_META = {
 
 export const MEMBERSHIP_PRICES = {
   Daily: '250',
-  'Half Monthly': '500',
   Monthly: '1650',
   Quarterly: '4950',
   'Half-Yearly': '9900',
@@ -51,7 +50,7 @@ export const SECTIONS = [
         label: 'Membership Plan',
         type: 'radio',
         required: true,
-        options: ['Daily', 'Half Monthly', 'Monthly', 'Quarterly', 'Half-Yearly', 'Annual', 'Yearly'],
+        options: ['Daily', 'Monthly', 'Quarterly', 'Half-Yearly', 'Annual', 'Yearly'],
         helpText: 'Choose your plan. Your End Date is calculated automatically from your Start Date and plan.'
       },
       {

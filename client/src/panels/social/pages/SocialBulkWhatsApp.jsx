@@ -25,6 +25,12 @@ function dedupeByPhone(rows) {
   })
 }
 
+function initialsOf(value) {
+  const parts = String(value || '').trim().split(/\s+/).filter(Boolean)
+  if (!parts.length) return '?'
+  return (parts.length === 1 ? parts[0].slice(0, 2) : parts[0][0] + parts[1][0]).toUpperCase()
+}
+
 const SITES = { google_maps: 'Google Maps', bing_search: 'Bing search', custom: 'Custom URL' }
 const fmtDay = (value) => {
   if (!value) return ''
@@ -41,7 +47,7 @@ function ChevronIcon() {
 }
 
 export default function SocialBulkWhatsApp() {
-  const [mode, setMode] = useState('sheet')
+  const [mode, setMode] = useState('extractor')
   const [accounts, setAccounts] = useState([])
   const [selectedAccountId, setSelectedAccountId] = useState('')
   const [ngos, setNgos] = useState([])
@@ -61,6 +67,8 @@ export default function SocialBulkWhatsApp() {
   const [extractorSort, setExtractorSort] = useState('oldest')
   const [extractorSearch, setExtractorSearch] = useState('')
   const [extractorLoading, setExtractorLoading] = useState(false)
+  const [folders, setFolders] = useState([])
+  const [folderId, setFolderId] = useState('')
 
   const [templates, setTemplates] = useState([])
   const [selectedTemplate, setSelectedTemplate] = useState('')
@@ -69,10 +77,8 @@ export default function SocialBulkWhatsApp() {
 
   const [recipients, setRecipients] = useState([])
   const [recipientSearch, setRecipientSearch] = useState('')
+  const [recipientStatusFilter, setRecipientStatusFilter] = useState('all')
   const [selectedRecipients, setSelectedRecipients] = useState([])
-  const [keepCount, setKeepCount] = useState('')
-  const [testNumber, setTestNumber] = useState('')
-  const [testName, setTestName] = useState('Test')
   const [confirmBulk, setConfirmBulk] = useState({ visible: false, donorCount: 0 })
 
   const [bulkState, setBulkState] = useState({ active: false, status: 'queued', total: 0, sent: 0, failed: 0, unknown: 0, currentBatch: 0, totalBatches: 0, results: [], previousBatches: [] })
@@ -256,6 +262,10 @@ export default function SocialBulkWhatsApp() {
       }
     }).catch(() => {})
     apiGet('/whatsapp/bulk/ngos').then((data) => setNgos(Array.isArray(data) ? data : [])).catch(() => {})
+    apiGet('/accounts/extractor/folders').then((data) => {
+      const list = Array.isArray(data?.folders) ? data.folders : []
+      setFolders([...list].sort((a, b) => (Number(b.leadCount) || 0) - (Number(a.leadCount) || 0)))
+    }).catch(() => {})
   }, [])
 
   useEffect(() => {
@@ -294,7 +304,7 @@ export default function SocialBulkWhatsApp() {
     const timer = setTimeout(() => { void loadExtractorLeads() }, 350)
     return () => clearTimeout(timer)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mode, extractorUsage, extractorSort, extractorSearch])
+  }, [mode, extractorUsage, extractorSort, extractorSearch, folderId])
 
   const loadStations = async (ngoId) => {
     setLoadingStations(true)
@@ -373,6 +383,7 @@ export default function SocialBulkWhatsApp() {
     try {
       const params = new URLSearchParams()
       if (extractorSearch.trim()) params.set('q', extractorSearch.trim())
+      if (folderId) params.set('folderId', folderId)
       params.set('onlyUnused', extractorUsage === 'unused' ? 'true' : 'false')
       params.set('usage', extractorUsage)
       params.set('sort', extractorSort)
@@ -381,6 +392,9 @@ export default function SocialBulkWhatsApp() {
       const list = Array.isArray(data?.leads) ? data.leads : []
       const fresh = list.filter((lead) => !lead.used)
       setExtractorLeads(list)
+      if (Array.isArray(data?.folders)) {
+        setFolders([...data.folders].sort((a, b) => (Number(b.leadCount) || 0) - (Number(a.leadCount) || 0)))
+      }
       setExtractorCounts(data?.counts || { total: 0, used: 0, available: 0 })
       setExtractorSelected(extractorUsage === 'used' ? [] : fresh.slice(0, 500).map((lead) => lead.id))
     } catch (e) { toast('error', e?.message || 'Failed to load extractor leads') } finally { setExtractorLoading(false) }
@@ -439,19 +453,6 @@ export default function SocialBulkWhatsApp() {
       hideFailedBannerFor(selectedAccountId, statusSummary.failed)
       toast('success', `${rows.length} failed recipient(s) loaded with reason. Select the ones to send again.`)
     } catch (e) { toast('error', e?.message || 'Could not load failed recipients') } finally { setLoadingFailed(false) }
-  }
-
-  const exportFailed = () => {
-    const failed = recipients.filter((r) => r.failed || !r.valid)
-    if (!failed.length) return
-    const headers = ['Name', 'Phone', 'Station', 'NGO', 'Source', 'Error']
-    const lines = [headers.join(',')]
-    failed.forEach((r) => lines.push([r.name, r.phone, r.station || '', r.ngo || '', r.source || '', r.error || ''].map((v) => `"${String(v).replace(/"/g, '""')}"`).join(',')))
-    const blob = new Blob([lines.join('\n')], { type: 'text/csv' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url; a.download = 'whatsapp-bulk-failed.csv'; a.click()
-    URL.revokeObjectURL(url)
   }
 
   const validRecipients = recipients.filter((r) => r.valid)
@@ -543,11 +544,19 @@ export default function SocialBulkWhatsApp() {
   const previewFooterText = fillSample(previewFooter?.text || '')
   const filteredRecipients = recipients.filter((r) => {
     const q = recipientSearch.trim().toLowerCase()
-    if (!q) return true
-    return [r.name, r.phone, r.station, r.source, r.error].some((v) => String(v || '').toLowerCase().includes(q))
+    if (q && ![r.name, r.phone, r.station, r.source, r.error].some((v) => String(v || '').toLowerCase().includes(q))) return false
+    if (recipientStatusFilter === 'valid') return r.valid && !r.failed
+    if (recipientStatusFilter === 'invalid') return !r.valid
+    if (recipientStatusFilter === 'failed') return Boolean(r.failed)
+    return true
   })
+  const validOnlyCount = recipients.filter((r) => r.valid && !r.failed).length
+  const invalidOnlyCount = recipients.filter((r) => !r.valid).length
+  const failedOnlyCount = recipients.filter((r) => r.failed).length
   const extractorSelectedUnused = extractorLeads.filter((lead) => extractorSelected.includes(lead.id) && !lead.used).length
-  const allVisibleSelected = recipients.length > 0 && selectedRecipients.length === recipients.length
+  const allVisibleSelected = filteredRecipients.length > 0 && filteredRecipients.every((r) => selectedRecipients.includes(r.phone))
+  const selectedFolder = folders.find((f) => String(f.id) === String(folderId))
+  const toggleRecipient = (phone) => setSelectedRecipients((prev) => (prev.includes(phone) ? prev.filter((x) => x !== phone) : [...prev, phone]))
   const gotoRecipients = () => document.getElementById('bulkRecipientsCard')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 
   return (
@@ -581,13 +590,201 @@ export default function SocialBulkWhatsApp() {
         )}
       </section>
 
-      {/* Setup + Preview */}
-      <div className="bulk-split">
-        <section className="bulk-card bulk-setup-card" aria-label="Account and Template Configuration">
-          <div className="bulk-card-head">
+      <div className="bulk-email-grid">
+        {/* Step 1: Recipients */}
+        <section id="bulkRecipientsCard" className="bulk-card bulk-email-card" aria-label="WhatsApp Recipients">
+          <div className="bulk-email-card-head">
+            <div className="bulk-email-head-left">
+              <span className="bulk-step-num">1</span>
+              <div>
+                <h2>Recipients</h2>
+                <p>Pick a source, folder or upload a sheet.</p>
+              </div>
+            </div>
+            <span className="bulk-selected-pill">
+              {selectedRecipients.length ? `${selectedRecipients.length} selected` : `${recipients.length.toLocaleString('en-IN')} total`}
+            </span>
+          </div>
+
+          <div className="bulk-email-source-row">
+            <label className="bulk-field">
+              <span>SOURCE</span>
+              <select className="bulk-input bulk-select" value={mode} onChange={(e) => { setMode(e.target.value); setRecipientSearch('') }}>
+                <option value="sheet">Sheet Upload</option>
+                <option value="station">Station / Donor</option>
+                <option value="extractor">Extractor Leads</option>
+              </select>
+            </label>
+            {mode === 'extractor' ? (
+              <label className="bulk-field">
+                <span>FOLDER</span>
+                <select className="bulk-input bulk-select" value={folderId} onChange={(e) => setFolderId(e.target.value)}>
+                  <option value="">All folders</option>
+                  {folders.map((f) => (
+                    <option key={f.id} value={f.id}>{f.name}</option>
+                  ))}
+                </select>
+              </label>
+            ) : (
+              <label className="bulk-field">
+                <span>SEARCH RECIPIENTS</span>
+                <input className="bulk-input" type="search" placeholder="Name, phone or station" value={recipientSearch} onChange={(e) => setRecipientSearch(e.target.value)} />
+              </label>
+            )}
+          </div>
+
+          {mode === 'sheet' && (
+            <div className="bulk-dropzone">
+              <div className="bulk-dropzone-left">
+                <input ref={fileRef} type="file" accept=".xlsx,.xls,.csv" multiple hidden onChange={(e) => { if (e.target.files?.length) handleSheetFiles(e.target.files); e.target.value = '' }} />
+                <button type="button" className="bulk-btn-outline" onClick={() => fileRef.current?.click()}>Choose Files</button>
+                <span className="bulk-dropzone-files">{sheetFiles.length ? sheetFiles.join(', ') : 'No file chosen'}</span>
+              </div>
+              <span className="bulk-dropzone-hint">Upload sheet with Name and Phone columns. Accepted: .xlsx, .xls, .csv</span>
+            </div>
+          )}
+
+          {mode === 'station' && (
+            <div className="bulk-subpanel">
+              <div className="bulk-form-grid">
+                <label className="bulk-field">
+                  <span>NGO</span>
+                  <select className="bulk-input bulk-select" value={selectedNgoId} onChange={(e) => setSelectedNgoId(e.target.value)}>
+                    <option value="">Select NGO</option>
+                    {ngos.map((n) => <option key={n.id} value={n.id}>{n.name}</option>)}
+                  </select>
+                </label>
+                <label className="bulk-field">
+                  <span>SEARCH STATION</span>
+                  <input className="bulk-input" value={stationSearch} onChange={(e) => setStationSearch(e.target.value)} placeholder="Search station..." />
+                </label>
+              </div>
+              <div className="bulk-station-list">
+                {filteredStations.length === 0 && <div className="bulk-empty-note">{loadingStations ? 'Loading stations…' : 'No stations found'}</div>}
+                {filteredStations.map((s) => {
+                  const name = s.station || s.name || String(s)
+                  const count = s.donor_count ? Object.values(s.donor_count).reduce((a, b) => a + (Number(b) || 0), 0) : 0
+                  const checked = selectedStations.includes(name)
+                  return (
+                    <label key={s.id || name} className="bulk-check-row">
+                      <input type="checkbox" checked={checked} onChange={() => setSelectedStations((prev) => (checked ? prev.filter((x) => x !== name) : [...prev, name]))} />
+                      <span>{name}</span>
+                      <em>{count ? `${count} donors` : ''}</em>
+                    </label>
+                  )
+                })}
+              </div>
+              <div className="bulk-subpanel-foot">
+                <button type="button" className="bulk-btn-primary" onClick={fetchStationRecipients} disabled={fetchingRecipients || !selectedStations.length}>
+                  {fetchingRecipients ? 'Fetching...' : 'Fetch Recipients'}
+                </button>
+                <span className="bulk-muted">{selectedStations.length} station(s) selected</span>
+              </div>
+            </div>
+          )}
+
+          {mode === 'extractor' && (
+            <div className="bulk-subpanel">
+              <div className="bulk-extractor-stats">
+                <span>Total <strong>{extractorCounts.total}</strong></span>
+                <span>Used <strong>{extractorCounts.used}</strong></span>
+                <span>Available <strong>{extractorCounts.available}</strong></span>
+                <div className="bulk-mode-toggle">
+                  {[['unused', 'Unused'], ['used', 'Used'], ['all', 'All']].map(([value, label]) => (
+                    <button key={value} type="button" className={extractorUsage === value ? 'is-active' : ''} onClick={() => setExtractorUsage(value)}>{label}</button>
+                  ))}
+                </div>
+              </div>
+              <div className="bulk-extractor-table">
+                <table>
+                  <thead><tr><th /><th>Business</th><th>Phone</th><th>Status</th></tr></thead>
+                  <tbody>
+                    {extractorLeads.slice(0, 200).map((lead) => (
+                      <tr key={lead.id}>
+                        <td><input type="checkbox" checked={extractorSelected.includes(lead.id)} onChange={() => setExtractorSelected((prev) => (prev.includes(lead.id) ? prev.filter((x) => x !== lead.id) : [...prev, lead.id]))} /></td>
+                        <td>{lead.displayName || '—'}</td>
+                        <td>{lead.phone}</td>
+                        <td><span className={`bulk-mini-pill${lead.used ? ' is-red' : ' is-green'}`}>{lead.used ? 'Used' : 'Unused'}</span></td>
+                      </tr>
+                    ))}
+                    {extractorLeads.length === 0 && !extractorLoading && <tr><td colSpan={4} className="bulk-empty-note">No leads match these filters.</td></tr>}
+                  </tbody>
+                </table>
+              </div>
+              <div className="bulk-subpanel-foot">
+                <button type="button" className="bulk-btn-primary" onClick={fetchExtractorRecipients} disabled={extractorSelectedUnused === 0}>Fetch Recipients</button>
+                <span className="bulk-muted">Auto-refreshes as you change filters</span>
+              </div>
+            </div>
+          )}
+
+          <div className="bulk-status-filters" role="tablist" aria-label="Recipient status filter">
+            {[
+              ['all', `All (${recipients.length})`],
+              ['valid', `Valid (${validOnlyCount})`],
+              ['invalid', `Invalid (${invalidOnlyCount})`],
+              ['failed', `Failed (${failedOnlyCount})`],
+            ].map(([value, label]) => (
+              <button
+                key={value}
+                type="button"
+                role="tab"
+                aria-selected={recipientStatusFilter === value}
+                className={`bulk-folder-chip${recipientStatusFilter === value ? ' is-active' : ''}`}
+                onClick={() => setRecipientStatusFilter(value)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <div className="bulk-email-list-head">
+            <span>
+              {filteredRecipients.length}{recipientStatusFilter === 'all' ? ` of ${recipients.length}` : ''} recipient{filteredRecipients.length === 1 ? '' : 's'} · {validRecipients.length.toLocaleString('en-IN')} valid{selectedFolder ? ` · ${selectedFolder.name}` : ''}
+            </span>
             <div>
-              <h2>Account &amp; Template Setup</h2>
-              <p>Select sender WABA account, approved template, and merge variables.</p>
+              <button
+                type="button"
+                className="bulk-link-btn"
+                onClick={() => setSelectedRecipients((prev) => [...new Set([...prev, ...filteredRecipients.map((r) => r.phone)])])}
+                disabled={!filteredRecipients.length}
+              >
+                Select all
+              </button>
+              <button type="button" className="bulk-link-btn" onClick={() => setSelectedRecipients([])} disabled={!selectedRecipients.length}>Clear</button>
+            </div>
+          </div>
+
+          <div className="bulk-email-recipients">
+            {!recipients.length && <div className="bulk-empty-note">No recipients loaded yet.</div>}
+            {recipients.length > 0 && !filteredRecipients.length && <div className="bulk-empty-note">No recipients match this filter.</div>}
+            {filteredRecipients.map((r) => {
+              const status = r.failed ? 'failed' : r.valid ? 'valid' : 'invalid'
+              return (
+                <label key={r.phone} className={`bulk-email-recipient${selectedRecipients.includes(r.phone) ? ' is-selected' : ''}`}>
+                  <input type="checkbox" checked={selectedRecipients.includes(r.phone)} onChange={() => toggleRecipient(r.phone)} />
+                  <span className="bulk-avatar">{initialsOf(r.name || r.phone)}</span>
+                  <span className="bulk-email-recipient-text">
+                    <strong>{r.name || r.phone}</strong>
+                    <span>{r.phone}{r.station ? ` · ${r.station}` : ''}{r.source ? ` · ${r.source}` : ''}</span>
+                    {r.failed && r.error && <span className="bulk-wa-fail-reason">{r.error}</span>}
+                  </span>
+                  <span className={`bulk-recipient-status is-${status}`}>{status === 'failed' ? 'Failed' : status === 'valid' ? 'Valid' : 'Invalid'}</span>
+                </label>
+              )
+            })}
+          </div>
+        </section>
+
+        {/* Step 2: Message */}
+        <section className="bulk-card bulk-email-card" aria-label="WhatsApp Message">
+          <div className="bulk-email-card-head">
+            <div className="bulk-email-head-left">
+              <span className="bulk-step-num">2</span>
+              <div>
+                <h2>Message</h2>
+                <p>Choose the WhatsApp account, template and merge variables.</p>
+              </div>
             </div>
             <button type="button" className="bulk-pill-btn" onClick={async () => {
               setHealthModal(true); setHealthData(null)
@@ -599,21 +796,22 @@ export default function SocialBulkWhatsApp() {
               View Health
             </button>
           </div>
-          <div className="bulk-form-grid">
-            <label className="bulk-field bulk-col-2">
-              <span>WHATSAPP ACCOUNT</span>
-              <select className="bulk-input bulk-select" value={selectedAccountId} onChange={(e) => setSelectedAccountId(e.target.value)}>
-                {accounts.length === 0 && <option value="">No accounts</option>}
-                {accounts.map((a) => <option key={a.id} value={a.id}>{a.name} ({a.project})</option>)}
-              </select>
-            </label>
-            <label className="bulk-field bulk-col-2">
-              <span>TEMPLATE</span>
-              <select className="bulk-input bulk-select" value={selectedTemplate} onChange={(e) => setSelectedTemplate(e.target.value)}>
-                {templates.length === 0 && <option value={selectedTemplate}>{selectedTemplate || 'No templates loaded'}</option>}
-                {templates.map((t) => <option key={t.name} value={t.name}>{t.name}</option>)}
-              </select>
-            </label>
+
+          <div className="bulk-field">
+            <span>WHATSAPP ACCOUNT</span>
+            <select className="bulk-input bulk-select" value={selectedAccountId} onChange={(e) => setSelectedAccountId(e.target.value)}>
+              {accounts.length === 0 && <option value="">No accounts</option>}
+              {accounts.map((a) => <option key={a.id} value={a.id}>{a.name} ({a.project})</option>)}
+            </select>
+          </div>
+          <div className="bulk-field">
+            <span>TEMPLATE</span>
+            <select className="bulk-input bulk-select" value={selectedTemplate} onChange={(e) => setSelectedTemplate(e.target.value)}>
+              {templates.length === 0 && <option value={selectedTemplate}>{selectedTemplate || 'No templates loaded'}</option>}
+              {templates.map((t) => <option key={t.name} value={t.name}>{t.name}</option>)}
+            </select>
+          </div>
+          <div className="bulk-wa-field-grid">
             <label className="bulk-field">
               <span>LANGUAGE</span>
               <input className="bulk-input" value={templateLang} onChange={(e) => setTemplateLang(e.target.value)} />
@@ -623,265 +821,63 @@ export default function SocialBulkWhatsApp() {
               <input className="bulk-input" placeholder="e.g. {{name}}" value={variables} onChange={(e) => setVariables(e.target.value)} />
             </label>
           </div>
-          <div className="bulk-setup-foot">
-            <button type="button" className="bulk-btn-soft" onClick={() => toast('success', 'Draft saved')}>Save draft</button>
-            <button type="button" className="bulk-btn-primary" onClick={gotoRecipients}>
-              Next: Choose recipients <span aria-hidden="true">→</span>
-            </button>
-          </div>
-        </section>
 
-        <section className="bulk-card bulk-preview-card" aria-label="Template Preview">
-          <div className="bulk-card-head bulk-preview-head">
-            <h2>Template Preview</h2>
-            <div className="bulk-preview-head-actions">
-              <span className="bulk-tag">Approved · {templateLang || 'en'}</span>
-              {selectedTpl && (
-                <button type="button" className="bulk-btn-soft bulk-preview-open-btn" onClick={() => setPreviewModalOpen(true)}>
-                  Full preview
-                </button>
+          <div className="bulk-wa-preview">
+            <div className="bulk-label-row">
+              <span>TEMPLATE PREVIEW</span>
+              <div className="bulk-preview-head-actions">
+                <span className="bulk-tag">Approved · {templateLang || 'en'}</span>
+                {selectedTpl && (
+                  <button type="button" className="bulk-btn-soft bulk-preview-open-btn" onClick={() => setPreviewModalOpen(true)}>
+                    Full preview
+                  </button>
+                )}
+              </div>
+            </div>
+            <div className="bulk-preview-body">
+              {selectedTpl ? (
+                <div className="bulk-preview-viewport">
+                  <div className="wa-chat-bubble">
+                    {previewHeaderImage && (
+                      <div className="wa-chat-media"><img src={previewHeaderImage} alt="" /></div>
+                    )}
+                    {previewHeaderText && <div className="wa-chat-heading">{fillSample(previewHeaderText)}</div>}
+                    <div className="wa-chat-text">{previewBodyText || 'No body text in this template.'}</div>
+                    {previewFooterText && <div className="wa-chat-footer">{previewFooterText}</div>}
+                    {previewButtons.length > 0 && (
+                      <div className="wa-chat-buttons">
+                        {previewButtons.slice(0, 2).map((b, i) => <span key={i}>{b.text || 'Button'}</span>)}
+                        {previewButtons.length > 2 && <em>+{previewButtons.length - 2} more</em>}
+                      </div>
+                    )}
+                    <div className="wa-chat-meta">12:00 <span>✓✓</span></div>
+                  </div>
+                  <div className="bulk-preview-fade" />
+                  <button type="button" className="bulk-preview-more" onClick={() => setPreviewModalOpen(true)}>
+                    View full template preview →
+                  </button>
+                </div>
+              ) : (
+                <div className="bulk-preview-empty">Choose a template to preview the message.</div>
               )}
             </div>
           </div>
-          <div className="bulk-preview-body">
-            {selectedTpl ? (
-              <div className="bulk-preview-viewport">
-                <div className="wa-chat-bubble">
-                  {previewHeaderImage && (
-                    <div className="wa-chat-media"><img src={previewHeaderImage} alt="" /></div>
-                  )}
-                  {previewHeaderText && <div className="wa-chat-heading">{fillSample(previewHeaderText)}</div>}
-                  <div className="wa-chat-text">{previewBodyText || 'No body text in this template.'}</div>
-                  {previewFooterText && <div className="wa-chat-footer">{previewFooterText}</div>}
-                  {previewButtons.length > 0 && (
-                    <div className="wa-chat-buttons">
-                      {previewButtons.slice(0, 2).map((b, i) => <span key={i}>{b.text || 'Button'}</span>)}
-                      {previewButtons.length > 2 && <em>+{previewButtons.length - 2} more</em>}
-                    </div>
-                  )}
-                  <div className="wa-chat-meta">12:00 <span>✓✓</span></div>
-                </div>
-                <div className="bulk-preview-fade" />
-                <button type="button" className="bulk-preview-more" onClick={() => setPreviewModalOpen(true)}>
-                  View full template preview →
-                </button>
-              </div>
-            ) : (
-              <div className="bulk-preview-empty">Choose a template to preview the message.</div>
-            )}
+
+          {activeCampaignId && progressHidden && (
+            <div className="bulk-inline-banner is-blue">
+              <span>{bulkState.status === 'interrupted' ? 'Campaign paused — resume to continue sending' : `Sending in the background… ${bulkState.sent + bulkState.failed + bulkState.unknown}/${bulkState.total}`}</span>
+              <button type="button" className="bulk-btn-outline" onClick={() => setProgressHidden(false)}>View progress</button>
+            </div>
+          )}
+
+          <div className="bulk-email-actions">
+            <button type="button" className="bulk-btn-soft" onClick={() => toast('success', 'Draft saved')}>Save draft</button>
+            <button type="button" className="bulk-btn-primary" onClick={handleSendAll} disabled={!validRecipients.length || bulkState.active || Boolean(activeCampaignId)}>
+              {bulkState.active ? 'Sending...' : activeCampaignId ? 'Campaign in progress' : `Send to ${validRecipients.length}`}
+            </button>
           </div>
         </section>
       </div>
-
-      {/* Recipients workspace */}
-      <section id="bulkRecipientsCard" className="bulk-card bulk-recipients-card" aria-label="WhatsApp Recipients">
-        <div className="bulk-source-tabs-row">
-          <div className="bulk-source-tabs" role="tablist" aria-label="Recipient Source">
-            <button type="button" role="tab" aria-selected={mode === 'sheet'} className={`bulk-source-tab${mode === 'sheet' ? ' is-active' : ''}`} onClick={() => setMode('sheet')}>Sheet Upload</button>
-            <button type="button" role="tab" aria-selected={mode === 'station'} className={`bulk-source-tab${mode === 'station' ? ' is-active' : ''}`} onClick={() => setMode('station')}>Station / Donor</button>
-            <button type="button" role="tab" aria-selected={mode === 'extractor'} className={`bulk-source-tab${mode === 'extractor' ? ' is-active' : ''}`} onClick={() => setMode('extractor')}>Extractor Leads</button>
-          </div>
-          <span className="bulk-rec-count">{recipients.length.toLocaleString('en-IN')} total · {validRecipients.length.toLocaleString('en-IN')} valid · {(recipients.length - validRecipients.length).toLocaleString('en-IN')} invalid</span>
-        </div>
-
-        {mode === 'sheet' && (
-          <div className="bulk-dropzone">
-            <div className="bulk-dropzone-left">
-              <input ref={fileRef} type="file" accept=".xlsx,.xls,.csv" multiple hidden onChange={(e) => { if (e.target.files?.length) handleSheetFiles(e.target.files); e.target.value = '' }} />
-              <button type="button" className="bulk-btn-outline" onClick={() => fileRef.current?.click()}>Choose Files</button>
-              <span className="bulk-dropzone-files">{sheetFiles.length ? sheetFiles.join(', ') : 'No file chosen'}</span>
-            </div>
-            <span className="bulk-dropzone-hint">Upload sheet with Name and Phone columns. Accepted: .xlsx, .xls, .csv</span>
-          </div>
-        )}
-
-        {mode === 'station' && (
-          <div className="bulk-subpanel">
-            <div className="bulk-form-grid">
-              <label className="bulk-field">
-                <span>NGO</span>
-                <select className="bulk-input bulk-select" value={selectedNgoId} onChange={(e) => setSelectedNgoId(e.target.value)}>
-                  <option value="">Select NGO</option>
-                  {ngos.map((n) => <option key={n.id} value={n.id}>{n.name}</option>)}
-                </select>
-              </label>
-              <label className="bulk-field">
-                <span>SEARCH STATION</span>
-                <input className="bulk-input" value={stationSearch} onChange={(e) => setStationSearch(e.target.value)} placeholder="Search station..." />
-              </label>
-            </div>
-            <div className="bulk-station-list">
-              {filteredStations.length === 0 && <div className="bulk-empty-note">{loadingStations ? 'Loading stations…' : 'No stations found'}</div>}
-              {filteredStations.map((s) => {
-                const name = s.station || s.name || String(s)
-                const count = s.donor_count ? Object.values(s.donor_count).reduce((a, b) => a + (Number(b) || 0), 0) : 0
-                const checked = selectedStations.includes(name)
-                return (
-                  <label key={s.id || name} className="bulk-check-row">
-                    <input type="checkbox" checked={checked} onChange={() => setSelectedStations((prev) => (checked ? prev.filter((x) => x !== name) : [...prev, name]))} />
-                    <span>{name}</span>
-                    <em>{count ? `${count} donors` : ''}</em>
-                  </label>
-                )
-              })}
-            </div>
-            <div className="bulk-subpanel-foot">
-              <button type="button" className="bulk-btn-primary" onClick={fetchStationRecipients} disabled={fetchingRecipients || !selectedStations.length}>
-                {fetchingRecipients ? 'Fetching...' : 'Fetch Recipients'}
-              </button>
-              <span className="bulk-muted">{selectedStations.length} station(s) selected</span>
-            </div>
-          </div>
-        )}
-
-        {mode === 'extractor' && (
-          <div className="bulk-subpanel">
-            <div className="bulk-extractor-stats">
-              <span>Total <strong>{extractorCounts.total}</strong></span>
-              <span>Used <strong>{extractorCounts.used}</strong></span>
-              <span>Available <strong>{extractorCounts.available}</strong></span>
-              <div className="bulk-mode-toggle">
-                {[['unused', 'Unused'], ['used', 'Used'], ['all', 'All']].map(([value, label]) => (
-                  <button key={value} type="button" className={extractorUsage === value ? 'is-active' : ''} onClick={() => setExtractorUsage(value)}>{label}</button>
-                ))}
-              </div>
-            </div>
-            <div className="bulk-extractor-controls">
-              <input className="bulk-input" type="search" placeholder="Search name, phone, address..." value={extractorSearch} onChange={(e) => setExtractorSearch(e.target.value)} />
-              <select className="bulk-input bulk-select" value={extractorSort} onChange={(e) => setExtractorSort(e.target.value)}>
-                <option value="oldest">Oldest first</option>
-                <option value="newest">Newest first</option>
-                <option value="score">AI score high</option>
-              </select>
-              <span className="bulk-muted">{extractorLoading ? 'Loading…' : `${extractorSelected.length} selected · ${extractorSelectedUnused} usable`}</span>
-            </div>
-            <div className="bulk-extractor-table">
-              <table>
-                <thead><tr><th /><th>Business</th><th>Phone</th><th>City</th><th>Status</th></tr></thead>
-                <tbody>
-                  {extractorLeads.slice(0, 200).map((lead) => (
-                    <tr key={lead.id}>
-                      <td><input type="checkbox" checked={extractorSelected.includes(lead.id)} onChange={() => setExtractorSelected((prev) => (prev.includes(lead.id) ? prev.filter((x) => x !== lead.id) : [...prev, lead.id]))} /></td>
-                      <td>{lead.displayName || '—'}</td>
-                      <td>{lead.phone}</td>
-                      <td>{lead.city || lead.address || '—'}</td>
-                      <td><span className={`bulk-mini-pill${lead.used ? ' is-red' : ' is-green'}`}>{lead.used ? 'Used' : 'Unused'}</span></td>
-                    </tr>
-                  ))}
-                  {extractorLeads.length === 0 && !extractorLoading && <tr><td colSpan={5} className="bulk-empty-note">No leads match these filters.</td></tr>}
-                </tbody>
-              </table>
-            </div>
-            <div className="bulk-subpanel-foot">
-              <button type="button" className="bulk-btn-primary" onClick={fetchExtractorRecipients} disabled={extractorSelectedUnused === 0}>Fetch Recipients</button>
-              <span className="bulk-muted">Auto-refreshes as you change filters</span>
-            </div>
-          </div>
-        )}
-
-        {/* Recipient controls */}
-        <div className="bulk-rec-controls">
-          <div className="bulk-rec-controls-left">
-            <input className="bulk-input bulk-rec-search" type="search" placeholder="Search recipients by name/phone/station..." value={recipientSearch} onChange={(e) => setRecipientSearch(e.target.value)} />
-            <input className="bulk-input bulk-test-name" placeholder="Test" value={testName} onChange={(e) => setTestName(e.target.value)} />
-            <input className="bulk-input bulk-test-phone" placeholder="Test phone" value={testNumber} onChange={(e) => setTestNumber(e.target.value)} />
-            <button type="button" className="bulk-btn-soft" disabled={!testNumber} onClick={() => {
-              const phone = normalizePhone(testNumber)
-              if (!phone || phone.length < 10) { toast('error', 'Invalid phone'); return }
-              const row = { name: testName || 'Test', phone, station: 'Test', ngo: '', source: 'manual', valid: true }
-              setRecipients((prev) => dedupeByPhone([...prev, row]))
-              setTestNumber('')
-            }}>Add Test</button>
-          </div>
-          <div className="bulk-rec-controls-right">
-            <input className="bulk-input bulk-keep-input" type="number" min="1" placeholder="Keep first N" value={keepCount} onChange={(e) => setKeepCount(e.target.value)} />
-            <button type="button" className="bulk-btn-soft" disabled={!recipients.length || !keepCount} onClick={() => {
-              const n = parseInt(keepCount, 10)
-              if (!n || n < 1) return
-              setRecipients((prev) => prev.slice(0, n))
-              setSelectedRecipients([])
-            }}>Keep First</button>
-            <button type="button" className="bulk-btn-soft" disabled={!selectedRecipients.length} onClick={() => {
-              setRecipients((prev) => prev.filter((r) => !selectedRecipients.includes(r.phone)))
-              setSelectedRecipients([])
-            }}>Remove Selected</button>
-            <button type="button" className="bulk-btn-pill" disabled={!recipients.length || !selectedAccountId} onClick={async () => {
-              try {
-                const res = await apiPost('/whatsapp/validate-contacts', {
-                  accountId: selectedAccountId,
-                  phones: recipients.map((r) => r.phone),
-                })
-                const validSet = new Set((res.valid || []).map(String))
-                setRecipients((prev) => prev.map((r) => ({ ...r, valid: validSet.has(String(r.phone)) })))
-                if (res.validationUnavailable) toast('warning', `Validation unavailable (Meta): ${res.metaError || ''}. All recipients kept as valid.`)
-                else toast('success', `${res.valid?.length || 0} WhatsApp-active, ${res.invalid?.length || 0} not on WhatsApp`)
-              } catch (e) { toast('error', e.message || 'Validation failed') }
-            }}>Validate WhatsApp</button>
-            <button type="button" className="bulk-btn-outline" onClick={exportFailed} disabled={!recipients.length}>Export Failed/Invalid</button>
-            <button type="button" className="bulk-btn-primary" onClick={handleSendAll} disabled={!validRecipients.length || bulkState.active || Boolean(activeCampaignId)}>
-              {bulkState.active ? 'Sending...' : activeCampaignId ? 'Campaign in progress' : 'Send Bulk'}
-            </button>
-          </div>
-        </div>
-
-        {activeCampaignId && progressHidden && (
-          <div className="bulk-inline-banner is-blue">
-            <span>{bulkState.status === 'interrupted' ? 'Campaign paused — resume to continue sending' : `Sending in the background… ${bulkState.sent + bulkState.failed + bulkState.unknown}/${bulkState.total}`}</span>
-            <button type="button" className="bulk-btn-outline" onClick={() => setProgressHidden(false)}>View progress</button>
-          </div>
-        )}
-
-        {/* Recipients table */}
-        <div className="bulk-table-wrap">
-          <table className="bulk-table">
-            <thead>
-              <tr>
-                <th className="bulk-th-check">
-                  <input type="checkbox" checked={allVisibleSelected} onChange={(e) => {
-                    if (e.target.checked) setSelectedRecipients(recipients.map((r) => r.phone))
-                    else setSelectedRecipients([])
-                  }} />
-                </th>
-                <th>Name</th>
-                <th>Phone</th>
-                <th>Station</th>
-                <th>Source</th>
-                <th>Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filteredRecipients.map((r) => (
-                <tr key={r.phone} className={r.valid ? '' : 'is-invalid'}>
-                  <td className="bulk-th-check">
-                    <input type="checkbox" checked={selectedRecipients.includes(r.phone)} onChange={() => {
-                      setSelectedRecipients((prev) => (prev.includes(r.phone) ? prev.filter((x) => x !== r.phone) : [...prev, r.phone]))
-                    }} />
-                  </td>
-                  <td className="bulk-td-name">{r.name || r.phone}</td>
-                  <td className="bulk-td-mono">{r.phone}</td>
-                  <td className="bulk-td-soft">{r.station || '—'}</td>
-                  <td className="bulk-td-mono bulk-td-soft">{r.source}</td>
-                  <td>
-                    {r.failed ? (
-                      <>
-                        <span className="bulk-mini-pill is-red">Failed</span>
-                        {r.error && <div className="bulk-fail-reason">{r.error}</div>}
-                      </>
-                    ) : r.valid ? (
-                      <span className="bulk-mini-pill is-green">Valid</span>
-                    ) : (
-                      <span className="bulk-mini-pill is-grey">Invalid</span>
-                    )}
-                  </td>
-                </tr>
-              ))}
-              {filteredRecipients.length === 0 && (
-                <tr><td colSpan={6} className="bulk-empty-note">No recipients loaded</td></tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-      </section>
 
       {previewModalOpen && selectedTpl && (
         <div className="bulk-modal-overlay" onClick={() => setPreviewModalOpen(false)}>

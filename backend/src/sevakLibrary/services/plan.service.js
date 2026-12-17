@@ -6,7 +6,6 @@ import { AppError } from '../middleware/errorHandler.js'
 // bootstrap seed so payments never break.
 export const DEFAULT_PLAN_FEES = {
   Daily: 250,
-  'Half Monthly': 500,
   Monthly: 1650,
   Quarterly: 4950,
   'Half-Yearly': 9900,
@@ -26,12 +25,14 @@ function fallbackPlans() {
 
 export async function listPlans({ includeInactive = false } = {}) {
   try {
-    return await sql(
+    const rows = await sql(
       `SELECT id, name, fee::float8 AS fee, active, sort_order
          FROM public.sevak_plans
         ${includeInactive ? '' : 'WHERE active'}
         ORDER BY sort_order, name`,
     )
+    // Retired plan: keep historical rows readable but never offer it again.
+    return rows.filter((plan) => String(plan.name || '').toLowerCase() !== 'half monthly')
   } catch (err) {
     // Table missing on an older database: the public page must still render.
     if (!includeInactive) return fallbackPlans()

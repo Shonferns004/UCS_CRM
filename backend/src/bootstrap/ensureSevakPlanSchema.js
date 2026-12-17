@@ -5,7 +5,6 @@ import db from '../config/db.js'
 // shipped with so existing payments keep working after the first boot.
 const SEED = [
   ['Daily', 250, 10],
-  ['Half Monthly', 500, 20],
   ['Monthly', 1650, 30],
   ['Quarterly', 4950, 40],
   ['Half-Yearly', 9900, 50],
