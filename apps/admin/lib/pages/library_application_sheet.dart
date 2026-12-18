@@ -620,7 +620,7 @@ class _LibraryApplicationSheetState extends State<LibraryApplicationSheet> {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      _plan,
+                      sevakPlanLabel(_row),
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: textTheme.titleMedium?.copyWith(

@@ -77,3 +77,23 @@ export function formatINR(n) {
   if (Number.isNaN(num)) return '—'
   return `Rs. ${num.toLocaleString('en-IN')}`
 }
+
+export function planQuantityOf(row) {
+  const rawData = row && typeof row === 'object' ? row.data : null
+  const raw = rawData && typeof rawData === 'object'
+    ? rawData.planQuantity
+    : row?.planQuantity ?? row?.plan_quantity
+  const qty = Number(raw)
+  return Number.isFinite(qty) && qty > 1 ? Math.floor(qty) : 1
+}
+
+export function planDisplayName(input, quantity) {
+  if (typeof input === 'string') {
+    const qty = Number(quantity)
+    return Number.isFinite(qty) && qty > 1 ? `${input} × ${Math.floor(qty)}` : input
+  }
+  const plan = input?.membership_type || input?.membershipType || ''
+  if (!plan) return '—'
+  const qty = planQuantityOf(input)
+  return qty > 1 ? `${plan} × ${qty}` : plan
+}

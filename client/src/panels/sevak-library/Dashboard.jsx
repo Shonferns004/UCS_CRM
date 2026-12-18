@@ -12,7 +12,7 @@ import {
   statusLabel, statusMeta, STATUS_ORDER, PIPELINE_STAGES,
   PLAN_COLORS, CHART_COLORS, daysUntil, toLocalIso
 } from './meta.js'
-import { formatINR } from './formUtils.js'
+import { formatINR, planDisplayName } from './formUtils.js'
 import { AppliedDate, RenewalDate } from './DateTags.jsx'
 
 const inLastDays = (iso, days) => {
@@ -251,7 +251,7 @@ export default function Dashboard({ rows, onOpen, onDrill }) {
                   className="plan-tag"
                   style={{ '--pc': PLAN_COLORS[r.membership_type] || '#9aa0a6' }}
                 >
-                  {r.membership_type || '—'}
+                  {planDisplayName(r)}
                 </span>
                 <span className="recent-fee mono">{formatINR(r.membership_fee)}</span>
                 <span className={`admin-badge ${r.status}`}>{statusLabel(r.status)}</span>
@@ -512,7 +512,7 @@ export default function Dashboard({ rows, onOpen, onDrill }) {
                   className="plan-tag"
                   style={{ '--pc': PLAN_COLORS[r.membership_type] || '#9aa0a6' }}
                 >
-                  {r.membership_type || '—'}
+                  {planDisplayName(r)}
                 </span>
                 <span className="recent-fee mono">{formatINR(r.membership_fee)}</span>
                 <span className={`admin-badge ${r.status}`}>{statusLabel(r.status)}</span>

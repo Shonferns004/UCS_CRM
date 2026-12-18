@@ -4,7 +4,7 @@ import { Search, Download, ChevronLeft, ChevronRight, ArrowUpDown, Inbox, FileTe
 import { STATUS_META, STATUS_ORDER, statusLabel } from './meta.js'
 import { exportApplicationsCsv, resolvePhotoUrls } from '../api.js'
 import { pdfMemberDoc } from './MembershipFormDoc.jsx'
-import { formatINR, formatDate } from '../formUtils.js'
+import { formatINR, formatDate, planDisplayName } from '../formUtils.js'
 import { useToast } from './toast.jsx'
 
 const PAGE_SIZE = 10
@@ -194,7 +194,7 @@ export default function Applications({ rows, onOpen }) {
                       </span>
                     </div>
                   </td>
-                  <td>{r.membership_type}</td>
+                  <td>{planDisplayName(r)}</td>
                   <td>{formatINR(r.membership_fee)}</td>
                   <td>
                     <span className={`admin-badge ${r.status}`}>{statusLabel(r.status)}</span>

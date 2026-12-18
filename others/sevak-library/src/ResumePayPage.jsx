@@ -3,7 +3,7 @@ import { Link, useParams } from 'react-router-dom'
 import { Loader2, CheckCircle2, XCircle } from 'lucide-react'
 import { getApplicationByRef } from './api.js'
 import CheckoutPage from './CheckoutPage.jsx'
-import { formatINR, formatDate } from './formUtils.js'
+import { formatINR, formatDate, planDisplayName } from './formUtils.js'
 
 const PAID_STATUS = {
   PAYMENT_SUBMITTED: 'Payment submitted — awaiting admin verification',
@@ -79,7 +79,7 @@ export default function ResumePayPage() {
           <p>{paidLabel}</p>
           <div className="track-card">
             <div className="track-row"><span>Application Reference</span><strong>{app.ref}</strong></div>
-            <div className="track-row"><span>Plan</span><strong>{app.membership_type} • {formatINR(app.membership_fee)}</strong></div>
+            <div className="track-row"><span>Plan</span><strong>{planDisplayName(app)} • {formatINR(app.membership_fee)}</strong></div>
             <div className="track-row"><span>Period</span><strong>{formatDate(app.start_date)} → {formatDate(app.end_date)}</strong></div>
             {app.membership_id && (
               <div className="track-row"><span>Membership ID</span><strong>{app.membership_id}</strong></div>
@@ -113,7 +113,7 @@ export default function ResumePayPage() {
           <p>Your Sevak Library membership is active. Please contact the library to renew it.</p>
           <div className="track-card">
             <div className="track-row"><span>Membership ID</span><strong>{app.membership_id || app.ref}</strong></div>
-            <div className="track-row"><span>Plan</span><strong>{app.membership_type} • {formatINR(app.membership_fee)}</strong></div>
+            <div className="track-row"><span>Plan</span><strong>{planDisplayName(app)} • {formatINR(app.membership_fee)}</strong></div>
             <div className="track-row"><span>Valid till</span><strong>{formatDate(app.end_date)}</strong></div>
           </div>
           <Link className="btn-secondary" to="/">Back to Sevak Library</Link>

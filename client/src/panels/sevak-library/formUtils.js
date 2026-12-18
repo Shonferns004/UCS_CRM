@@ -100,3 +100,25 @@ export function formatINR(n) {
   if (Number.isNaN(num)) return '—'
   return `₹${num.toLocaleString('en-IN')}`
 }
+
+// Plan label shown across the panel: "Monthly × 2" when the application was
+// sold for a custom number of units, plain "Monthly" otherwise.
+export function planQuantityOf(row) {
+  const rawData = row && typeof row === 'object' ? row.data : null
+  const raw = rawData && typeof rawData === 'object'
+    ? rawData.planQuantity
+    : row?.planQuantity ?? row?.plan_quantity
+  const qty = Number(raw)
+  return Number.isFinite(qty) && qty > 1 ? Math.floor(qty) : 1
+}
+
+export function planDisplayName(input, quantity) {
+  if (typeof input === 'string') {
+    const qty = Number(quantity)
+    return Number.isFinite(qty) && qty > 1 ? `${input} × ${Math.floor(qty)}` : input
+  }
+  const plan = input?.membership_type || input?.membershipType || ''
+  if (!plan) return '—'
+  const qty = planQuantityOf(input)
+  return qty > 1 ? `${plan} × ${qty}` : plan
+}

@@ -2,6 +2,7 @@ import nodemailer from 'nodemailer'
 import db from '../config/supabase.js'
 import { sql } from '../../config/db.js'
 import { AppError } from '../middleware/errorHandler.js'
+import { planLabel } from '../utils/planLabel.js'
 
 // Ported from supabase/functions/send-membership-email (pure Deno SMTP) to
 // nodemailer against the same Gmail account. All sends are logged to mail_log,
@@ -59,7 +60,7 @@ function buildMembershipEmail(app, subject) {
     <p>Congratulations! Your library membership has been approved. Here are your membership details:</p>
     <table style="border-collapse:collapse;width:100%;margin:16px 0">
       ${cardRow('Membership ID', app.membership_id ?? '')}
-      ${cardRow('Membership Type', app.membership_type ?? '')}
+      ${cardRow('Membership Type', planLabel(app))}
       ${cardRow('Fee Paid', fee)}
       ${cardRow('Start Date', app.start_date ?? '')}
       ${cardRow('End Date', app.end_date ?? '')}
@@ -77,7 +78,7 @@ const buildPaymentEmail = (app) => {
     <p>Thank you for applying to Sevak Library. Your application has been received, but your payment is still pending.</p>
     <table style="border-collapse:collapse;width:100%;margin:16px 0">
       ${cardRow('Application Reference', app.ref ?? '')}
-      ${cardRow('Membership Type', app.membership_type ?? '')}
+      ${cardRow('Membership Type', planLabel(app))}
       ${cardRow('Start Date', app.start_date ?? '')}
       ${cardRow('End Date', app.end_date ?? '')}
     </table>
@@ -95,7 +96,7 @@ const buildRenewalEmail = (app) => {
     <p>Thank you for being a member of Sevak Library. Your membership period has now ended.</p>
     <table style="border-collapse:collapse;width:100%;margin:16px 0">
       ${cardRow('Membership ID', app.membership_id ?? '')}
-      ${cardRow('Membership Type', app.membership_type ?? '')}
+      ${cardRow('Membership Type', planLabel(app))}
       ${cardRow('Previous Start Date', app.start_date ?? '')}
       ${cardRow('Previous End Date', app.end_date ?? '')}
     </table>
@@ -237,7 +238,7 @@ const buildRenewalSoonEmail = (app) => {
     <p>Your Sevak Library membership is expiring soon. Please renew before the due date to keep your membership uninterrupted.</p>
     <table style="border-collapse:collapse;width:100%;margin:16px 0">
       ${cardRow('Membership ID', app.membership_id ?? '')}
-      ${cardRow('Membership Type', app.membership_type ?? '')}
+      ${cardRow('Membership Type', planLabel(app))}
       ${cardRow('Valid Till (Due Date)', due)}
       ${daysLeft !== null ? cardRow('Days Left', daysLeft <= 0 ? 'Expires today' : `${daysLeft} day${daysLeft === 1 ? '' : 's'}`) : ''}
     </table>
@@ -275,7 +276,7 @@ async function sendRenewalMail(app, build, flagColumn) {
 // fresh advance reminder and a fresh post-expiry reminder.
 export async function runRenewalScan() {
   const today = new Date().toISOString().slice(0, 10)
-  const projection = `id, ref, full_name, email, mobile, membership_id, membership_type, start_date, end_date`
+  const projection = `id, ref, full_name, email, mobile, membership_id, membership_type, start_date, end_date, data`
 
   const soon = await sql(
     `SELECT ${projection}

@@ -110,6 +110,17 @@ const SevakStatusMeta sevakMembershipPending = SevakStatusMeta(
   text: Color(0xFF1d4ed8),
 );
 
+/// Human plan label with custom duration: "Monthly × 2", "Daily × 5".
+String sevakPlanLabel(Map<String, dynamic> row) {
+  final plan = row['membership_type']?.toString().trim() ?? '';
+  if (plan.isEmpty) return '—';
+  final data = row['data'];
+  final raw = data is Map ? data['planQuantity'] : row['planQuantity'];
+  final qty = raw is num ? raw : num.tryParse(raw?.toString() ?? '');
+  final units = qty != null && qty > 1 ? qty.floor() : 1;
+  return units > 1 ? '$plan × $units' : plan;
+}
+
 SevakStatusMeta? sevakMembershipStatusMeta(Map<String, dynamic> row) {
   final status = row['status']?.toString();
   if (status == null || status == 'REJECTED') return null;
