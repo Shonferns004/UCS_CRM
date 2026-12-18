@@ -325,7 +325,7 @@ export function scheduleEmailValidation({ delayMs = 6000 } = {}) {
 export async function emailValidationStatus(ownerScope = null) {
   const params = [WORKSPACE];
   let ownerClause = '';
-  if (ownerScope) { params.push(ownerScope); ownerClause = ' AND owner_user_id = $2'; }
+  if (ownerScope) { params.push(ownerScope); ownerClause = ` AND ${leadVisibilitySql('', '$2')}`; }
   const { rows } = await db._pool.query(
     `SELECT
         COUNT(*) FILTER (WHERE email IS NOT NULL AND email <> '')::int AS with_email,

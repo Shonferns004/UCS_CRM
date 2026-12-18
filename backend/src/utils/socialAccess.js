@@ -124,6 +124,35 @@ export async function extractorOwnerScope(user) {
 }
 
 /**
+ * SQL predicate (uses the single userId parameter placeholder) for leads a
+ * restricted member may see: their own captures + anything filed in a folder
+ * they own or were granted access to.
+ */
+export function leadVisibilitySql(alias, userIdParam) {
+  const a = alias ? `${alias}.` : '';
+  return `(${a}owner_user_id = ${userIdParam} OR ${a}folder_id IN (
+    SELECT f.id FROM extractor_folders f
+     WHERE f.owner_user_id = ${userIdParam}
+        OR EXISTS (
+          SELECT 1 FROM extractor_folder_members fm
+           WHERE fm.folder_id = f.id AND fm.user_id = ${userIdParam}
+        )
+  ))`;
+}
+
+/**
+ * SQL predicate for folders a restricted member may see: own folders +
+ * folders granted to them.
+ */
+export function folderVisibilitySql(alias, userIdParam) {
+  const a = alias ? `${alias}.` : '';
+  return `(${a}owner_user_id = ${userIdParam} OR EXISTS (
+    SELECT 1 FROM extractor_folder_members fm
+     WHERE fm.folder_id = ${a}id AND fm.user_id = ${userIdParam}
+  ))`;
+}
+
+/**
  * Middleware for the new /api/social-access routes: Digital Head or super_admin.
  */
 export async function requireSocialManager(req, res, next) {

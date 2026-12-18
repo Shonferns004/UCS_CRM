@@ -252,6 +252,42 @@
   .social-ex .ex-folder-card-actions { width: 100%; justify-content: flex-end; }
 }
 
+/* Folder access modal */
+.social-ex .ex-share-overlay {
+  position: fixed; inset: 0; z-index: 1200; display: flex; align-items: center; justify-content: center;
+  padding: 16px; background: rgba(15, 23, 42, 0.45); backdrop-filter: blur(2px);
+}
+.social-ex .ex-share-modal {
+  width: 100%; max-width: 460px; max-height: 85vh; overflow: auto; display: flex; flex-direction: column; gap: 12px;
+  padding: 18px; border-radius: 16px; background: #fff; border: 1px solid var(--ex-line);
+  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.25);
+}
+.social-ex .ex-share-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.social-ex .ex-share-head h3 { margin: 0 0 2px; font-size: 16px; font-weight: 700; color: var(--ex-ink); }
+.social-ex .ex-share-head p { margin: 0; font-size: 12.5px; color: var(--ex-ink-soft); }
+.social-ex .ex-share-close {
+  width: 30px; height: 30px; border-radius: 8px; border: 1px solid var(--ex-line); background: #fff;
+  color: var(--ex-ink-soft); font-size: 18px; line-height: 1; cursor: pointer;
+}
+.social-ex .ex-share-close:hover { border-color: var(--ex-primary); color: var(--ex-primary); }
+.social-ex .ex-share-hint { margin: 0; font-size: 12px; line-height: 18px; color: var(--ex-ink-soft); }
+.social-ex .ex-share-list { display: flex; flex-direction: column; gap: 6px; max-height: 300px; overflow: auto; }
+.social-ex .ex-share-item {
+  display: flex; align-items: center; gap: 9px; padding: 8px 10px; border-radius: 10px;
+  border: 1px solid var(--ex-line); background: var(--ex-container-low); cursor: pointer; user-select: none;
+}
+.social-ex .ex-share-item:hover { border-color: var(--ex-primary); }
+.social-ex .ex-share-item.is-checked { border-color: var(--ex-primary); background: var(--ex-variant); }
+.social-ex .ex-share-item input { accent-color: var(--ex-primary); width: 15px; height: 15px; }
+.social-ex .ex-share-name { font-size: 13px; font-weight: 600; color: var(--ex-ink); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.social-ex .ex-share-dept { font-size: 11px; color: var(--ex-ink-soft); white-space: nowrap; }
+.social-ex .ex-share-empty, .social-ex .ex-share-error {
+  padding: 14px; border-radius: 10px; text-align: center; font-size: 12.5px;
+}
+.social-ex .ex-share-empty { border: 1px dashed var(--ex-line); color: var(--ex-ink-soft); }
+.social-ex .ex-share-error { background: #fef2f2; border: 1px solid #fecaca; color: #b91c1c; }
+.social-ex .ex-share-foot { display: flex; justify-content: flex-end; gap: 8px; }
+
 .social-ex .ex-folder-tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .social-ex .ex-folder-tab {
   border: none; border-radius: 999px; padding: 4px 11px; background: var(--ex-container); color: var(--ex-ink-soft);

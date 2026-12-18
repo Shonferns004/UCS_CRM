@@ -387,10 +387,12 @@ export function scheduleEmailFinder({ delayMs = 6000 } = {}) {
   if (typeof autoTimer.unref === 'function') autoTimer.unref();
 }
 
+import { leadVisibilitySql } from '../utils/socialAccess.js';
+
 export async function emailFinderStatus(ownerScope = null) {
   const params = [WORKSPACE];
   let ownerClause = '';
-  if (ownerScope) { params.push(ownerScope); ownerClause = ' AND owner_user_id = $2'; }
+  if (ownerScope) { params.push(ownerScope); ownerClause = ` AND ${leadVisibilitySql('', '$2')}`; }
   const { rows } = await db._pool.query(
     `SELECT
         COUNT(*)::int AS total,

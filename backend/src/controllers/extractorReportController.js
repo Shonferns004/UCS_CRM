@@ -1,5 +1,5 @@
 import db from '../config/db.js';
-import { extractorOwnerScope, assignedSenderIdsFor } from '../utils/socialAccess.js';
+import { extractorOwnerScope, assignedSenderIdsFor, leadVisibilitySql } from '../utils/socialAccess.js';
 
 const WORKSPACE = 'default';
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -58,7 +58,7 @@ export const extractorReport = async (req, res) => {
 
   const leadParams = [from, to, WORKSPACE];
   let leadOwnerClause = '';
-  if (ownerScope) { leadParams.push(ownerScope); leadOwnerClause = ' AND owner_user_id = $4'; }
+  if (ownerScope) { leadParams.push(ownerScope); leadOwnerClause = ` AND ${leadVisibilitySql('', '$4')}`; }
   const leadTotals = await db._pool.query(
     `SELECT COUNT(*)::int AS leads,
             COUNT(DISTINCT phone_e164)::int AS unique_phones,

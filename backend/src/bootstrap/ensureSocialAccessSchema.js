@@ -34,6 +34,17 @@ export async function ensureSocialAccessSchema() {
   await db._pool.query(`CREATE INDEX IF NOT EXISTS extractor_folders_owner_idx
     ON extractor_folders (workspace_id, owner_user_id)`);
 
+  // Per-folder access for other Digital team members (granted by owner/head).
+  await db._pool.query(`CREATE TABLE IF NOT EXISTS extractor_folder_members (
+    folder_id  UUID NOT NULL REFERENCES extractor_folders(id) ON DELETE CASCADE,
+    user_id    TEXT NOT NULL,
+    granted_by TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (folder_id, user_id)
+  )`);
+  await db._pool.query(`CREATE INDEX IF NOT EXISTS extractor_folder_members_user_idx
+    ON extractor_folder_members (user_id)`);
+
   // Folder names only need to be unique per owner now that members each have
   // their own folder list. The old workspace-wide index blocked a second member
   // from creating a folder with the same name.

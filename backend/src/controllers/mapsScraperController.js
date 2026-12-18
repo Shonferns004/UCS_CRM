@@ -1,6 +1,6 @@
 import ExcelJS from 'exceljs';
 import db from '../config/db.js';
-import { extractorOwnerScope, ownerIdOf } from '../utils/socialAccess.js';
+import { extractorOwnerScope, folderVisibilitySql, ownerIdOf } from '../utils/socialAccess.js';
 import { TECH_COLUMNS, SOCIAL_COLUMNS, LEAD_COLUMNS } from '../maps-scraper/constants.js';
 import { csvSafe } from '../maps-scraper/parse.js';
 import { geocodeCity, gridCells, normaliseLatLon } from '../maps-scraper/geocode.js';
@@ -433,10 +433,10 @@ export const saveToExtractor = async (req, res) => {
     let folderOwnerClause = '';
     if (ownerScope) {
       folderParams.push(ownerScope);
-      folderOwnerClause = ` AND owner_user_id = $${folderParams.length}`;
+      folderOwnerClause = ` AND ${folderVisibilitySql('f', `$${folderParams.length}`)}`;
     }
     const found = await db._pool.query(
-      `SELECT id, name FROM extractor_folders WHERE id = $1 AND workspace_id = $2${folderOwnerClause}`,
+      `SELECT f.id, f.name FROM extractor_folders f WHERE f.id = $1 AND f.workspace_id = $2${folderOwnerClause}`,
       folderParams,
     );
     folder = found.rows[0] || null;

@@ -1,6 +1,11 @@
 import ExcelJS from 'exceljs';
 import db from '../config/db.js';
-import { extractorOwnerScope, ownerIdOf } from '../utils/socialAccess.js';
+import {
+  extractorOwnerScope,
+  folderVisibilitySql,
+  leadVisibilitySql,
+  ownerIdOf,
+} from '../utils/socialAccess.js';
 
 const WORKSPACE = 'default';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -9,7 +14,7 @@ function cleanName(value) {
   return String(value || '').replace(/\s+/g, ' ').trim().slice(0, 80);
 }
 
-function mapFolder(row) {
+function mapFolder(row, { canManage = true } = {}) {
   if (!row) return null;
   return {
     id: row.id,
@@ -18,35 +23,112 @@ function mapFolder(row) {
     ownerId: row.owner_user_id || null,
     ownerName: row.owner_name || null,
     createdBy: row.created_by || null,
+    sharedCount: Number(row.shared_count) || 0,
+    canManage: canManage === true,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
 }
 
+async function loadTeamMembers() {
+  const { rows } = await db._pool.query(`
+    SELECT id::text AS id, name, email, login_id, department
+      FROM workers
+     WHERE is_active IS NOT FALSE
+       AND COALESCE(employment_status, 'active') <> 'terminated'
+       AND COALESCE(is_digital_head, FALSE) = FALSE
+       AND (
+         lower(COALESCE(department, '')) LIKE '%social%'
+         OR lower(COALESCE(department, '')) LIKE '%media%'
+         OR lower(COALESCE(department, '')) LIKE '%digital%'
+       )
+       AND lower(COALESCE(department, '')) NOT LIKE '%develop%'
+     ORDER BY name ASC
+  `);
+  const members = rows.map((row) => ({
+    id: String(row.id),
+    name: row.name || row.email || row.login_id || 'Team member',
+    email: row.email || null,
+    department: row.department || null,
+  }));
+  const seen = new Set(members.map((m) => m.id));
+  try {
+    const usersResult = await db._pool.query(`
+      SELECT id::text AS id, name, email, department, role
+        FROM users
+       WHERE is_active IS NOT FALSE
+         AND lower(COALESCE(role, '')) IN ('social', 'digital')
+       ORDER BY name ASC
+    `);
+    for (const row of usersResult.rows) {
+      const id = String(row.id);
+      if (seen.has(id)) continue;
+      members.push({
+        id,
+        name: row.name || row.email || 'Team member',
+        email: row.email || null,
+        department: row.department || row.role || null,
+      });
+    }
+  } catch { /* workers roster is enough */ }
+  return members;
+}
+
+/** Folder the caller can manage (owner or full-access/head). */
+async function loadManageableFolder(req, res, id) {
+  if (!UUID_RE.test(id)) {
+    res.status(404).json({ message: 'Folder not found.' });
+    return null;
+  }
+  const ownerScope = await extractorOwnerScope(req.user);
+  const params = [id, WORKSPACE];
+  let ownerClause = '';
+  if (ownerScope) {
+    params.push(ownerScope);
+    ownerClause = ` AND owner_user_id = $${params.length}`;
+  }
+  const { rows } = await db._pool.query(
+    `SELECT id, name, owner_user_id FROM extractor_folders
+      WHERE id = $1 AND workspace_id = $2${ownerClause}`,
+    params,
+  );
+  if (!rows[0]) {
+    res.status(404).json({ message: 'Folder not found.' });
+    return null;
+  }
+  return { folder: rows[0], ownerScope };
+}
+
 export const listFolders = async (req, res) => {
   const ownerScope = await extractorOwnerScope(req.user);
   const params = [WORKSPACE];
-  let ownerClause = '';
-  let leadOwnerClause = '';
+  let folderClause = '';
+  let leadClause = '';
   if (ownerScope) {
     params.push(ownerScope);
-    ownerClause = `AND f.owner_user_id = $${params.length}`;
-    leadOwnerClause = `AND l.owner_user_id = $${params.length}`;
+    const p = `$${params.length}`;
+    folderClause = `AND ${folderVisibilitySql('f', p)}`;
+    leadClause = `AND ${leadVisibilitySql('l', p)}`;
   }
   const { rows } = await db._pool.query(
     `SELECT f.id, f.name, f.created_by, f.owner_user_id, f.created_at, f.updated_at,
             w.name AS owner_name,
+            (SELECT COUNT(*)::int FROM extractor_folder_members fm WHERE fm.folder_id = f.id) AS shared_count,
             COUNT(l.id)::int AS lead_count
        FROM extractor_folders f
        LEFT JOIN workers w ON w.id::text = f.owner_user_id
        LEFT JOIN extractor_leads l
-         ON l.folder_id = f.id AND l.workspace_id = f.workspace_id ${leadOwnerClause}
-      WHERE f.workspace_id = $1 ${ownerClause}
+         ON l.folder_id = f.id AND l.workspace_id = f.workspace_id ${leadClause}
+      WHERE f.workspace_id = $1 ${folderClause}
       GROUP BY f.id, w.name
       ORDER BY f.created_at DESC`,
     params,
   );
-  return res.json({ folders: rows.map(mapFolder) });
+  return res.json({
+    folders: rows.map((row) => mapFolder(row, {
+      canManage: !ownerScope || String(row.owner_user_id || '') === ownerScope,
+    })),
+  });
 };
 
 export const listSubcategories = async (req, res) => {
@@ -62,7 +144,7 @@ export const listSubcategories = async (req, res) => {
   }
   if (ownerScope) {
     params.push(ownerScope);
-    where += ` AND owner_user_id = $${params.length}`;
+    where += ` AND ${leadVisibilitySql('', `$${params.length}`)}`;
   }
   const { rows } = await db._pool.query(
     `SELECT category_label AS name, COUNT(*)::int AS count
@@ -152,12 +234,7 @@ export const deleteFolder = async (req, res) => {
     // Deleting a folder deletes every lead filed in it (and its batch
     // membership), so no orphaned leads remain in the workspace.
     const leadParams = [id, WORKSPACE];
-    let leadOwnerClause = '';
-    if (ownerScope) {
-      leadParams.push(ownerScope);
-      leadOwnerClause = ` AND l.owner_user_id = $${leadParams.length}`;
-    }
-    const leadWhere = `l.workspace_id = $2 AND l.folder_id = $1${leadOwnerClause}`;
+    const leadWhere = 'l.workspace_id = $2 AND l.folder_id = $1';
     await client.query(
       `DELETE FROM extractor_capture_batch_items bi
         WHERE bi.row_hash IN (SELECT l.row_hash FROM extractor_leads l WHERE ${leadWhere})`,
@@ -185,36 +262,110 @@ export const deleteFolder = async (req, res) => {
   }
 };
 
+/* ------------------------- Folder access grants ------------------------- */
+
+export const getFolderMembers = async (req, res) => {
+  try {
+    const loaded = await loadManageableFolder(req, res, String(req.params.id || ''));
+    if (!loaded) return undefined;
+    const { folder, ownerScope } = loaded;
+    const [team, grants] = await Promise.all([
+      loadTeamMembers(),
+      db._pool.query(
+        'SELECT user_id FROM extractor_folder_members WHERE folder_id = $1',
+        [folder.id],
+      ),
+    ]);
+    const ownerId = String(folder.owner_user_id || '');
+    const members = team.filter((m) => m.id !== ownerId && m.id !== ownerScope);
+    return res.json({
+      folder: {
+        id: folder.id,
+        name: folder.name,
+        ownerId: folder.owner_user_id || null,
+      },
+      members,
+      grantee_ids: grants.rows.map((row) => String(row.user_id)),
+    });
+  } catch (error) {
+    return res.status(500).json({ message: error?.message || 'Could not load folder access.' });
+  }
+};
+
+export const setFolderMembers = async (req, res) => {
+  try {
+    const loaded = await loadManageableFolder(req, res, String(req.params.id || ''));
+    if (!loaded) return undefined;
+    const { folder } = loaded;
+    const raw = Array.isArray(req.body?.user_ids) ? req.body.user_ids : [];
+    const requested = [...new Set(raw.map((id) => String(id ?? '').trim()).filter(Boolean))];
+
+    if (requested.length) {
+      const team = await loadTeamMembers();
+      const allowed = new Set(team.map((m) => String(m.id)));
+      const ownerId = String(folder.owner_user_id || '');
+      const invalid = requested.filter((id) => id === ownerId || !allowed.has(id));
+      if (invalid.length) {
+        return res.status(400).json({ message: 'Select only Social/Digital team members.' });
+      }
+    }
+
+    const client = await db._pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('DELETE FROM extractor_folder_members WHERE folder_id = $1', [folder.id]);
+      for (const userId of requested) {
+        await client.query(
+          `INSERT INTO extractor_folder_members (folder_id, user_id, granted_by)
+           VALUES ($1, $2, $3)
+           ON CONFLICT (folder_id, user_id) DO NOTHING`,
+          [folder.id, userId, ownerIdOf(req.user)],
+        );
+      }
+      await client.query('COMMIT');
+    } catch (error) {
+      try { await client.query('ROLLBACK'); } catch { /* ignore */ }
+      throw error;
+    } finally {
+      client.release();
+    }
+
+    return res.json({ ok: true, grantee_ids: requested });
+  } catch (error) {
+    return res.status(500).json({ message: error?.message || 'Could not save folder access.' });
+  }
+};
+
 export const exportFolderXlsx = async (req, res) => {
   const id = String(req.params.id || '');
   if (!UUID_RE.test(id)) return res.status(404).json({ message: 'Folder not found.' });
   const ownerScope = await extractorOwnerScope(req.user);
 
   const folderParams = [id, WORKSPACE];
-  let folderOwnerClause = '';
+  let folderAccessClause = '';
   if (ownerScope) {
     folderParams.push(ownerScope);
-    folderOwnerClause = ` AND owner_user_id = $${folderParams.length}`;
+    folderAccessClause = ` AND ${folderVisibilitySql('', `$${folderParams.length}`)}`;
   }
   const folderResult = await db._pool.query(
-    `SELECT id, name FROM extractor_folders WHERE id = $1 AND workspace_id = $2${folderOwnerClause}`,
+    `SELECT id, name FROM extractor_folders WHERE id = $1 AND workspace_id = $2${folderAccessClause}`,
     folderParams,
   );
   const folder = folderResult.rows[0];
   if (!folder) return res.status(404).json({ message: 'Folder not found.' });
 
   const leadParams = [WORKSPACE, id];
-  let leadOwnerClause = '';
+  let leadAccessClause = '';
   if (ownerScope) {
     leadParams.push(ownerScope);
-    leadOwnerClause = ` AND owner_user_id = $${leadParams.length}`;
+    leadAccessClause = ` AND ${leadVisibilitySql('', `$${leadParams.length}`)}`;
   }
   const { rows: leads } = await db._pool.query(
     `SELECT display_name, phone_e164, phone_raw, email, category, category_label, address,
             website, phone_region_city, phone_region_state, lead_status, verification_status,
             captured_at, source_names, source_url, last_batch_id
        FROM extractor_leads
-      WHERE workspace_id = $1 AND folder_id = $2${leadOwnerClause}
+      WHERE workspace_id = $1 AND folder_id = $2${leadAccessClause}
       ORDER BY captured_at DESC NULLS LAST, id`,
     leadParams,
   );
