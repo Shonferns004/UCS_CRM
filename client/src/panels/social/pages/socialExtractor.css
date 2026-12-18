@@ -240,6 +240,17 @@
 .social-ex .ex-folder-copy span { font-family: var(--ex-mono); font-size: 10px; line-height: 16px; color: var(--ex-ink-soft); }
 .social-ex .ex-folder-open { font-size: 11.5px; line-height: 16px; font-weight: 600; color: var(--ex-primary); white-space: nowrap; flex-shrink: 0; }
 .social-ex .ex-folder-card:hover .ex-folder-open { text-decoration: underline; }
+.social-ex .ex-folder-card-actions { display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0; }
+.social-ex .ex-folder-act {
+  border: 1px solid var(--ex-line); border-radius: 8px; padding: 4px 8px; background: var(--ex-container, #fff);
+  color: var(--ex-ink-soft); font-size: 11px; line-height: 15px; font-weight: 600; cursor: pointer; white-space: nowrap;
+}
+.social-ex .ex-folder-act:hover { border-color: var(--ex-primary); color: var(--ex-primary); }
+.social-ex .ex-folder-act.is-danger:hover { border-color: #dc2626; color: #b91c1c; background: #fef2f2; }
+@media (max-width: 640px) {
+  .social-ex .ex-folder-card { flex-wrap: wrap; }
+  .social-ex .ex-folder-card-actions { width: 100%; justify-content: flex-end; }
+}
 
 .social-ex .ex-folder-tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .social-ex .ex-folder-tab {
