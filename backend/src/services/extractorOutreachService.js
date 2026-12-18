@@ -43,28 +43,49 @@ export async function markExtractorPhones({
   used = true,
   ngoId = null,
   campaignId = null,
+  ownerUserId = null,
 } = {}) {
   const list = [...new Set((Array.isArray(phones) ? phones : []).map(canonicalPhone).filter(Boolean))];
   if (list.length === 0) return { changed: 0, phones: [] };
+  const owner = ownerUserId ? String(ownerUserId) : null;
 
   if (!used) {
+    const params = [list];
+    let scopeClause = '';
+    if (owner) {
+      params.push(owner);
+      scopeClause = ` AND EXISTS (
+        SELECT 1 FROM extractor_leads l
+         WHERE l.owner_user_id = $2
+           AND regexp_replace(COALESCE(l.phone_e164, ''), '[^0-9]', '', 'g') = extractor_lead_outreach.phone_e164
+      )`;
+    }
     const result = await db._pool.query(
-      `DELETE FROM extractor_lead_outreach WHERE phone_e164 = ANY($1::text[])`,
-      [list],
+      `DELETE FROM extractor_lead_outreach WHERE phone_e164 = ANY($1::text[])${scopeClause}`,
+      params,
     );
     return { changed: result.rowCount ?? 0, phones: list };
   }
 
+  const params = [list, campaignId || null, ngoId || null];
+  let ownerClause = '';
+  let requireOwn = '';
+  if (owner) {
+    params.push(owner);
+    ownerClause = ` AND owner_user_id = $${params.length}`;
+    requireOwn = 'WHERE l.id IS NOT NULL';
+  }
   const { rows } = await db._pool.query(
     `INSERT INTO extractor_lead_outreach (phone_e164, lead_id, campaign_id, ngo_id, status, sent_at)
      SELECT p.digits, l.id, $2::uuid, $3, 'sent', NOW()
        FROM unnest($1::text[]) AS p(digits)
        LEFT JOIN LATERAL (
          SELECT id FROM extractor_leads
-          WHERE regexp_replace(phone_e164, '[^0-9]', '', 'g') = p.digits
+          WHERE regexp_replace(phone_e164, '[^0-9]', '', 'g') = p.digits${ownerClause}
           ORDER BY captured_at DESC NULLS LAST, id
           LIMIT 1
        ) l ON TRUE
+      ${requireOwn}
      ON CONFLICT (phone_e164) DO UPDATE SET
        status = 'sent',
        sent_at = NOW(),
@@ -73,7 +94,7 @@ export async function markExtractorPhones({
        campaign_id = COALESCE(EXCLUDED.campaign_id, extractor_lead_outreach.campaign_id),
        ngo_id = COALESCE(EXCLUDED.ngo_id, extractor_lead_outreach.ngo_id)
      RETURNING phone_e164`,
-    [list, campaignId || null, ngoId || null],
+    params,
   );
 
   return { changed: rows.length, phones: list };
@@ -124,14 +145,23 @@ export async function releaseFailedExtractorPhones(phones) {
 }
 
 /** Global totals: distinct mobile numbers, and how many were messaged. */
-export async function getExtractorOutreachCounts(folderId = '') {
+export async function getExtractorOutreachCounts(folderId = '', ownerUserId = null) {
   const folder = String(folderId || '').trim();
   const scopedFolder = folder && folder !== 'none' && UUID_RE.test(folder) ? folder : '';
-  const folderClause = scopedFolder
-    ? 'AND folder_id = $1'
-    : folder === 'none'
-      ? 'AND folder_id IS NULL'
-      : '';
+  const owner = ownerUserId ? String(ownerUserId) : null;
+  const params = [];
+  let folderClause = '';
+  if (scopedFolder) {
+    params.push(scopedFolder);
+    folderClause = `AND folder_id = $${params.length}`;
+  } else if (folder === 'none') {
+    folderClause = 'AND folder_id IS NULL';
+  }
+  let ownerClause = '';
+  if (owner) {
+    params.push(owner);
+    ownerClause = `AND owner_user_id = $${params.length}`;
+  }
   const { rows } = await db._pool.query(`
     WITH numbers AS (
       SELECT DISTINCT regexp_replace(phone_e164, '[^0-9]', '', 'g') AS digits
@@ -140,6 +170,7 @@ export async function getExtractorOutreachCounts(folderId = '') {
          AND phone_line_type = 'mobile'
          AND whatsapp_valid IS TRUE
          ${folderClause}
+         ${ownerClause}
     )
     SELECT COUNT(*)::int AS total,
            COUNT(*) FILTER (
@@ -148,7 +179,7 @@ export async function getExtractorOutreachCounts(folderId = '') {
              )
            )::int AS used
       FROM numbers
-  `, scopedFolder ? [scopedFolder] : []);
+  `, params);
   const total = rows[0]?.total || 0;
   const used = rows[0]?.used || 0;
   return { total, used, available: Math.max(0, total - used) };
@@ -168,16 +199,25 @@ const SORTS = {
  * filters so the UI can say "500 of 1,342".
  */
 /** Lead folders available in the bulk picker (same shape as /accounts/extractor/folders). */
-export async function listExtractorFolders() {
+export async function listExtractorFolders(ownerUserId = null) {
+  const params = [];
+  let ownerClause = '';
+  let leadOwnerClause = '';
+  if (ownerUserId) {
+    params.push(String(ownerUserId));
+    ownerClause = ` AND f.owner_user_id = $${params.length}`;
+    leadOwnerClause = ` AND l.owner_user_id = $${params.length}`;
+  }
   const { rows } = await db._pool.query(
     `SELECT f.id, f.name, f.created_at, f.updated_at,
             COUNT(l.id)::int AS lead_count
        FROM extractor_folders f
        LEFT JOIN extractor_leads l
-         ON l.folder_id = f.id AND l.workspace_id = f.workspace_id
-      WHERE f.workspace_id = 'default'
+         ON l.folder_id = f.id AND l.workspace_id = f.workspace_id${leadOwnerClause}
+      WHERE f.workspace_id = 'default'${ownerClause}
       GROUP BY f.id
       ORDER BY f.created_at DESC`,
+    params,
   );
   return rows.map((row) => ({
     id: row.id,
@@ -195,6 +235,7 @@ export async function listExtractorCandidates(options = {}) {
   const city = String(options.city || '').trim();
   const batchId = String(options.batchId || '').trim();
   const folderId = String(options.folderId || '').trim();
+  const subcategory = String(options.subcategory || '').trim();
   const minScore = options.minScore === undefined || options.minScore === null || options.minScore === ''
     ? null
     : Math.max(0, Math.min(100, Number(options.minScore)));
@@ -207,12 +248,17 @@ export async function listExtractorCandidates(options = {}) {
   const offset = Math.max(0, parseInt(options.offset, 10) || 0);
 
   const params = [];
+  const owner = options.ownerUserId ? String(options.ownerUserId) : null;
   // Bulk WhatsApp picker only offers numbers validated as real WhatsApp users.
   const where = [
     'l.phone_e164 IS NOT NULL',
     "l.phone_line_type = 'mobile'",
     'l.whatsapp_valid IS TRUE',
   ];
+  if (owner) {
+    params.push(owner);
+    where.push(`l.owner_user_id = $${params.length}`);
+  }
 
   if (q) {
     params.push(`%${q}%`);
@@ -222,6 +268,10 @@ export async function listExtractorCandidates(options = {}) {
   if (category) {
     params.push(category);
     where.push(`l.category = $${params.length}`);
+  }
+  if (subcategory) {
+    params.push(subcategory);
+    where.push(`l.category_label = $${params.length}`);
   }
   if (aiTag) {
     params.push(aiTag);
@@ -279,9 +329,15 @@ export async function listExtractorCandidates(options = {}) {
     [...params, limit, offset],
   );
 
-  const counts = await getExtractorOutreachCounts(folderId);
+  const counts = await getExtractorOutreachCounts(folderId, owner);
   const filtered = rows[0]?.filtered ?? 0;
 
+  const catParams = [];
+  let catOwnerClause = '';
+  if (owner) {
+    catParams.push(owner);
+    catOwnerClause = `AND owner_user_id = $${catParams.length}`;
+  }
   const { rows: categoryRows } = await db._pool.query(`
     SELECT category AS id, MAX(category_label) AS label, COUNT(*)::int AS count
       FROM extractor_leads
@@ -289,14 +345,15 @@ export async function listExtractorCandidates(options = {}) {
        AND phone_e164 IS NOT NULL
        AND phone_line_type = 'mobile'
        AND whatsapp_valid IS TRUE
+       ${catOwnerClause}
      GROUP BY category
      ORDER BY count DESC, category
-  `);
+  `, catParams);
 
   return {
     counts,
     filtered,
-    folders: await listExtractorFolders(),
+    folders: await listExtractorFolders(owner),
     categories: categoryRows.map((row) => ({
       id: row.id,
       label: row.label || row.id,

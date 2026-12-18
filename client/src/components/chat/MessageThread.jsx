@@ -396,8 +396,8 @@ export default function MessageThread({
         key: `${m.id}`,
         message: m,
         separator,
-        showAvatar: isGroup && startsRun,
-        showSender: isGroup && startsRun && m.sender_uid !== me.uid,
+        showAvatar: startsRun,
+        showSender: startsRun,
       })
     })
     return out

@@ -1,0 +1,101 @@
+/* UFS Admin route-level skeleton loaders (pulse, matches each page layout) */
+.panel-ngo-admin .nga-rsk-page {
+  padding: 8px 8px 32px;
+  margin: 0;
+  background: #f8faf7;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-height: 60vh;
+  box-sizing: border-box;
+  font-family: var(--ufs-font, 'Plus Jakarta Sans', sans-serif);
+}
+.panel-ngo-admin .nga-rsk-bar {
+  display: block;
+  background: #e4eae0;
+  flex-shrink: 0;
+  animation: ngaRskPulse 1.35s ease-in-out infinite;
+}
+.panel-ngo-admin .nga-rsk-card {
+  background: #ffffff;
+  border: 1px solid #dce2d8;
+  border-radius: 16px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
+  padding: 16px;
+  min-width: 0;
+  box-sizing: border-box;
+  animation: ngaRskCardPulse 1.35s ease-in-out infinite;
+}
+.panel-ngo-admin .nga-rsk-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.panel-ngo-admin .nga-rsk-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+}
+.panel-ngo-admin .nga-rsk-grid {
+  display: grid;
+  gap: 16px;
+  align-items: start;
+}
+.panel-ngo-admin .nga-rsk-row {
+  display: flex;
+  min-width: 0;
+}
+.panel-ngo-admin .nga-rsk-stack {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+@keyframes ngaRskPulse {
+  0%, 100% { opacity: 0.95; }
+  50% { opacity: 0.42; }
+}
+@keyframes ngaRskCardPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.82; }
+}
+
+/* Match the chat route host: content-body padding is 0 there */
+.panel-ngo-admin.is-chat-route .nga-rsk-page,
+.panel-ngo-admin .content-body:has(.nga-rsk-page) .nga-rsk-page {
+  padding: 4px 6px 12px;
+  gap: 8px;
+}
+
+@media (max-width: 1024px) {
+  .panel-ngo-admin .nga-rsk-grid { grid-template-columns: 1fr !important; }
+}
+@media (max-width: 640px) {
+  .panel-ngo-admin .nga-rsk-page { padding: 8px 4px 24px; gap: 12px; }
+  .panel-ngo-admin .nga-rsk-card { padding: 12px; border-radius: 12px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .panel-ngo-admin .nga-rsk-bar,
+  .panel-ngo-admin .nga-rsk-card { animation: none; }
+}
+
+/* Reusable in-card field skeleton (used while page data loads) */
+.panel-ngo-admin .nga-sk {
+  display: inline-block;
+  background: #e4eae0;
+  border-radius: 6px;
+  vertical-align: middle;
+  animation: ngaRskPulse 1.35s ease-in-out infinite;
+  max-width: 100%;
+}
+.panel-ngo-admin .nga-sk.is-soft { background: #edf1ea; }
+.panel-ngo-admin .nga-sk.is-round { border-radius: 999px; }
+.panel-ngo-admin .nga-sk-line { display: flex; align-items: center; gap: 8px; }
+.panel-ngo-admin .nga-dash-perf-item .nga-sk,
+.panel-ngo-admin .nga-lh-row .nga-sk,
+.panel-ngo-admin .nga-tk-row .nga-sk { animation: ngaRskPulse 1.35s ease-in-out infinite; }

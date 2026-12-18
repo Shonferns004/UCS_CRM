@@ -110,19 +110,28 @@ async function resolveSenderForCampaign(campaign) {
  */
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-async function fetchExtractorSource(search, limit, folderId) {
+async function fetchExtractorSource(search, limit, folderId, subcategory = '', ownerUserId = null) {
   const q = cleanSearch(search);
   const params = [];
   let where = `email IS NOT NULL AND email <> ''
     AND email ~* '^[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}$'
     AND email_valid IS TRUE
     AND COALESCE(lead_status, 'new') <> 'invalid'`;
+  if (ownerUserId) {
+    params.push(String(ownerUserId));
+    where += ` AND owner_user_id = $${params.length}`;
+  }
   const folder = String(folderId || '').trim();
   if (folder === 'none') {
     where += ' AND folder_id IS NULL';
   } else if (folder && UUID_RE.test(folder)) {
     params.push(folder);
     where += ` AND folder_id = $${params.length}`;
+  }
+  const sub = String(subcategory || '').trim();
+  if (sub) {
+    params.push(sub);
+    where += ` AND category_label = $${params.length}`;
   }
   if (q) {
     params.push(`%${q}%`);
@@ -164,11 +173,11 @@ async function fetchSource(source, search, limit) {
   return rows.map((r) => ({ email: r.email, name: r.name }));
 }
 
-export async function listBulkEmailRecipients({ source, search = '', limit = 1000, folderId = '' } = {}) {
+export async function listBulkEmailRecipients({ source, search = '', limit = 1000, folderId = '', subcategory = '', ownerUserId = null } = {}) {
   const max = Math.min(5000, Math.max(1, Number(limit) || 1000));
   const rows = [];
   if (source === 'extractor') {
-    rows.push(...(await fetchExtractorSource(search, max, folderId)));
+    rows.push(...(await fetchExtractorSource(search, max, folderId, subcategory, ownerUserId)));
   } else if (source === 'all') {
     const [donors, beneficiaries] = await Promise.all([
       fetchSource('donors', search, max),
@@ -228,11 +237,14 @@ export async function recordBulkEmailOpen({ logId, email }) {
   return true;
 }
 
-export async function getBulkEmailInsights({ senderId } = {}) {
+export async function getBulkEmailInsights({ senderId, senderIds } = {}) {
   const senderNum = Number(senderId);
-  const hasSender = Number.isInteger(senderNum) && senderNum > 0;
-  const where = hasSender ? 'WHERE c.sender_id = $1::bigint' : '';
-  const params = hasSender ? [senderNum] : [];
+  const hasSenderList = Array.isArray(senderIds);
+  const hasSender = !hasSenderList && Number.isInteger(senderNum) && senderNum > 0;
+  const where = hasSenderList
+    ? 'WHERE c.sender_id = ANY($1::bigint[])'
+    : hasSender ? 'WHERE c.sender_id = $1::bigint' : '';
+  const params = hasSenderList ? [senderIds] : hasSender ? [senderNum] : [];
   const { rows } = await db._pool.query(
     `SELECT c.id, c.status, c.recipients FROM bulk_email_logs c ${where}`,
     params,
@@ -343,7 +355,7 @@ async function finishCampaign(id, recipients, status, lastError = null) {
  * so a crash or restart cannot lose the record of the campaign. Sending itself
  * happens in the background via runBulkEmailCampaign().
  */
-export async function createBulkEmailCampaign({ subject, text, html, source, recipients, attachments, createdBy, senderId } = {}) {
+export async function createBulkEmailCampaign({ subject, text, html, source, recipients, attachments, createdBy, senderId, ownerUserId = null } = {}) {
   let requested = normalizeRecipients(recipients);
   if (!requested.length) throw new Error('No valid recipients selected');
   if (!String(subject || '').trim()) throw new Error('Subject is required');
@@ -352,15 +364,21 @@ export async function createBulkEmailCampaign({ subject, text, html, source, rec
   // if an older client or stale list handed over an unverified address.
   if (source === 'extractor') {
     const emails = requested.map((recipient) => recipient.email);
+    const extractorParams = [emails];
+    let extractorOwnerClause = '';
+    if (ownerUserId) {
+      extractorParams.push(String(ownerUserId));
+      extractorOwnerClause = ` AND owner_user_id = $2`;
+    }
     const { rows: validRows } = await db._pool.query(
       `SELECT DISTINCT lower(email) AS email
          FROM extractor_leads
         WHERE workspace_id = 'default'
           AND email IS NOT NULL AND email <> ''
           AND email_valid IS TRUE
-          AND COALESCE(lead_status, 'new') <> 'invalid'
+          AND COALESCE(lead_status, 'new') <> 'invalid'${extractorOwnerClause}
           AND lower(email) = ANY($1::text[])`,
-      [emails],
+      extractorParams,
     );
     const validSet = new Set(validRows.map((row) => row.email));
     requested = requested.filter((recipient) => validSet.has(recipient.email));
@@ -706,10 +724,34 @@ export async function recoverInterruptedBulkEmails() {
   return rowCount;
 }
 
-export async function listBulkEmailLogs({ page = 1, limit = 20 } = {}) {
+export async function listBulkEmailLogs({ page = 1, limit = 20, senderIds = null, senderEmails = null } = {}) {
   const pageNum = Math.max(1, Number(page) || 1);
   const limitNum = Math.min(100, Math.max(1, Number(limit) || 20));
   const offset = (pageNum - 1) * limitNum;
+  const ids = Array.isArray(senderIds)
+    ? senderIds.map((v) => Number(v)).filter((v) => Number.isInteger(v) && v > 0)
+    : null;
+  const emails = Array.isArray(senderEmails)
+    ? senderEmails.map((e) => String(e || '').toLowerCase().trim()).filter(Boolean)
+    : [];
+  let where = '';
+  const params = [];
+  if (ids) {
+    if (ids.length && emails.length) {
+      params.push(ids, emails);
+      where = `WHERE sender_id = ANY($1::bigint[]) OR lower(COALESCE(sender_email, '')) = ANY($2::text[])`;
+    } else if (ids.length) {
+      params.push(ids);
+      where = `WHERE sender_id = ANY($1::bigint[])`;
+    } else if (emails.length) {
+      params.push(emails);
+      where = `WHERE lower(COALESCE(sender_email, '')) = ANY($1::text[])`;
+    } else {
+      return { logs: [], total: 0, page: pageNum, limit: limitNum };
+    }
+  }
+  const limitParam = params.length + 1;
+  const offsetParam = params.length + 2;
 
   const [{ rows }, { rows: countRows }] = await Promise.all([
     db._pool.query(
@@ -717,11 +759,12 @@ export async function listBulkEmailLogs({ page = 1, limit = 20 } = {}) {
               processed_count, created_by, created_at, started_at, finished_at,
               sender_id, sender_email
          FROM bulk_email_logs
+         ${where}
         ORDER BY created_at DESC
-        LIMIT $1 OFFSET $2`,
-      [limitNum, offset],
+        LIMIT $${limitParam} OFFSET $${offsetParam}`,
+      [...params, limitNum, offset],
     ),
-    db._pool.query('SELECT COUNT(*)::int AS total FROM bulk_email_logs'),
+    db._pool.query(`SELECT COUNT(*)::int AS total FROM bulk_email_logs ${where}`, params),
   ]);
 
   return {
@@ -761,35 +804,43 @@ function replyBodyFromNotes(notes) {
  * Replies captured from the bulk-email inbox, one row per lead (the latest
  * reply) so the Email Leads view stays a lead list rather than a message log.
  */
-export async function listBulkEmailReplies({ search = '', limit = 500 } = {}) {
+export async function listBulkEmailReplies({ search = '', limit = 500, senderIds = null } = {}) {
   const term = String(search || '').trim();
   const limitNum = Math.min(500, Math.max(1, Number(limit) || 500));
   const params = [];
-  let where = '';
+  const clauses = [];
   if (term) {
     params.push(`%${term}%`);
-    where = `WHERE (
-      r.from_email ILIKE $1 OR r.from_name ILIKE $1
-      OR l.name ILIKE $1 OR l.email ILIKE $1
-      OR c.subject ILIKE $1 OR r.subject ILIKE $1
-    )`;
+    clauses.push(`(
+      r.from_email ILIKE $${params.length} OR r.from_name ILIKE $${params.length}
+      OR l.name ILIKE $${params.length} OR l.email ILIKE $${params.length}
+      OR c.subject ILIKE $${params.length} OR r.subject ILIKE $${params.length}
+    )`);
   }
+  if (Array.isArray(senderIds)) {
+    const ids = senderIds.map((v) => Number(v)).filter((v) => Number.isInteger(v) && v > 0);
+    if (!ids.length) return [];
+    params.push(ids);
+    clauses.push(`c.sender_id = ANY($${params.length}::bigint[])`);
+  }
+  const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
   params.push(limitNum);
 
   const { rows } = await db._pool.query(
     `SELECT * FROM (
-       SELECT DISTINCT ON (r.lead_id)
+       SELECT DISTINCT ON (COALESCE(r.lead_id::text, r.message_id))
               r.message_id, r.campaign_id, r.lead_id, r.from_email, r.from_name,
               r.subject, r.received_at, r.body,
               l.name AS lead_name, l.email, l.phone, l.status AS lead_status,
               l.notes AS lead_notes,
               c.subject AS campaign_subject,
-              (SELECT COUNT(*)::int FROM bulk_email_replies r2 WHERE r2.lead_id = r.lead_id) AS reply_count
+              (SELECT COUNT(*)::int FROM bulk_email_replies r2
+                WHERE COALESCE(r2.lead_id::text, r2.message_id) = COALESCE(r.lead_id::text, r.message_id)) AS reply_count
          FROM bulk_email_replies r
          LEFT JOIN leads l ON l.id = r.lead_id
          LEFT JOIN bulk_email_logs c ON c.id = r.campaign_id
          ${where}
-        ORDER BY r.lead_id, r.received_at DESC NULLS LAST
+        ORDER BY COALESCE(r.lead_id::text, r.message_id), r.received_at DESC NULLS LAST
      ) t
      ORDER BY t.received_at DESC NULLS LAST
      LIMIT $${params.length}`,

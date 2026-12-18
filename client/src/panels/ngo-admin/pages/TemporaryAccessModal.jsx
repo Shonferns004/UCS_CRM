@@ -40,8 +40,21 @@ function toIso(localValue) {
   return isNaN(d.getTime()) ? null : d.toISOString();
 }
 
-const labelStyle = { display: 'block', fontSize: 11.5, fontWeight: 600, color: 'var(--ink-soft)', marginBottom: 4, textTransform: 'uppercase', letterSpacing: '.03em' };
-const inputStyle = { width: '100%', padding: '7px 9px', fontSize: 13, border: '1px solid var(--line, #e5e7eb)', borderRadius: 6, fontFamily: 'inherit', background: '#fff' };
+const labelStyle = {
+  display: 'block', margin: 0,
+  fontFamily: 'var(--ufs-mono, "DM Mono", monospace)',
+  fontSize: 11, lineHeight: '16px', fontWeight: 500,
+  letterSpacing: '0.04em', textTransform: 'uppercase',
+  color: 'var(--ufs-soft, #485244)',
+};
+const inputStyle = {
+  width: '100%', height: 40, padding: '0 12px',
+  fontSize: 12, lineHeight: '18px', fontWeight: 400,
+  border: '1px solid var(--ufs-line, #dce2d8)', borderRadius: 12,
+  fontFamily: 'var(--ufs-font, "Plus Jakarta Sans", sans-serif)',
+  background: 'var(--ufs-low, #f8faf7)', color: 'var(--ufs-ink, #141912)',
+  outline: 'none', boxSizing: 'border-box',
+};
 
 function fmtWindow(iso) {
   if (!iso) return '—';
@@ -207,22 +220,25 @@ export default function TemporaryAccessModal({ target, existingGrants = [], onCl
         <div
           className="modal"
           onClick={e => e.stopPropagation()}
-          style={{ maxWidth: 460, width: '94%', maxHeight: '90vh', overflowY: 'auto', borderRadius: 14 }}
+          style={{ maxWidth: 460, width: '100%', maxHeight: '90vh', overflowY: 'auto', borderRadius: 16 }}
         >
-          <div className="modal-head" style={{ padding: '16px 18px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              <span style={{ width: 32, height: 32, borderRadius: '50%', background: '#ecfdf5', color: '#059669', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+          <div className="modal-head" style={{ padding: '16px 20px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              <span style={{ width: 36, height: 36, borderRadius: '50%', background: 'var(--ufs-variant, #e9efe4)', color: 'var(--ufs-primary, #3e4f32)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                 <CheckCircle2 size={18} />
               </span>
-              <h3 style={{ margin: 0 }}>{extended ? 'Access extended' : 'Temporary access granted'}</h3>
+              <div>
+                <h3 style={{ margin: 0 }}>{extended ? 'Access extended' : 'Temporary access granted'}</h3>
+                <div className="nga-modal-sub">Temporary access updates take effect right away.</div>
+              </div>
             </div>
             <button
               type="button"
               onClick={onClose}
               aria-label="Close"
-              style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 30, height: 30, borderRadius: 8, border: 'none', background: 'transparent', color: 'var(--ink-soft)', cursor: 'pointer', flexShrink: 0 }}
+              className="nga-modal-close"
             >
-              <X size={16} />
+              <X size={18} />
             </button>
           </div>
 
@@ -282,8 +298,8 @@ export default function TemporaryAccessModal({ target, existingGrants = [], onCl
             )}
           </div>
 
-          <div style={{ display: 'flex', justifyContent: 'flex-end', padding: '13px 20px', borderTop: '1px solid var(--line, #e5e7eb)', background: '#fff' }}>
-            <button className="btn btn-primary" onClick={onClose}>Done</button>
+          <div className="modal-foot" style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, padding: '14px 20px', borderTop: '1px solid var(--ufs-line, #dce2d8)', background: '#fff' }}>
+            <button type="button" className="nga-btn nga-btn-primary" onClick={onClose}>Done</button>
           </div>
         </div>
       </div>
@@ -295,16 +311,16 @@ export default function TemporaryAccessModal({ target, existingGrants = [], onCl
       <div
         className="modal"
         onClick={e => e.stopPropagation()}
-        style={{ maxWidth: 720, maxHeight: '90vh', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}
+        style={{ maxWidth: 672, width: '100%', maxHeight: '90vh', display: 'flex', flexDirection: 'column', overflow: 'hidden', borderRadius: 16 }}
       >
-        <div className="modal-head" style={{ padding: '16px 18px', flexShrink: 0 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-            <span style={{ width: 34, height: 34, borderRadius: 10, background: '#eff6ff', color: '#2563eb', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-              <Clock size={17} />
+        <div className="modal-head" style={{ padding: '16px 20px', flexShrink: 0 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
+            <span style={{ width: 36, height: 36, borderRadius: '50%', background: 'var(--ufs-variant, #e9efe4)', color: 'var(--ufs-primary, #3e4f32)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+              <Clock size={18} />
             </span>
             <div style={{ minWidth: 0 }}>
               <h3 style={{ margin: 0 }}>Grant temporary access</h3>
-              <div style={{ fontSize: 11.5, color: 'var(--ink-soft)', marginTop: 2 }}>
+              <div className="nga-modal-sub">
                 Give another FRO this station — ownership stays with the permanent FRO.
               </div>
             </div>
@@ -313,15 +329,15 @@ export default function TemporaryAccessModal({ target, existingGrants = [], onCl
             type="button"
             onClick={onClose}
             aria-label="Close"
-            style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 30, height: 30, borderRadius: 8, border: 'none', boxShadow: 'none', background: 'transparent', color: 'var(--ink-soft)', cursor: 'pointer', flexShrink: 0 }}
+            className="nga-modal-close"
           >
-            <X size={16} />
+            <X size={18} />
           </button>
         </div>
 
-        <div style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 14, overflowY: 'auto', flex: 1, minHeight: 0 }}>
+        <div style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 16, overflowY: 'auto', flex: 1, minHeight: 0 }}>
           {/* ── Working FRO picker ── */}
-          <div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
             <label style={labelStyle}>Working FRO</label>
             <div style={{ position: 'relative' }}>
               <input
@@ -330,17 +346,17 @@ export default function TemporaryAccessModal({ target, existingGrants = [], onCl
                 onChange={e => { setFroSearch(e.target.value); setFroPickerOpen(true); setFroId(''); setWarnings(null); }}
                 onFocus={() => setFroPickerOpen(true)}
                 onBlur={() => { setTimeout(() => setFroPickerOpen(false), 150); if (froId) checkConflicts(froId); }}
-                placeholder="Search FRO by name or login id…"
+                placeholder="Search FRO by name or login id..."
               />
               {froPickerOpen && (
-                <div style={{ position: 'absolute', top: '100%', left: 0, right: 0, background: '#fff', border: '1px solid var(--line, #e5e7eb)', borderRadius: 8, boxShadow: '0 4px 16px rgba(0,0,0,.12)', zIndex: 320, marginTop: 2, maxHeight: 190, overflowY: 'auto' }}>
+                <div style={{ position: 'absolute', top: '100%', left: 0, right: 0, background: '#fff', border: '1px solid var(--ufs-line, #dce2d8)', borderRadius: 12, boxShadow: '0 10px 15px -3px rgba(0,0,0,.1), 0 4px 6px -4px rgba(0,0,0,.1)', zIndex: 320, marginTop: 4, maxHeight: 200, overflowY: 'auto' }}>
                   {candidates === null && (
-                    <div style={{ padding: 10, fontSize: 11.5, color: 'var(--ink-soft)', textAlign: 'center' }}>
-                      Loading FROs…
+                    <div style={{ padding: 10, fontSize: 12, color: 'var(--ufs-soft, #485244)', textAlign: 'center' }}>
+                      Loading FROs...
                     </div>
                   )}
                   {candidates !== null && candidatesError && (
-                    <div style={{ padding: 10, fontSize: 11.5, color: '#991b1b', textAlign: 'center' }}>
+                    <div style={{ padding: 10, fontSize: 12, color: '#991b1b', textAlign: 'center' }}>
                       Couldn&apos;t load the FRO list — close and reopen to retry.
                     </div>
                   )}
@@ -351,93 +367,91 @@ export default function TemporaryAccessModal({ target, existingGrants = [], onCl
                         setFroId(w.id); setFroSearch(''); setFroPickerOpen(false);
                         setConfirmed(false); checkConflicts(w.id);
                       }}
-                      style={{ padding: '7px 10px', fontSize: 12.5, cursor: 'pointer', display: 'flex', justifyContent: 'space-between', gap: 8 }}
-                      onMouseEnter={e => e.currentTarget.style.background = '#f3f4f6'}
+                      style={{ padding: '8px 12px', fontSize: 12, lineHeight: '18px', cursor: 'pointer', display: 'flex', justifyContent: 'space-between', gap: 8, color: 'var(--ufs-ink, #141912)' }}
+                      onMouseEnter={e => e.currentTarget.style.background = 'var(--ufs-low, #f8faf7)'}
                       onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
                     >
                       <span>{w.name}</span>
-                      <span style={{ color: 'var(--ink-soft)', fontSize: 11 }}>{w.login_id || ''}</span>
+                      <span style={{ color: 'var(--ufs-soft, #485244)', fontSize: 11, fontFamily: 'var(--ufs-mono, monospace)' }}>{w.login_id || ''}</span>
                     </div>
                   ))}
                   {candidates !== null && !candidatesError && filteredFros.length === 0 && (
-                    <div style={{ padding: 10, fontSize: 11.5, color: 'var(--ink-soft)', textAlign: 'center' }}>
+                    <div style={{ padding: 10, fontSize: 12, lineHeight: '18px', color: 'var(--ufs-soft, #485244)', textAlign: 'center' }}>
                       No eligible FROs match — workers must be active, non-test FROs of your NGO(s); terminated workers and the permanent FRO are excluded
                     </div>
                   )}
                 </div>
               )}
             </div>
+            <div style={{ border: '1px solid var(--ufs-line, #dce2d8)', borderRadius: 12, background: 'rgba(248, 250, 247, 0.7)', padding: '8px 12px', fontSize: 12, lineHeight: '18px', color: 'var(--ufs-soft, #485244)' }}>
+              Full station access — normal donors and the station&apos;s monthly allocation queue.
+            </div>
           </div>
 
           {/* ── Duplicate / overlap warnings ── */}
           {warnings?.duplicate && !isExtendMode && (
-            <div style={{ fontSize: 12.5, color: '#991b1b', background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 6, padding: '8px 10px' }}>
+            <div style={{ fontSize: 12, lineHeight: '18px', color: '#991b1b', background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 12, padding: '8px 12px' }}>
               This FRO already has an active grant for {target.station} (expires{' '}
               {new Date(warnings.duplicate.expires_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} IST).
               Saving will extend that grant instead of creating a new one.
             </div>
           )}
           {isExtendMode && (
-            <div style={{ fontSize: 12.5, color: '#1e40af', background: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: 6, padding: '8px 10px' }}>
+            <div style={{ fontSize: 12, lineHeight: '18px', color: '#1e40af', background: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: 12, padding: '8px 12px' }}>
               <b>Extending existing grant:</b> {selectedLiveGrant.working_fro_name || 'This FRO'} already has temporary access
               to {target.station} until {new Date(selectedLiveGrant.expires_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} IST —
               saving pushes the expiry to the time below. No new grant is created.
             </div>
           )}
           {warnings?.conflicts?.length > 0 && !isExtendMode && (
-            <div style={{ fontSize: 12.5, color: '#92400e', background: '#fffbeb', border: '1px solid #fde68a', borderRadius: 6, padding: '8px 10px' }}>
+            <div style={{ fontSize: 12, lineHeight: '18px', color: '#92400e', background: '#fffbeb', border: '1px solid #fde68a', borderRadius: 12, padding: '8px 12px' }}>
               {warnings.conflicts.length} other FRO(s) already hold temporary access to this station — overlapping access can duplicate work.
             </div>
           )}
 
           {/* ── Reassignment: revoke the other FROs' grants in the same step ── */}
           {!isExtendMode && otherLiveGrants.length > 0 && (
-            <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', fontSize: 12.5, background: '#fffbeb', border: '1px solid #fde68a', borderRadius: 6, padding: '9px 11px', cursor: 'pointer' }}>
+            <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', fontSize: 12, lineHeight: '18px', background: '#fffbeb', border: '1px solid #fde68a', borderRadius: 12, padding: '10px 12px', cursor: 'pointer' }}>
               <input type="checkbox" checked={alsoRevoke} onChange={e => setAlsoRevoke(e.target.checked)} style={{ marginTop: 2 }} />
               <span>
                 Also revoke the current temporary access of{' '}
                 <b>{otherLiveGrants.map(g => g.working_fro_name || 'FRO').join(', ')}</b> on {target.station} —
                 reassigning the station's temporary work to <b>{selectedFro?.name || 'the newly selected FRO'}</b>.
                 <br />
-                <span style={{ color: 'var(--ink-soft)', fontSize: 11.5 }}>Completed work (calls, donations, receipts) stays untouched.</span>
+                <span style={{ color: 'var(--ufs-soft, #485244)', fontSize: 11.5 }}>Completed work (calls, donations, receipts) stays untouched.</span>
               </span>
             </label>
           )}
 
-          <div style={{ fontSize: 12, color: 'var(--ink-soft)', background: '#f8fafc', border: '1px solid var(--line, #e5e7eb)', borderRadius: 6, padding: '8px 10px' }}>
-            Full station access — normal donors and the station&apos;s monthly allocation queue.
-          </div>
           {/* Duration — the two clocks sit in equal cards so the dates, dials
               and time controls line up instead of floating at different heights. */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <div style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--ink-soft)', textTransform: 'uppercase', letterSpacing: '.06em' }}>
-              Duration
-            </div>
+            <span style={labelStyle}>Duration</span>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 12 }}>
               {!isExtendMode && <Time12Control label="Starts" value={startsLocal} onChange={setStartsLocal} />}
-              <Time12Control label={isExtendMode ? 'New expiry (required)' : 'Expires (required)'} value={expiresLocal} onChange={setExpiresLocal} />
+              <Time12Control label={isExtendMode ? 'New expiry (required)' : 'Expires (Required)'} value={expiresLocal} onChange={setExpiresLocal} />
             </div>
           </div>
           {windowError && startsLocal && expiresLocal && (
-            <div style={{ fontSize: 12.5, color: '#991b1b' }}>{windowError}</div>
+            <div style={{ fontSize: 12, lineHeight: '18px', color: '#ba1a1a' }}>{windowError}</div>
           )}
 
           {error && (
-            <div style={{ fontSize: 12.5, color: '#991b1b', background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 6, padding: '8px 10px' }}>
+            <div style={{ fontSize: 12, lineHeight: '18px', color: '#991b1b', background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 12, padding: '8px 12px' }}>
               {error}
             </div>
           )}
         </div>
 
-        <div className="modal-foot" style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', padding: '12px 18px', borderTop: '1px solid var(--line, #e5e7eb)', background: '#fff', flexShrink: 0 }}>
-          <button className="btn btn-outline" onClick={onClose}>Cancel</button>
+        <div className="modal-foot" style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', padding: '14px 20px', borderTop: '1px solid var(--ufs-line, #dce2d8)', background: '#fff', flexShrink: 0 }}>
+          <button type="button" className="nga-btn" onClick={onClose}>Cancel</button>
           <button
-            className="btn btn-primary"
+            type="button"
+            className="nga-btn nga-btn-primary"
             disabled={submitting || !!windowError}
             onClick={submit}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
           >
-            {submitting ? (isExtendMode ? 'Extending…' : 'Granting…') : (isExtendMode ? 'Extend access' : 'Grant temporary access')}
+            {submitting ? (isExtendMode ? 'Extending...' : 'Granting...') : (isExtendMode ? 'Extend access' : 'Grant temporary access')}
           </button>
         </div>
       </div>

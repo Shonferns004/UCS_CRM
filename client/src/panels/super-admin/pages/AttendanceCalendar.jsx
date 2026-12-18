@@ -1,15 +1,15 @@
 import { useState, useEffect } from 'react'
 import { api } from '../api/auth'
-import { CalendarBlank } from '@phosphor-icons/react'
+import { ChevronLeft, ChevronRight, CalendarCheck } from 'lucide-react'
 
-// Status -> colour mapping (same as screenshot)
+// Status -> colour mapping (UFS sage mockup)
 const STATUS_STYLES = {
-  present:  { bg: '#DDF8E7', text: '#13783D', label: 'Present' },
-  absent:   { bg: '#FFE0E3', text: '#C6283D', label: 'Absent' },
-  leave:    { bg: '#E0ECFF', text: '#245AC6', label: 'Leave' },
-  late:     { bg: '#FFE4BE', text: '#A85B0A', label: 'Late' },
-  'half-day': { bg: '#EDE4FF', text: '#6D3FC4', label: 'Half-day' },
-  holiday:  { bg: '#F0EDFB', text: '#5B4FA8', label: 'Holiday' },
+  present:  { bg: '#ECFDF5', border: '#6EE7B7', text: '#065F46', label: 'Present' },
+  absent:   { bg: '#FFF1F2', border: '#FDA4AF', text: '#9F1239', label: 'Absent' },
+  leave:    { bg: '#F0F9FF', border: '#7DD3FC', text: '#075985', label: 'Leave' },
+  late:     { bg: '#FFFBEB', border: '#FCD34D', text: '#78350F', label: 'Late' },
+  'half-day': { bg: '#E9EFE4', border: '#94A3B8', text: '#334155', label: 'Half-day' },
+  holiday:  { bg: '#F1F4EE', border: '#DCE2D8', text: '#6C7668', label: 'Holiday' },
 }
 
 // Single source for the legend, so the swatches can never drift from the
@@ -307,463 +307,141 @@ export default function AttendanceCalendar({ workerId, worker }) {
     .filter(r => r.n > 0)
 
   return (
-    <div className="sa-card att-cal-card">
-      <div className="att-cal-header">
-        <h3 className="sa-card-title" style={{ margin: 0, display: 'flex', alignItems: 'center', gap: 8 }}>
-          <CalendarBlank size={16} />Attendance Calendar
-        </h3>
-        <div className="att-cal-nav">
-          <button className="att-nav-btn" onClick={prevMonth} aria-label="Previous month">&#8249;</button>
-          <span className="att-cal-month">{MONTHS[month]} {year}</span>
-          <button className="att-nav-btn" onClick={nextMonth} aria-label="Next month">&#8250;</button>
+    <article className="vd-card vd-cal-card">
+      <div className="vd-cal-head">
+        <div className="vd-cal-title">
+          <CalendarCheck size={18} />
+          <h2>Attendance Calendar</h2>
+        </div>
+        <div className="vd-cal-nav">
+          <button type="button" className="vd-cal-navbtn" onClick={prevMonth} aria-label="Previous month">
+            <ChevronLeft size={16} />
+          </button>
+          <span className="vd-cal-month">{MONTHS[month]} {year}</span>
+          <button type="button" className="vd-cal-navbtn" onClick={nextMonth} aria-label="Next month">
+            <ChevronRight size={16} />
+          </button>
         </div>
       </div>
 
-      <div className="att-body">
-        <aside className="att-summary">
-          <div className="att-consistency">
-            <div className="att-consistency-row">
-              <span className="att-consistency-label">Monthly Consistency</span>
-              <span className="att-consistency-value">{consistency}%</span>
-            </div>
-            <div className="att-progress" role="progressbar" aria-valuenow={consistency} aria-valuemin={0} aria-valuemax={100} aria-label="Monthly consistency">
-              <div className="att-progress-fill" style={{ width: `${consistency}%` }} />
-            </div>
+      <div className="vd-cal-summary">
+        <div className="vd-cal-consistency">
+          <div className="vd-cal-consistency-row">
+            <span className="vd-cal-consistency-lbl">Monthly Consistency</span>
+            <span className="vd-cal-consistency-val">{consistency}%</span>
           </div>
-
-          {countRows.length > 0 && (
-            <ul className="att-counts">
-              {countRows.map(r => (
-                <li className="att-count" key={r.key}>
-                  <span className="att-count-swatch" style={{ background: r.bg }} />
-                  <span className="att-count-label">{r.label}</span>
-                  <span className="att-count-n">{r.n}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </aside>
-
-        <div className="att-gridwrap">
-      <div className="att-grid">
-        {['S','M','T','W','T','F','S'].map((d, i) => (
-          <div key={i} className="att-weekday">{d}</div>
-        ))}
-        {cells.map((d, i) => {
-          if (d === null) return <div key={`e${i}`} />
-          const dateStr = dateKey(d)
-          const rec = records[dateStr]
-          const style = rec ? STATUS_STYLES[rec.status] : null
-          const selected = selectedDate === dateStr
-          const a11yLabel = `${d} ${MONTHS[month]} ${year}, ${style ? style.label : 'no record'}`
-          return (
-            <div
-              key={d}
-              className={`att-day${selected ? ' selected' : ''}`}
-              title={a11yLabel}
-              aria-label={a11yLabel}
-              role="button"
-              tabIndex={0}
-              style={style ? { background: style.bg, color: style.text, fontWeight: 600 } : {}}
-              onClick={() => openDay(dateStr)}
-              onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openDay(dateStr) } }}
-            >
-              <span className="att-day-num">{d}</span>
-              {(rec?.punch_in_time || rec?.punch_out_time) && (
-                <span className="att-day-times">
-                  {rec.punch_in_time && <span>{toTimeInput(rec.punch_in_time)}</span>}
-                  {rec.punch_in_time && rec.punch_out_time && <span className="att-day-times-sep">–</span>}
-                  {rec.punch_out_time && <span>{toTimeInput(rec.punch_out_time)}</span>}
-                </span>
-              )}
-            </div>
-          )
-        })}
-      </div>
+          <div className="vd-cal-track" role="progressbar" aria-valuenow={consistency} aria-valuemin={0} aria-valuemax={100} aria-label="Monthly consistency">
+            <div className="vd-cal-fill" style={{ width: `${consistency}%` }} />
+          </div>
+        </div>
+        <div className="vd-cal-summary-right">
+          <span className="vd-cal-late-pill">
+            <span className="vd-cal-late-swatch" aria-hidden="true" />
+            <span>Late: {statusCounts.late || 0}</span>
+          </span>
+          <span className="vd-cal-hint">Click a day to edit</span>
         </div>
       </div>
 
-      {/* ── Day editor modal ──
-         Fixed overlay centred in the viewport rather than an inline block
-         below the grid. Backdrop click mirrors the app's other dialogs; the
-         panel stops propagation so clicks in the form never dismiss it, and
-         closes are blocked while a save is in flight. */}
-      {selectedDate && draft && (
-        <div className="att-modal-overlay" onClick={() => { if (!saving) closePanel() }}>
-        <div
-          className="att-detail-panel"
-          role="dialog"
-          aria-modal="true"
-          aria-label={`Edit attendance for ${formatDateLabel(selectedDate)}`}
-          onClick={e => e.stopPropagation()}
-        >
-          <div className="att-detail-head">
-            <span className="att-detail-date">{formatDateLabel(selectedDate)}</span>
-            <button className="att-detail-close" onClick={closePanel} disabled={saving} aria-label="Close">&times;</button>
-          </div>
-          {panelErr && <div className="att-detail-err">{panelErr}</div>}
-          <div className="att-detail-fields">
-            <label className="att-field">
-              <span>Status</span>
-              <select value={draft.status} onChange={e => setDraft({ ...draft, status: e.target.value })}>
-                {STATUS_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
-              </select>
-            </label>
-            <label className="att-field">
-              <span>Punch In</span>
-              <ClockPicker value={draft.punchIn} onChange={(v) => setDraft({ ...draft, punchIn: v, lateMinutes: String(calcLateMin(v)) })} />
-            </label>
-            <label className="att-field">
-              <span>Punch Out</span>
-              <ClockPicker value={draft.punchOut} onChange={(v) => setDraft({ ...draft, punchOut: v })} />
-            </label>
-            <label className="att-field">
-              <span>Late Minutes</span>
-              <input type="number" min="0" value={draft.lateMinutes} onChange={e => setDraft({ ...draft, lateMinutes: e.target.value })} />
-            </label>
-          </div>
-          <div className="att-status-actions">
-            <button type="button" className="att-quick-btn att-quick-half" onClick={() => setDraft({ ...draft, status: 'half-day' })}>
-              Set Half-day
-            </button>
-            <button type="button" className="att-quick-btn att-quick-present" onClick={() => setDraft({ ...draft, status: 'present' })}>
-              Remove Half-day
-            </button>
-          </div>
-          <div className="att-detail-actions">
-            <button className="att-btn att-btn-null" onClick={handleNullify} disabled={saving}>Null</button>
-            <button className="att-btn att-btn-save" onClick={handleSave} disabled={saving}>{saving ? 'Saving...' : 'Save'}</button>
-          </div>
+      <div>
+        <div className="vd-cal-weekdays">
+          {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((d, i) => (
+            <span key={i}>{d}</span>
+          ))}
         </div>
+        <div className="vd-cal-grid">
+          {cells.map((d, i) => {
+            if (d === null) return <div key={`e${i}`} />;
+            const dateStr = dateKey(d);
+            const rec = records[dateStr];
+            const style = rec ? STATUS_STYLES[rec.status] : null;
+            const selected = selectedDate === dateStr;
+            const a11yLabel = `${d} ${MONTHS[month]} ${year}, ${style ? style.label : 'no record'}`;
+            const cls = `vd-cal-day${selected ? ' is-selected' : ''}${style ? ' is-marked' : ''}`;
+            return (
+              <button
+                type="button"
+                key={d}
+                className={cls}
+                title={a11yLabel}
+                aria-label={a11yLabel}
+                style={style ? { background: style.bg, borderColor: style.border, color: style.text } : undefined}
+                onClick={() => openDay(dateStr)}
+              >
+                <span className="vd-cal-day-num">{d}</span>
+                {(rec?.punch_in_time || rec?.punch_out_time) && (
+                  <span className="vd-cal-day-times">
+                    {rec.punch_in_time ? toTimeInput(rec.punch_in_time) : ''}
+                    {rec.punch_in_time && rec.punch_out_time ? '–' : ''}
+                    {rec.punch_out_time ? toTimeInput(rec.punch_out_time) : ''}
+                  </span>
+                )}
+              </button>
+            );
+          })}
         </div>
-      )}
+      </div>
 
-      <div className="att-legend">
+      <div className="vd-cal-legend">
         {LEGEND.map(item => (
-          <span className="att-legend-item" key={item.key}>
-            <span className="att-swatch" style={{ background: item.bg }} />
+          <span className="vd-cal-legend-item" key={item.key}>
+            <span className="vd-cal-swatch" style={{ background: item.bg, borderColor: item.border }} />
             {item.label}
           </span>
         ))}
       </div>
 
-      <style>{`
-.att-cal-card { }
-.att-cal-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-  margin-bottom: 14px;
-}
-.att-cal-nav {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.att-cal-month {
-  font-size: 13px;
-  font-weight: 600;
-  color: #333;
-  min-width: 110px;
-  text-align: center;
-}
-.att-nav-btn {
-  border: none;
-  background: transparent;
-  font-size: 22px;
-  line-height: 1;
-  cursor: pointer;
-  color: #333;
-  padding: 2px 8px;
-  border-radius: 6px;
-}
-.att-nav-btn:hover { background: #eef4fb; }
-.att-body {
-  display: grid;
-  grid-template-columns: 176px minmax(0, 1fr);
-  gap: 16px;
-  align-items: start;
-}
-.att-summary { min-width: 0; }
-.att-gridwrap { min-width: 0; }
-.att-counts {
-  list-style: none;
-  margin: 14px 0 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.att-count {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 5px 7px;
-  border-radius: 7px;
-  font-size: 12px;
-}
-.att-count:nth-child(odd) { background: #F8FBFF; }
-.att-count-swatch {
-  width: 14px;
-  height: 14px;
-  border-radius: 4px;
-  border: 1px solid rgba(16,27,58,.08);
-  flex-shrink: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: #2B5FB3;
-}
-.att-count-label { color: #425A86; flex: 1; min-width: 0; }
-.att-count-n { font-weight: 700; color: #101B3A; font-variant-numeric: tabular-nums; }
-.att-consistency { margin-bottom: 0; }
-.att-consistency-row {
-  display: flex;
-  justify-content: space-between;
-  margin-bottom: 8px;
-}
-.att-consistency-label {
-  font-size: 14px;
-  font-weight: 500;
-  color: #444;
-}
-.att-consistency-value {
-  font-size: 14px;
-  font-weight: 700;
-  color: #1B7A3D;
-}
-.att-progress {
-  height: 10px;
-  border-radius: 20px;
-  background: #FDE0BC;
-  overflow: hidden;
-}
-.att-progress-fill {
-  height: 100%;
-  border-radius: 20px;
-  background: #2A6B45;
-  transition: width .4s ease;
-}
-.att-grid {
-  display: grid;
-  grid-template-columns: repeat(7, 1fr);
-  gap: 6px;
-  text-align: center;
-}
-.att-weekday {
-  font-size: 13px;
-  font-weight: 600;
-  color: #9aa3ad;
-  padding: 6px 0;
-}
-.att-day {
-  position: relative;
-  padding: 8px 0 6px;
-  border-radius: 10px;
-  font-size: 14px;
-  color: #c3c9d0;
-  user-select: none;
-  cursor: pointer;
-  transition: box-shadow .15s ease, transform .15s ease;
-}
-.att-day-num {
-  display: block;
-  font-weight: 600;
-}
-.att-day-times {
-  display: block;
-  margin-top: 2px;
-  font-size: 9px;
-  font-weight: 600;
-  line-height: 1.2;
-  opacity: .95;
-}
-.att-day-times-sep {
-  margin: 0 1px;
-  opacity: .6;
-}
-.att-day:hover,
-.att-day:focus-visible {
-  box-shadow: 0 0 0 2px #2B5FB3;
-  transform: translateY(-1px);
-}
-.att-day:focus { outline: none; }
-.att-day.selected {
-  box-shadow: 0 0 0 2px #2B5FB3;
-  transform: scale(1.06);
-}
-.att-legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px 18px;
-  margin-top: 18px;
-}
-.att-legend-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  font-size: 13px;
-  color: #444;
-}
-.att-swatch {
-  width: 15px;
-  height: 15px;
-  border-radius: 5px;
-  display: inline-flex;
-  flex-shrink: 0;
-  border: 1px solid rgba(16,27,58,.08);
-}
-/* Below this width the summary column would squeeze the seven calendar
-   columns under a usable cell width, so it moves above the grid. */
-@media (max-width: 900px) {
-  .att-body { grid-template-columns: minmax(0, 1fr); }
-  .att-counts { flex-direction: row; flex-wrap: wrap; gap: 4px; }
-  .att-count { flex: 0 1 auto; background: #F8FBFF; }
-}
-/* ── Day editor modal ──
-   Fixed backdrop centred in the viewport, matching the app's other dialogs
-   (Reset Password uses the same overlay + z-index). Scrolling lives on the
-   overlay and centring on the panel's auto margins, so a short viewport
-   scrolls instead of clipping the panel's top — and the clock picker's
-   dropdown is never cut off by a panel-level overflow. */
-.att-modal-overlay {
-  position: fixed;
-  inset: 0;
-  background: rgba(16, 27, 58, .45);
-  display: flex;
-  padding: 24px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  z-index: 2000;
-}
-.att-detail-panel {
-  margin: auto;
-  width: min(100%, 440px);
-  padding: 18px;
-  border: 1px solid #DCE7F8;
-  border-radius: 14px;
-  background: #fff;
-  box-shadow: 0 24px 60px rgba(16, 27, 58, .25);
-}
-/* Tighter gutters on small screens so the centred editor keeps width.
-   Declared after the base rule so it wins at this breakpoint. */
-@media (max-width: 900px) {
-  .att-modal-overlay { padding: 12px; }
-}
-.att-detail-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  margin-bottom: 12px;
-}
-.att-detail-date {
-  font-size: 14px;
-  font-weight: 700;
-  color: #101B3A;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.att-detail-close {
-  flex-shrink: 0;
-  width: 26px;
-  height: 26px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid #C9D9F4;
-  background: #fff;
-  font-size: 15px;
-  line-height: 1;
-  cursor: pointer;
-  color: #425A86;
-  border-radius: 7px;
-}
-.att-detail-close:hover { background: #EEF4FF; border-color: #A9C6F7; color: #1268F3; }
-.att-detail-close:focus-visible { outline: 2px solid #1268F3; outline-offset: 2px; }
-.att-detail-err {
-  margin-bottom: 10px;
-  padding: 8px 10px;
-  border-radius: 8px;
-  background: #FFE0E3;
-  color: #C6283D;
-  font-size: 13px;
-}
-.att-detail-fields {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
-  gap: 12px;
-  margin-bottom: 12px;
-}
-.att-field {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  font-size: 12px;
-  font-weight: 600;
-  color: #425A86;
-  min-width: 0;
-}
-.att-field input,
-.att-field select {
-  padding: 8px 10px;
-  border: 1px solid #C9D9F4;
-  border-radius: 9px;
-  font-size: 13.5px;
-  font-family: inherit;
-  background: #fff;
-  color: #101B3A;
-  outline: none;
-  width: 100%;
-}
-.att-field input:focus,
-.att-field select:focus { border-color: #1268F3; box-shadow: 0 0 0 3px rgba(18,104,243,.14); }
-.att-detail-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.att-status-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 12px;
-}
-.att-quick-btn {
-  border: 1px solid;
-  padding: 7px 12px;
-  border-radius: 9px;
-  font-size: 12.5px;
-  font-weight: 600;
-  font-family: inherit;
-  cursor: pointer;
-  background: #fff;
-}
-.att-quick-btn:focus-visible { outline: 2px solid #1268F3; outline-offset: 2px; }
-.att-quick-half { border-color: #D5BEF0; color: #6D3FC4; }
-.att-quick-half:hover { background: #F3ECFD; }
-.att-quick-present { border-color: #A8DEC0; color: #13783D; }
-.att-quick-present:hover { background: #DDF8E7; }
-.att-btn {
-  border: 1px solid transparent;
-  padding: 8px 18px;
-  border-radius: 9px;
-  font-size: 13px;
-  font-weight: 600;
-  font-family: inherit;
-  cursor: pointer;
-  color: #fff;
-}
-.att-btn:focus-visible { outline: 2px solid #1268F3; outline-offset: 2px; }
-.att-btn:disabled { opacity: .6; cursor: default; }
-.att-btn-save { background: #1268F3; }
-.att-btn-save:hover:not(:disabled) { background: #0756D6; }
-.att-btn-null { background: #fff; border-color: #F3C2C4; color: #C6283D; }
-.att-btn-null:hover:not(:disabled) { background: #FFE0E3; }
-      `}</style>
-    </div>
-  )
+      {selectedDate && draft && (
+        <div className="vd-modal-overlay" onClick={() => { if (!saving) closePanel() }}>
+          <div
+            className="vd-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Edit attendance for ${formatDateLabel(selectedDate)}`}
+            onClick={e => e.stopPropagation()}
+          >
+            <div className="vd-modal-head">
+              <span className="vd-modal-title">{formatDateLabel(selectedDate)}</span>
+              <button type="button" className="vd-modal-close" onClick={closePanel} disabled={saving} aria-label="Close">&times;</button>
+            </div>
+            <div className="vd-modal-body">
+              {panelErr && <div className="vd-modal-err">{panelErr}</div>}
+              <div className="vd-field-grid">
+                <label className="vd-field">
+                  <span className="vd-field-label">Status</span>
+                  <select value={draft.status} onChange={e => setDraft({ ...draft, status: e.target.value })}>
+                    {STATUS_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+                  </select>
+                </label>
+                <label className="vd-field">
+                  <span className="vd-field-label">Punch In</span>
+                  <ClockPicker value={draft.punchIn} onChange={(v) => setDraft({ ...draft, punchIn: v, lateMinutes: String(calcLateMin(v)) })} />
+                </label>
+                <label className="vd-field">
+                  <span className="vd-field-label">Punch Out</span>
+                  <ClockPicker value={draft.punchOut} onChange={(v) => setDraft({ ...draft, punchOut: v })} />
+                </label>
+                <label className="vd-field">
+                  <span className="vd-field-label">Late Minutes</span>
+                  <input type="number" min="0" value={draft.lateMinutes} onChange={e => setDraft({ ...draft, lateMinutes: e.target.value })} />
+                </label>
+              </div>
+              <div className="vd-quick-row">
+                <button type="button" className="vd-quick-btn" onClick={() => setDraft({ ...draft, status: 'half-day' })}>
+                  Set Half-day
+                </button>
+                <button type="button" className="vd-quick-btn is-green" onClick={() => setDraft({ ...draft, status: 'present' })}>
+                  Remove Half-day
+                </button>
+              </div>
+              <div className="vd-modal-foot">
+                <button type="button" className="vd-btn is-danger" onClick={handleNullify} disabled={saving}>Null</button>
+                <button type="button" className="vd-btn is-primary" onClick={handleSave} disabled={saving}>{saving ? 'Saving...' : 'Save'}</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </article>
+  );
 }

@@ -1,0 +1,441 @@
+/**
+ * In-process worker for the Social Panel's Google Maps Scraper.
+ *
+ * One job at a time (Google throttles parallel scrapes), state and rows live in Postgres:
+ *  - picks the oldest `pending` job, marks it `working`
+ *  - runs the Maps search in a headless Chrome (optionally across a 3x3 city grid),
+ *    inserting rows as result batches arrive
+ *  - enriches business websites (emails, socials, ad pixels) and applies filters
+ *  - handles Google's "unusual traffic" page with bounded backoff retries
+ *  - honours cancellation (job row status set to `cancelled`)
+ */
+import db from '../config/db.js';
+import { BACKOFF_SECONDS, SOCIAL_COLUMNS } from './constants.js';
+import { launchBrowser, preparePage } from './browser.js';
+import { collect, sleep } from './maps.js';
+import { enrichRows } from './enrich.js';
+import { inBbox } from './geocode.js';
+import { placeKey, toRow, toNumber, intentScore, isSocialUrl, TECH_FIELDS } from './parse.js';
+
+const WORKER_KEY = '__ucsMapsScraperWorker';
+const BACKOFF_MS = (() => {
+  const raw = String(process.env.MAPS_SCRAPER_BACKOFF_SECONDS || '').trim();
+  if (!raw) return BACKOFF_SECONDS.map((s) => s * 1000);
+  const parsed = raw.split(',').map((v) => Number(v.trim())).filter((v) => Number.isFinite(v) && v >= 0);
+  return parsed.length ? parsed.map((s) => s * 1000) : BACKOFF_SECONDS.map((s) => s * 1000);
+})();
+
+function log(jobId, ...args) {
+  console.log(`[maps-scraper ${String(jobId).slice(0, 8)}]`, ...args);
+}
+
+async function getJobStatus(jobId) {
+  try {
+    const { rows } = await db._pool.query('SELECT status FROM maps_scrape_jobs WHERE id = $1', [jobId]);
+    return rows.length ? rows[0].status : 'deleted';
+  } catch {
+    return 'working';
+  }
+}
+
+function failsPreFilter(row, params) {
+  const num = (v) => toNumber(v);
+  if (params.minRating && num(row.review_rating) < params.minRating) return true;
+  if (params.minReviews && toNumber(row.review_count, (x) => parseInt(x, 10)) < params.minReviews) return true;
+  if (params.noWebsite && row.website) return true;
+  if (params.hasPhone && !row.phone) return true;
+  return false;
+}
+
+async function insertRow(jobId, position, row, filteredOut) {
+  const raw = JSON.stringify(row);
+  const { rows } = await db._pool.query(
+    `INSERT INTO maps_scrape_job_rows
+       (job_id, position, input_id, title, phone, emails, website, category, address,
+        review_rating, review_count, latitude, longitude, place_id, data_id, link, plus_code,
+        categories, complete_address, open_hours, status, filtered_out, raw)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)
+     RETURNING id`,
+    [
+      jobId, position, row.input_id || '', row.title || '', row.phone || '', row.emails || '',
+      row.website || '', row.category || '', row.address || '', row.review_rating || '',
+      row.review_count || '', row.latitude || '', row.longitude || '', row.place_id || '',
+      row.data_id || '', row.link || '', row.plus_code || '', row.categories || '',
+      row.complete_address || '', row.open_hours || '', row.status || '', Boolean(filteredOut), raw,
+    ],
+  );
+  return rows[0]?.id;
+}
+
+async function updateEnrichedRow(r) {
+  const patch = {};
+  patch.emails = r.emails || '';
+  for (const c of SOCIAL_COLUMNS) patch[c] = r[c] || '';
+  for (const c of TECH_FIELDS) patch[c] = r[c] || '';
+  patch.intent_score = r.intent_score ?? null;
+  patch.email_host = r.email_host || '';
+  const { rows } = await db._pool.query(
+    `UPDATE maps_scrape_job_rows
+        SET emails=$2, instagram=$3, facebook=$4, linkedin=$5, tiktok=$6, youtube=$7, x=$8,
+            fb_pixel=$9, google_ads_tag=$10, analytics=$11, bing_ads=$12, linkedin_insight=$13,
+            tiktok_pixel=$14, cms=$15, mobile_friendly=$16, intent_score=$17, email_host=$18,
+            raw = raw || $19::jsonb
+      WHERE id = $1`,
+    [
+      r.id, patch.emails, patch.instagram, patch.facebook, patch.linkedin, patch.tiktok,
+      patch.youtube, patch.x, patch.fb_pixel, patch.google_ads_tag, patch.analytics,
+      patch.bing_ads, patch.linkedin_insight, patch.tiktok_pixel, patch.cms,
+      patch.mobile_friendly, patch.intent_score, patch.email_host, JSON.stringify(patch),
+    ],
+  );
+  return rows;
+}
+
+async function runJob(job) {
+  const jobId = job.id;
+  const params = job.params || {};
+  const keyword = job.keyword;
+  const lang = params.lang || 'en';
+  const country = params.country || '';
+  const depth = Math.max(1, Math.min(50, Number(params.depth) || 5));
+  const email = params.email !== false;
+  const socials = params.socials !== false;
+  const tech = Boolean(params.tech);
+  const deepEmails = params.deepEmails !== false;
+  const verifyEmails = Boolean(params.verifyEmails);
+  const maxTime = Math.max(30, Number(params.maxTime) || 300);
+  const cells = Array.isArray(params.cells) && params.cells.length
+    ? params.cells
+    : [{ lat: job.lat, lon: job.lon, zoom: params.zoom || 15 }];
+  const cellsTotal = cells.length;
+
+  await db._pool.query('DELETE FROM maps_scrape_job_rows WHERE job_id = $1', [jobId]).catch(() => {});
+
+  // Cancellation flag: refreshed from the DB at most every 1.5 s.
+  const cancel = { value: false, lastCheck: 0 };
+  const shouldStop = () => {
+    if (cancel.value) return true;
+    if (Date.now() - cancel.lastCheck > 1500) {
+      cancel.lastCheck = Date.now();
+      getJobStatus(jobId).then((st) => { if (st !== 'working') cancel.value = true; }).catch(() => {});
+    }
+    return cancel.value;
+  };
+
+  // Progress writer (throttled unless force).
+  const progress = {
+    stage: 'search', cells_total: cellsTotal, cells_done: 0, batches: 0, depth,
+    places: 0, websites_done: 0, websites_total: 0, percent: 0,
+  };
+  let lastProgressWrite = 0;
+  const computePercent = () => {
+    if (progress.stage === 'done') return 100;
+    if (progress.stage === 'websites') {
+      const frac = progress.websites_total ? progress.websites_done / progress.websites_total : 1;
+      return Math.min(99, Math.round(70 + frac * 28));
+    }
+    const cellFrac = progress.cells_total ? (progress.cells_done + Math.min(1, progress.batches / progress.depth)) / progress.cells_total : 0;
+    return Math.min(70, Math.max(0, Math.round(cellFrac * 70)));
+  };
+  const writeProgress = async (force = false) => {
+    if (!force && Date.now() - lastProgressWrite < 1500) return;
+    lastProgressWrite = Date.now();
+    progress.percent = computePercent();
+    try {
+      await db._pool.query(
+        `UPDATE maps_scrape_jobs SET stage = $2, progress = $3::jsonb WHERE id = $1 AND status = 'working'`,
+        [jobId, progress.stage, JSON.stringify(progress)],
+      );
+    } catch { /* progress is best effort */ }
+  };
+  const refreshRowCount = async () => {
+    try {
+      const { rows } = await db._pool.query(
+        `SELECT COUNT(*)::int AS n FROM maps_scrape_job_rows WHERE job_id = $1 AND filtered_out = FALSE`,
+        [jobId],
+      );
+      const n = rows[0]?.n || 0;
+      progress.places = n;
+      await db._pool.query(`UPDATE maps_scrape_jobs SET row_count = $2 WHERE id = $1 AND status = 'working'`, [jobId, n]);
+      return n;
+    } catch {
+      return progress.places;
+    }
+  };
+
+  let browserHandle = null;
+  const seenKeys = new Set();
+  let position = 0;
+  let note = '';
+  let blocked = false;
+  let stoppedByUser = false;
+
+  const waitUnlessStopped = async (ms) => {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+      if (shouldStop()) return true;
+      await sleep(Math.min(500, end - Date.now()));
+    }
+    return shouldStop();
+  };
+
+  try {
+    const locale = country ? `${lang}-${String(country).toUpperCase()}` : lang;
+    browserHandle = await launchBrowser({ lang: locale, proxy: params.proxy || null });
+    const page = await preparePage(browserHandle.browser, {
+      userAgent: browserHandle.userAgent,
+      proxy: browserHandle.proxy,
+    });
+    log(jobId, `started: "${keyword}" depth=${depth} cells=${cellsTotal} email=${email} socials=${socials} tech=${tech}`);
+
+    let cellIndex = 0;
+    for (const cell of cells) {
+      if (shouldStop()) { stoppedByUser = true; break; }
+      cellIndex += 1;
+      const zoom = Number(cell.zoom) || 15;
+      const url = `https://www.google.com/maps/search/${encodeURIComponent(keyword)}${cell.lat ? `/@${cell.lat},${cell.lon},${zoom}z` : ''}?hl=${encodeURIComponent(lang)}${country ? `&gl=${encodeURIComponent(country)}` : ''}`;
+
+      let attempts = 0;
+      let cellOk = false;
+      while (attempts <= BACKOFF_MS.length) {
+        if (shouldStop()) { stoppedByUser = true; break; }
+        attempts += 1;
+        let stopReason = '';
+        let hadFeed = false;
+
+        const result = await collect(page, url, {
+          depth,
+          maxSeconds: Math.max(30, Math.floor(maxTime / cellsTotal)),
+          stop: shouldStop,
+          log: (...a) => log(jobId, ...a),
+          onBatch: async (freshPlaces, batchCount) => {
+            hadFeed = true;
+            for (const place of freshPlaces) {
+              if (shouldStop()) break;
+              const key = placeKey(place);
+              if (!key || seenKeys.has(key)) continue;
+              seenKeys.add(key);
+              const row = toRow(place, keyword);
+              // Grid tiles leak results outside the city box; the kit clips them, so do we.
+              const outOfBox = params.grid > 1 && Array.isArray(params.bbox) && !inBbox(row, params.bbox);
+              const filtered = outOfBox || failsPreFilter(row, params);
+              position += 1;
+              try {
+                await insertRow(jobId, position, row, filtered);
+              } catch (err) {
+                if (shouldStop()) return;
+                log(jobId, 'row insert failed:', err?.message || err);
+              }
+            }
+            progress.batches = Number(batchCount) || (progress.batches + 1);
+            progress.places = seenKeys.size;
+            await writeProgress(false);
+          },
+        });
+
+        if (shouldStop()) { stoppedByUser = true; break; }
+
+        const reason = result.reason || '';
+        log(jobId, `cell ${cellIndex}/${cellsTotal} attempt ${attempts}: ${result.places.length} places, reason=${reason}`);
+
+        if (reason === 'blocked') {
+          if (attempts <= BACKOFF_MS.length) {
+            const waitMs = BACKOFF_MS[attempts - 1];
+            log(jobId, `blocked by Google; waiting ${Math.round(waitMs / 1000)}s before retry ${attempts}/${BACKOFF_MS.length}`);
+            const stopped = await waitUnlessStopped(waitMs);
+            if (stopped) { stoppedByUser = true; break; }
+            continue;
+          }
+          blocked = true;
+          stopReason = 'blocked';
+        } else if (reason.startsWith('error:')) {
+          if (attempts <= BACKOFF_MS.length) {
+            const stopped = await waitUnlessStopped(5000);
+            if (stopped) { stoppedByUser = true; break; }
+            continue;
+          }
+          note = `Chrome could not load Google Maps (${reason.slice(6).trim()}). Check the server's internet connection${params.proxy ? ' and the proxy' : ''}.`;
+        } else if (reason === 'no-feed' && attempts === 1 && !hadFeed && result.places.length === 0) {
+          // A slow or interrupted first load: give it one more chance before reporting zero results.
+          const stopped = await waitUnlessStopped(5000);
+          if (stopped) { stoppedByUser = true; break; }
+          continue;
+        } else if (result.places.length === 0 && (reason === 'no-feed' || reason === 'end-of-list')) {
+          note = note || 'Google returned no results for this search. Try a broader business type or a clearer city.';
+        }
+
+        cellOk = true;
+        break;
+      }
+
+      if (stoppedByUser) break;
+      if (blocked) break;
+      progress.cells_done = cellIndex;
+      progress.batches = 0;
+      await refreshRowCount();
+      // A cell finished; write progress even if cellOk false (error note set).
+      await writeProgress(true);
+      if (!cellOk && !note) note = 'The search stopped early.';
+    }
+
+    if (stoppedByUser) {
+      await refreshRowCount();
+      progress.stage = 'done';
+      await writeProgress(true);
+      await db._pool.query(
+        `UPDATE maps_scrape_jobs SET status = 'cancelled', stage = 'done', finished_at = NOW(), progress = $2::jsonb WHERE id = $1 AND status = 'working'`,
+        [jobId, JSON.stringify({ ...progress, percent: 100 })],
+      ).catch(() => {});
+      log(jobId, 'stopped');
+      return;
+    }
+
+    if (blocked) {
+      note = `Google answered with its unusual-traffic page; waited and retried ${BACKOFF_MS.length} time(s). The server IP may be temporarily rate-limited — add a proxy or try again later.`;
+    }
+
+    // ── Website enrichment pass ────────────────────────────────────────────
+    const visibleCount = await refreshRowCount();
+    if (email || socials || tech) {
+      progress.stage = 'websites';
+      await writeProgress(true);
+      const { rows: allRows } = await db._pool.query(
+        `SELECT id, title, phone, website, category, emails, latitude, longitude
+           FROM maps_scrape_job_rows WHERE job_id = $1 AND filtered_out = FALSE ORDER BY position`,
+        [jobId],
+      );
+      const enrichTargets = allRows.filter((r) => r.website && !isSocialUrl(r.website));
+      progress.websites_total = enrichTargets.length;
+      progress.websites_done = 0;
+      await writeProgress(true);
+      log(jobId, `enriching ${enrichTargets.length} website(s) across ${allRows.length} row(s)`);
+
+      // enrichRows expects plain objects it can mutate; allRows share references.
+      const stats = await enrichRows(allRows, {
+        email, socials, tech, deepEmails, verifyEmails,
+        stop: shouldStop,
+        log: () => {},
+        onProgress: (done) => {
+          progress.websites_done = done;
+          writeProgress(false);
+        },
+      });
+      log(jobId, `websites done: ${stats.total} checked, ${stats.skippedNotTheirs} skipped (not the business's site)`);
+
+      for (const r of allRows) {
+        if (shouldStop()) { stoppedByUser = true; break; }
+        try { await updateEnrichedRow(r); } catch (err) { log(jobId, 'row update failed:', err?.message || err); }
+      }
+      if (stoppedByUser) {
+        await refreshRowCount();
+        progress.stage = 'done';
+        await writeProgress(true);
+        await db._pool.query(
+          `UPDATE maps_scrape_jobs SET status = 'cancelled', stage = 'done', finished_at = NOW(), progress = $2::jsonb WHERE id = $1 AND status = 'working'`,
+          [jobId, JSON.stringify({ ...progress, percent: 100 })],
+        ).catch(() => {});
+        return;
+      }
+    }
+
+    // ── Post-crawl filters ─────────────────────────────────────────────────
+    if (params.hasEmail) {
+      await db._pool.query(
+        `UPDATE maps_scrape_job_rows SET filtered_out = TRUE
+          WHERE job_id = $1 AND filtered_out = FALSE AND (emails IS NULL OR emails = '')`,
+        [jobId],
+      );
+    }
+
+    const finalCount = await refreshRowCount();
+    if (finalCount === 0 && !note) {
+      // Rows may have been found but every one was hidden by a filter or lay outside the city box.
+      try {
+        const { rows: countRows } = await db._pool.query(
+          'SELECT COUNT(*)::int AS n FROM maps_scrape_job_rows WHERE job_id = $1', [jobId],
+        );
+        const collected = countRows[0]?.n || 0;
+        if (collected > 0) {
+          note = `Found ${collected} result(s), but none matched your filters or the searched city area. Try removing a filter or widening the city.`;
+        }
+      } catch { /* note is best effort */ }
+    }
+    progress.stage = 'done';
+    progress.percent = 100;
+    const failed = finalCount === 0 && Boolean(note);
+    const status = failed ? 'failed' : 'ok';
+    await db._pool.query(
+      `UPDATE maps_scrape_jobs
+          SET status = $2, stage = 'done', progress = $3::jsonb, row_count = $4,
+              error = $5, finished_at = NOW()
+        WHERE id = $1 AND status = 'working'`,
+      [jobId, status, JSON.stringify(progress), finalCount, note || null],
+    );
+    log(jobId, `finished: ${status}, ${finalCount} row(s)${note ? ` — ${note}` : ''}`);
+  } catch (err) {
+    const message = err?.message || String(err);
+    log(jobId, 'failed:', message);
+    try {
+      await db._pool.query(
+        `UPDATE maps_scrape_jobs
+            SET status = 'failed', stage = 'done', error = $2, finished_at = NOW(),
+                progress = jsonb_set(progress, '{percent}', '100'::jsonb, true)
+          WHERE id = $1 AND status = 'working'`,
+        [jobId, message.slice(0, 1000)],
+      );
+    } catch { /* ignore */ }
+  } finally {
+    if (browserHandle) {
+      try { await browserHandle.close(); } catch { /* ignore */ }
+    }
+  }
+}
+
+async function tick() {
+  const worker = globalThis[WORKER_KEY];
+  if (!worker || worker.running) return;
+  worker.running = true;
+  try {
+    const { rows } = await db._pool.query(
+      `UPDATE maps_scrape_jobs
+          SET status = 'working', stage = 'search', started_at = NOW(), finished_at = NULL,
+              error = NULL, progress = '{}'::jsonb
+        WHERE id = (
+          SELECT id FROM maps_scrape_jobs
+           WHERE status = 'pending'
+           ORDER BY created_at ASC
+           LIMIT 1
+           FOR UPDATE SKIP LOCKED
+        )
+        RETURNING *`,
+    );
+    if (rows.length) await runJob(rows[0]);
+  } catch (err) {
+    console.error('[maps-scraper] worker tick failed:', err?.message || err);
+  } finally {
+    worker.running = false;
+  }
+}
+
+export function startMapsScraperWorker() {
+  if (globalThis[WORKER_KEY]?.started) return;
+  const worker = { started: true, running: false, timer: null };
+  globalThis[WORKER_KEY] = worker;
+
+  // A job left mid-run by a restart goes back in the queue and runs again from the start.
+  db._pool.query(
+    `UPDATE maps_scrape_jobs
+        SET status = 'pending', stage = 'queued', error = NULL, progress = '{}'::jsonb, started_at = NULL
+      WHERE status = 'working'`,
+  ).then((res) => {
+    if (res?.rowCount) console.log(`[maps-scraper] re-queued ${res.rowCount} interrupted job(s)`);
+  }).catch((err) => console.error('[maps-scraper] requeue failed:', err?.message || err));
+
+  worker.timer = setInterval(() => { tick().catch(() => {}); }, 2500);
+  if (worker.timer.unref) worker.timer.unref();
+  const soon = setTimeout(() => { tick().catch(() => {}); }, 1200);
+  if (soon.unref) soon.unref();
+  console.log('[maps-scraper] worker started');
+}
+
+export const __test__ = { failsPreFilter, computePercentForTest: null, intentScore };

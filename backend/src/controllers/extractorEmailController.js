@@ -1,5 +1,6 @@
 import { emailFinderStatus, startEmailFinder } from '../extractor/emailFinder.js';
 import { emailValidationStatus, startEmailValidation } from '../extractor/emailValidator.js';
+import { extractorOwnerScope } from '../utils/socialAccess.js';
 
 export const findEmails = async (req, res) => {
   const limit = req.body?.limit;
@@ -8,8 +9,9 @@ export const findEmails = async (req, res) => {
   return res.json(result);
 };
 
-export const emailStatus = async (_req, res) => {
-  return res.json(await emailFinderStatus());
+export const emailStatus = async (req, res) => {
+  const ownerScope = await extractorOwnerScope(req.user);
+  return res.json(await emailFinderStatus(ownerScope));
 };
 
 export const validateEmails = async (req, res) => {
@@ -17,6 +19,7 @@ export const validateEmails = async (req, res) => {
   return res.json(result);
 };
 
-export const emailValidationStatusController = async (_req, res) => {
-  return res.json(await emailValidationStatus());
+export const emailValidationStatusController = async (req, res) => {
+  const ownerScope = await extractorOwnerScope(req.user);
+  return res.json(await emailValidationStatus(ownerScope));
 };

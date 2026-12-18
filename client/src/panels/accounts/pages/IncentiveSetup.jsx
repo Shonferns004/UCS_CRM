@@ -1,19 +1,11 @@
 import { useState, useEffect, useCallback } from 'react';
 import { apiGet, apiPut, apiPost } from '../api/auth';
-import AkiBanner from '../../../components/AkiBanner';
+import {
+  Wallet, Calendar, Layers, CalendarDays, Trophy, Percent,
+  RotateCcw, Save, Trash2, Pencil, Plus, Check, X,
+} from 'lucide-react';
 
 const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-
-const DAY_STYLE = {
-  Sunday: { bg: '#FDF2E3', fg: '#B45309' },
-  Monday: { bg: '#E7F3EC', fg: '#1f6f3f' },
-  Tuesday: { bg: '#EAF1FB', fg: '#2563eb' },
-  Wednesday: { bg: '#F3E8F8', fg: '#7C3AED' },
-  Thursday: { bg: '#FEE2E2', fg: '#DC2626' },
-  Friday: { bg: '#ECFDF5', fg: '#059669' },
-  Saturday: { bg: '#F0F9FF', fg: '#0284C7' },
-};
-const ds = (day) => DAY_STYLE[day] || { bg: '#EEF1F5', fg: '#4B5563' };
 
 // Sundays earn no AKI from 1 Oct 2026 (backend/src/utils/sundayRules.js), so the
 // Sunday slab editor is hidden. The stored Sunday slabs are kept untouched —
@@ -21,17 +13,12 @@ const ds = (day) => DAY_STYLE[day] || { bg: '#EEF1F5', fg: '#4B5563' };
 const EDITABLE_DAYS = DAY_NAMES.filter((d) => d !== 'Sunday');
 
 const fmt = (n) => (n === Infinity ? '∞' : Number(n).toLocaleString('en-IN'));
-
-const Ic = ({ d, size = 14, ...rest }) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...rest}><path d={d} /></svg>
-);
-const IcPencil = () => <Ic d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" />;
-const IcTrash = () => <Ic d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M10 11v6M14 11v6" />;
-const IcCheck = () => <Ic d="M20 6 9 17l-5-5" />;
-const IcX = () => <Ic d="M18 6 6 18M6 6l12 12" />;
-const IcPlus = () => <Ic d="M12 5v14M5 12h14" />;
-const IcReset = () => <Ic d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />;
-const IcSave = () => <Ic d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" />;
+const pad2 = (n) => String(n).padStart(2, '0');
+const todayDateLabel = () => {
+  const d = new Date();
+  return d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'short', year: 'numeric' });
+};
+const rangeLabel = (r) => `₹${fmt(r.min)}${r.max === Infinity ? '+' : `–${fmt(r.max)}`}`;
 
 export default function IncentiveSetup() {
   const [slabs, setSlabs] = useState(null);
@@ -152,180 +139,233 @@ export default function IncentiveSetup() {
     }
   };
 
+  const todayDay = DAY_NAMES[new Date().getDay()];
+  const todaySlabs = (slabs && slabs[todayDay]) || [];
+  const todayTop = todaySlabs.reduce((best, r) => (Number(r.incentive) || 0) > Number(best?.incentive || -1) ? r : best, null);
+  const topShown = todayTop || (topIncentive() > 0 ? { incentive: topIncentive(), min: 0 } : null);
+  const overage = rules?.monthlyIncentivePercent != null ? `${rules.monthlyIncentivePercent}%` : '—';
+  const toneOf = (day) => (day === todayDay ? 'is-today' : (day === 'Tuesday' || day === 'Saturday') ? 'is-sky' : 'is-sage');
+
   return (
-    <div style={{ maxWidth: '100%' }}>
-      <style>{`
-        @keyframes icFade { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
-        .ic-card { animation: icFade .35s ease both; }
-        .ic-tag { display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--line); border-radius: 10px; padding: 6px 8px 6px 12px; font-size: 13px; font-weight: 600; background: #fff; }
-        .ic-btn { border: none; background: transparent; cursor: pointer; color: #9ca3af; padding: 4px 6px; border-radius: 6px; line-height: 1; display: inline-flex; align-items: center; }
-        .ic-btn:hover { background: #f3f4f6; color: #374151; }
-        .ic-input { padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line); font-size: 13px; font-weight: 600; width: 74px; box-sizing: border-box; }
-        .ic-input:focus { outline: none; border-color: var(--sage); box-shadow: 0 0 0 3px var(--sage-soft); }
-        .ic-day-head { display: inline-flex; align-items: center; gap: 8px; font-weight: 700; font-size: 13px; }
-      `}</style>
+    <div className="aki-page">
+      {toast && <div className="aki-toast">{toast}</div>}
+      {err && <div className="aki-err">{err}</div>}
 
-      {toast && (
-        <div style={{ marginBottom: 12, padding: '10px 14px', borderRadius: 8, background: '#B9EFCE', color: '#1B7A3D', fontSize: 13, fontWeight: 600 }}>{toast}</div>
-      )}
-      {err && (
-        <div style={{ marginBottom: 12, padding: '10px 14px', borderRadius: 8, background: '#FBDBD6', color: '#B3392B', fontSize: 13 }}>{err}</div>
-      )}
-
-      {/* Banner hero — Aaj Ka Incentive */}
-      <div style={{ marginBottom: 16 }}>
-        <AkiBanner slabs={slabs} />
-      </div>
-
-      {/* Stats */}
-      <div className="stats-grid" style={{ marginBottom: 18 }}>
-        {[
-          { label: 'Total AKI Slabs', value: totalSlabs().toLocaleString('en-IN'), color: '#5B6B4E', icon: <><path d="M7 21h10v-1H7zM8 3v18h8V3zM10 7h4" /></> },
-          { label: 'Days Configured', value: `${totalDays()} / 7`, color: '#16a34a', icon: <><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></> },
-          { label: 'Top Incentive', value: `₹${topIncentive().toLocaleString('en-IN')}`, color: '#e67e22', icon: <><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/></> },
-          { label: 'Monthly Overage %', value: `${rules?.monthlyIncentivePercent ?? '—'}%`, color: '#3b82f6', icon: <><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></> },
-        ].map((s, i) => (
-          <div key={i} className="stat-card">
-            <div className="stat-icon" style={{ background: s.color, color: '#fff' }}>
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">{s.icon}</svg>
-            </div>
-            <div className="stat-info">
-              <div className="stat-lbl">{s.label}</div>
-              <div className="stat-num" style={{ color: s.color }}>{s.value}</div>
+      {/* AKI Hero Card */}
+      <section className="aki-hero">
+        <div className="aki-hero-top">
+          <div className="aki-hero-left">
+            <span className="aki-hero-ico"><Wallet size={22} /></span>
+            <div>
+              <h2>Aaj Ka Incentive (AKI)</h2>
+              <div className="aki-hero-date">
+                <Calendar size={15} />
+                <span>Date : {todayDateLabel()}</span>
+              </div>
+              <div className="aki-ngo-chips">
+                {['BSCT', 'AFLF', 'MANN'].map((n) => <span key={n} className="aki-ngo-chip">{n}</span>)}
+              </div>
             </div>
           </div>
-        ))}
+          <div className="aki-hero-right">
+            <div className="aki-hero-badges">
+              <span className="aki-hero-badge is-primary">{todayDay} slabs</span>
+              <span className="aki-hero-badge">{totalSlabs()} total slabs</span>
+            </div>
+            <span className="aki-hero-topnote">
+              {topShown
+                ? <>Top incentive ₹{fmt(topShown.incentive)} at ₹{fmt(topShown.min)}+</>
+                : 'No incentive slabs configured yet'}
+            </span>
+          </div>
+        </div>
+
+        <div className="aki-ranges-grid">
+          {['BSCT', 'AFLF', 'MANN'].map((ngo) => (
+            <div key={ngo} className="aki-range-col">
+              <div className="aki-range-col-title">{ngo} · {todayDay} Ranges</div>
+              {todaySlabs.length === 0 ? (
+                <div className="aki-range-empty">No slabs configured for {todayDay}.</div>
+              ) : (
+                <div className="aki-range-list">
+                  {todaySlabs.map((r, i) => (
+                    <div key={i} className="aki-range-row">
+                      <span>{rangeLabel(r)}</span>
+                      <span className="aki-range-amt">₹{fmt(r.incentive)}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+
+        <div className="aki-hero-quote">“Har roz jeeto, har roz badho — aaj ka collection aaj hi kamaao!”</div>
+      </section>
+
+      {/* KPI Strip */}
+      <div className="aki-kpi-grid">
+        <div className="aki-kpi">
+          <span className="aki-kpi-ico is-variant"><Layers size={18} /></span>
+          <div>
+            <div className="aki-kpi-label">Total AKI Slabs</div>
+            <div className="aki-kpi-value">{totalSlabs().toLocaleString('en-IN')}</div>
+          </div>
+        </div>
+        <div className="aki-kpi">
+          <span className="aki-kpi-ico is-variant"><CalendarDays size={18} /></span>
+          <div>
+            <div className="aki-kpi-label">Days Configured</div>
+            <div className="aki-kpi-value is-primary">{totalDays()} / 7</div>
+          </div>
+        </div>
+        <div className="aki-kpi">
+          <span className="aki-kpi-ico is-amber"><Trophy size={18} /></span>
+          <div>
+            <div className="aki-kpi-label">Top Incentive</div>
+            <div className="aki-kpi-value is-secondary">₹{topIncentive().toLocaleString('en-IN')}</div>
+          </div>
+        </div>
+        <div className="aki-kpi">
+          <span className="aki-kpi-ico is-sky"><Percent size={18} /></span>
+          <div>
+            <div className="aki-kpi-label">Monthly Overage %</div>
+            <div className="aki-kpi-value is-tertiary">{overage}</div>
+          </div>
+        </div>
       </div>
 
       {loading ? (
-        <div className="empty" style={{ padding: 48, color: 'var(--ink-soft)', fontSize: 13 }}>Loading incentive configuration…</div>
+        <div className="aki-panel">
+          <div className="aki-loading">
+            {[0, 1, 2].map((i) => <div key={i} className="si-shimmer" style={{ height: 220, borderRadius: 12 }} />)}
+          </div>
+        </div>
       ) : (
         <>
-          {/* Daily AKI slabs */}
-          <div className="card ic-card" style={{ marginBottom: 16 }}>
-            <div className="card-head">
-              <h3 style={{ margin: 0, fontSize: 14, color: 'var(--ink)' }}>Daily AKI Slabs</h3>
-              <span style={{ fontSize: 12, color: 'var(--ink-soft)' }}>Set collection amount slabs → incentive per day · the last slab's max as ∞ is the top bracket</span>
+          {/* Daily AKI Slabs */}
+          <div className="aki-daily">
+            <div className="aki-daily-head">
+              <h3>Daily AKI Slabs</h3>
+              <p>Set collection amount slabs → incentive per day · the last slab's max as ∞ is the top bracket</p>
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: 12 }}>
-              {EDITABLE_DAYS.map(day => {
-                const list = slabs[day] || [];
-                const st = ds(day);
+
+            <div className="aki-days-grid">
+              {EDITABLE_DAYS.map((day) => {
+                const list = (slabs && slabs[day]) || [];
                 const nv = newVal[day] || { min: '', max: '', incentive: '' };
                 const rTopMax = list.some(r => r.max === Infinity);
+                const tone = toneOf(day);
+                const isToday = day === todayDay;
                 return (
-                  <div key={day} style={{ border: '1px solid var(--line)', borderRadius: 12, overflow: 'hidden', background: '#fff' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 12px', background: st.bg, borderBottom: '1px solid var(--line)' }}>
-                      <div className="ic-day-head" style={{ color: st.fg }}>
-                        <span style={{ width: 9, height: 9, borderRadius: '50%', background: st.fg, display: 'inline-block' }} />
-                        <span style={{ fontSize: 13 }}>{day}</span>
+                  <div key={day} className={`aki-day ${tone}${isToday ? ' is-today-card' : ''}`}>
+                    <div className="aki-day-head">
+                      <div className="aki-day-name">
+                        <span className="aki-day-dot" />
+                        <span>{day}{isToday ? ' · Today' : ''}</span>
                       </div>
-                      <span className="pill" style={{ background: '#fff', color: st.fg, fontWeight: 700, padding: '2px 8px', fontSize: 11 }}>{list.length} slabs</span>
+                      <span className="aki-day-count">{list.length} slabs</span>
                     </div>
 
-                    <div style={{ padding: 10 }}>
-                      {/* Header row */}
-                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 58px', gap: 6, padding: '0 2px 6px', fontSize: 10, fontWeight: 700, color: 'var(--ink-soft)', textTransform: 'uppercase', letterSpacing: '.4px' }}>
+                    <div className="aki-day-body">
+                      <div className="aki-slab-head">
                         <span>Min (₹)</span>
                         <span>Max (₹)</span>
                         <span>Incentive</span>
-                        <span style={{ textAlign: 'right' }}>Act</span>
+                        <span className="is-right">Act</span>
                       </div>
 
-                      {/* Slab rows */}
-                      {list.length === 0 && (
-                        <div style={{ padding: '14px 0', textAlign: 'center', fontSize: 12, color: 'var(--ink-soft)' }}>No slabs yet — add one below.</div>
-                      )}
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                      {list.length === 0 && <div className="aki-empty">No slabs yet — add one below.</div>}
+
+                      <div className="aki-slab-list">
                         {list.map((r, index) => (
                           editing?.day === day && editing?.index === index ? (
-                            <div key={index} style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 58px', gap: 6, alignItems: 'center', padding: '6px 8px', background: '#F3FBF6', border: '1px solid var(--sage)', borderRadius: 8 }}>
-                              <input className="ic-input" style={{ width: '100%' }} value={editVal.min} onChange={e => setInput('min', e.target.value)} placeholder="e.g. 3750" />
-                              <input className="ic-input" style={{ width: '100%' }} value={editVal.max} onChange={e => setInput('max', e.target.value)} placeholder="e.g. 6999" />
-                              <input className="ic-input" style={{ width: '100%' }} value={editVal.incentive} onChange={e => setInput('incentive', e.target.value)} placeholder="e.g. 200" />
-                              <div style={{ display: 'flex', gap: 2, justifyContent: 'flex-end' }}>
-                                <button className="ic-btn" onClick={saveEdit} title="Save" style={{ color: '#1B7A3D', background: '#B9EFCE' }}><IcCheck size={14} /></button>
-                                <button className="ic-btn" onClick={() => setEditing(null)} title="Cancel" style={{ background: '#FBDBD6', color: '#B3392B' }}><IcX size={14} /></button>
-                              </div>
+                            <div key={index} className="aki-slab-row is-editing">
+                              <input className="aki-input" value={editVal.min} onChange={e => setInput('min', e.target.value)} placeholder="Min" />
+                              <input className="aki-input" value={editVal.max} onChange={e => setInput('max', e.target.value)} placeholder="Max" />
+                              <input className="aki-input" value={editVal.incentive} onChange={e => setInput('incentive', e.target.value)} placeholder="Incentive" />
+                              <span className="aki-slab-act">
+                                <button type="button" className="aki-icon-btn is-save" onClick={saveEdit} title="Save"><Check size={14} /></button>
+                                <button type="button" className="aki-icon-btn is-danger" onClick={() => setEditing(null)} title="Cancel"><X size={14} /></button>
+                              </span>
                             </div>
                           ) : (
-                            <div key={index} style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 58px', gap: 6, alignItems: 'center', padding: '6px 8px', background: '#f9fafb', border: '1px solid var(--line)', borderRadius: 8 }}>
-                              <span style={{ fontWeight: 600, fontSize: 13 }}>₹{fmt(r.min)}</span>
-                              <span style={{ fontWeight: 600, fontSize: 13 }}>{r.max === Infinity ? '∞' : `₹${fmt(r.max)}`}</span>
-                              <span className="pill" style={{ background: st.bg, color: st.fg, fontWeight: 700, padding: '2px 8px', justifySelf: 'start' }}>₹{Number(r.incentive).toLocaleString('en-IN')}</span>
-                              <div style={{ display: 'flex', gap: 2, justifyContent: 'flex-end' }}>
-                                <button className="ic-btn" onClick={() => startEdit(day, index, r)} title="Edit slab"><IcPencil size={14} /></button>
-                                <button className="ic-btn" onClick={() => removeSlab(day, index)} title="Remove slab" style={{ color: '#dc2626' }}><IcTrash size={14} /></button>
-                              </div>
+                            <div key={index} className="aki-slab-row">
+                              <span className="aki-slab-min">₹{fmt(r.min)}</span>
+                              <span className="aki-slab-max">{r.max === Infinity ? '∞' : `₹${fmt(r.max)}`}</span>
+                              <span><span className="aki-slab-badge">₹{Number(r.incentive).toLocaleString('en-IN')}</span></span>
+                              <span className="aki-slab-act">
+                                <button type="button" className="aki-icon-btn" onClick={() => startEdit(day, index, r)} title="Edit slab"><Pencil size={13} /></button>
+                                <button type="button" className="aki-icon-btn is-danger" onClick={() => removeSlab(day, index)} title="Remove slab"><Trash2 size={13} /></button>
+                              </span>
                             </div>
                           )
                         ))}
                       </div>
+                    </div>
 
-                      {/* Add form */}
-                      <div style={{ marginTop: 10, paddingTop: 10, borderTop: '1px dashed var(--line)' }}>
-                        <div style={{ fontSize: 10, fontWeight: 700, color: 'var(--ink-soft)', textTransform: 'uppercase', letterSpacing: '.4px', marginBottom: 6 }}>Add slab</div>
-                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 6, marginBottom: 8 }}>
-                          <input type="number" className="ic-input" style={{ width: '100%' }} value={nv.min} placeholder="Min" onChange={e => setNewVal(prev => ({ ...prev, [day]: { ...prev[day], min: e.target.value } }))} />
-                          <input type="number" className="ic-input" style={{ width: '100%' }} value={nv.max} placeholder={rTopMax ? 'Max' : '∞ (top)'} onChange={e => setNewVal(prev => ({ ...prev, [day]: { ...prev[day], max: e.target.value } }))} />
-                          <input type="number" className="ic-input" style={{ width: '100%' }} value={nv.incentive} placeholder="Incentive" onChange={e => setNewVal(prev => ({ ...prev, [day]: { ...prev[day], incentive: e.target.value } }))} />
-                        </div>
-                        <button className="btn btn-primary btn-sm" onClick={() => addSlab(day)} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 5, width: '100%' }}>
-                          <IcPlus size={14} /> Add slab
-                        </button>
+                    <div className="aki-day-add">
+                      <div className="aki-add-grid">
+                        <input className="aki-add-input" value={nv.min} placeholder="Min"
+                          onChange={e => setNewVal(prev => ({ ...prev, [day]: { ...prev[day], min: e.target.value } }))} />
+                        <input className="aki-add-input" value={nv.max} placeholder={rTopMax ? 'Max' : '∞ (top)'}
+                          onChange={e => setNewVal(prev => ({ ...prev, [day]: { ...prev[day], max: e.target.value } }))} />
+                        <input className="aki-add-input" value={nv.incentive} placeholder="Incentive"
+                          onChange={e => setNewVal(prev => ({ ...prev, [day]: { ...prev[day], incentive: e.target.value } }))} />
                       </div>
+                      <button type="button" className="aki-add-btn" onClick={() => addSlab(day)}>
+                        <Plus size={14} /> <span>Add slab</span>
+                      </button>
                     </div>
                   </div>
                 );
               })}
             </div>
-            <div style={{ marginTop: 12, padding: '10px 14px', border: '1px dashed #B45309', borderRadius: 10, background: '#FDF2E3', fontSize: 12, color: '#92400e' }}>
-              <strong>Sunday slabs are locked.</strong> From 1 October 2026 a Sunday earns no AKI at all (coming in on a Sunday is voluntary). Any Sunday slabs saved earlier still apply to months before that date.
+
+            <div className="aki-sunday-note">
+              <strong>Sunday slabs are locked.</strong>{' '}
+              From 1 October 2026 a Sunday earns no AKI at all (coming in on a Sunday is voluntary). Any Sunday slabs saved earlier still apply to months before that date.
             </div>
           </div>
 
-          {/* Incentive rules — view only (logic is not dynamic) */}
-          <div className="card ic-card" style={{ marginBottom: 16 }}>
-            <div className="card-head">
-              <h3 style={{ margin: 0, fontSize: 14, color: 'var(--ink)' }}>Incentive Rules</h3>
-              <span style={{ fontSize: 12, color: 'var(--ink-soft)' }}>Fixed calculation rules · shown for reference, not editable</span>
+          {/* Incentive Rules */}
+          <section className="aki-rules">
+            <div className="aki-rules-head">
+              <h3>Incentive Rules</h3>
+              <p>Fixed calculation rules · shown for reference, not editable</p>
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 14, padding: '6px 0' }}>
+
+            <div className="aki-rules-grid">
               {[
-                { label: 'Monthly incentive over target', value: '10%' },
-                { label: 'AKI payout (existing member)', value: '50%' },
-                { label: 'AKI payout (new joiner)', value: '100%' },
-                { label: 'New-joiner cutoff', value: '3 months' },
+                { label: 'Monthly Incentive Over Target', value: overage },
+                { label: 'AKI Payout (Existing Member)', value: '50%' },
+                { label: 'AKI Payout (New Joiner)', value: '100%' },
+                { label: 'New-Joiner Cutoff', value: '3 months' },
               ].map(rule => (
-                <div key={rule.label} style={{ border: '1px solid var(--line)', borderRadius: 10, padding: '10px 12px', background: '#f9fafb' }}>
-                  <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--ink-soft)', textTransform: 'uppercase', letterSpacing: '.3px' }}>{rule.label}</div>
-                  <div style={{ fontSize: 20, fontWeight: 800, color: '#5B6B4E', marginTop: 4 }}>{rule.value}</div>
+                <div key={rule.label} className="aki-rule-tile">
+                  <div className="aki-rule-label">{rule.label}</div>
+                  <div className="aki-rule-value">{rule.value}</div>
                 </div>
               ))}
             </div>
-            <div style={{ marginTop: 14, paddingTop: 14, borderTop: '1px solid var(--line)' }}>
-              <span className="ic-rlbl" style={{ display: 'block', marginBottom: 8 }}>Auto monthly target multipliers (× salary by months employed)</span>
-              <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+
+            <div className="aki-rules-foot">
+              <div className="aki-multipliers">
+                <span className="aki-multipliers-label">Auto monthly target multipliers:</span>
                 {[1, 2.5, 3].map((m, i) => (
-                  <span key={i} className="pill" style={{ background: '#E7F3EC', color: '#1f6f3f', fontWeight: 700, padding: '5px 12px', fontSize: 13 }}>
-                    {m}× <span style={{ fontWeight: 500, fontSize: 11, color: '#4B5563' }}>mo {i + 1}</span>
-                  </span>
+                  <span key={i} className="aki-mult-pill">{m}× mo {i + 1}</span>
                 ))}
               </div>
+              <div className="aki-rules-actions">
+                <button type="button" className="aki-btn-outline" onClick={resetAll} disabled={saving}>
+                  <RotateCcw size={15} /> <span>Reset to defaults</span>
+                </button>
+                <button type="button" className="aki-btn-primary" onClick={saveAll} disabled={saving}>
+                  <Save size={16} /> <span>{saving ? 'Saving…' : 'Save changes'}</span>
+                </button>
+              </div>
             </div>
-          </div>
-
-          {/* Footer actions */}
-          <div className="card ic-card" style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-            <button className="btn btn-sm" onClick={resetAll} disabled={saving} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              <IcReset size={14} /> Reset to defaults
-            </button>
-            <div style={{ flex: 1 }} />
-            <span style={{ fontSize: 13, color: 'var(--ink-soft)' }}>{totalSlabs()} slabs · 10% overage rule</span>
-            <button className="btn btn-primary" onClick={saveAll} disabled={saving} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-              <IcSave size={14} /> {saving ? 'Saving…' : 'Save changes'}
-            </button>
-          </div>
+          </section>
         </>
       )}
     </div>

@@ -1,6 +1,7 @@
 import jwt from 'jsonwebtoken';
 import dotenv from 'dotenv';
 import db from '../config/db.js';
+import { canManageAccounts } from '../utils/socialAccess.js';
 
 dotenv.config();
 
@@ -105,6 +106,14 @@ export const authenticate = (req, res, next) => {
 // team and super admins are not affected by the flag either way.
 export const requireWhatsAppAdmin = async (req, res, next) => {
   const role = normalizeRole(req.user?.role);
+
+  // Social/Digital team members may only manage WhatsApp accounts when they
+  // carry the Digital Head flag; everyone else in that team is a restricted
+  // member who can only use assigned accounts.
+  if (role === 'social' || role === 'digital') {
+    if (await canManageAccounts(req.user)) return next();
+    return res.status(403).json({ message: 'Only the Digital Head can manage WhatsApp accounts' });
+  }
 
   // Existing staff paths (accounts / super_admin / master) are unchanged.
   if (WA_STAFF_ROLES.has(role)) return next();

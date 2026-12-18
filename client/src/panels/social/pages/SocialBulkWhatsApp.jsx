@@ -69,6 +69,8 @@ export default function SocialBulkWhatsApp() {
   const [extractorLoading, setExtractorLoading] = useState(false)
   const [folders, setFolders] = useState([])
   const [folderId, setFolderId] = useState('')
+  const [subcategories, setSubcategories] = useState([])
+  const [subcategory, setSubcategory] = useState('')
 
   const [templates, setTemplates] = useState([])
   const [selectedTemplate, setSelectedTemplate] = useState('')
@@ -95,6 +97,9 @@ export default function SocialBulkWhatsApp() {
   })
   const pollTimer = useRef(null)
   const campaignIdRef = useRef(null)
+  const selectedTemplateRef = useRef(selectedTemplate)
+
+  useEffect(() => { selectedTemplateRef.current = selectedTemplate }, [selectedTemplate])
 
   const hideFailedBannerFor = useCallback((accountId, count) => {
     if (!accountId) return
@@ -269,21 +274,54 @@ export default function SocialBulkWhatsApp() {
   }, [])
 
   useEffect(() => {
+    if (mode !== 'extractor') {
+      setSubcategories([])
+      setSubcategory('')
+      return undefined
+    }
+    let cancelled = false
+    const qs = folderId ? `?folderId=${encodeURIComponent(folderId)}` : ''
+    apiGet(`/accounts/extractor/subcategories${qs}`)
+      .then((data) => {
+        if (!cancelled) setSubcategories(Array.isArray(data?.subcategories) ? data.subcategories : [])
+      })
+      .catch(() => { if (!cancelled) setSubcategories([]) })
+    return () => { cancelled = true }
+  }, [mode, folderId])
+
+  useEffect(() => {
     if (selectedAccountId) loadDeliveryStatuses(selectedAccountId)
   }, [selectedAccountId])
 
   useEffect(() => {
-    if (!selectedAccountId) return
-    const acc = accounts.find((a) => a.id === selectedAccountId)
-    if (acc) {
-      if (acc.template_name) setSelectedTemplate(acc.template_name)
-      if (acc.template_language) setTemplateLang(acc.template_language)
-    }
+    if (!selectedAccountId) return undefined
+    let cancelled = false
+    const acc = accounts.find((a) => String(a.id) === String(selectedAccountId))
     apiGet(`/whatsapp/templates?accountId=${selectedAccountId}`).then((data) => {
+      if (cancelled) return
       const list = Array.isArray(data) ? data : []
       setTemplates(list)
-      if (!selectedTemplate && list.length) setSelectedTemplate(list[0].name)
-    }).catch(() => {})
+      const current = selectedTemplateRef.current
+      const keepCurrent = current && list.some((t) => t.name === current)
+      if (!keepCurrent) {
+        const preferred = (acc?.template_name && list.find((t) => t.name === acc.template_name))
+          || list[0]
+          || null
+        const nextName = preferred?.name || acc?.template_name || ''
+        if (nextName !== current) setSelectedTemplate(nextName)
+        const nextLang = preferred?.language || acc?.template_language
+        if (nextLang) setTemplateLang(nextLang)
+      } else if (acc?.template_language && !templateLang) {
+        setTemplateLang(acc.template_language)
+      }
+    }).catch(() => {
+      if (cancelled) return
+      setTemplates([])
+      if (acc?.template_name && !selectedTemplateRef.current) setSelectedTemplate(acc.template_name)
+      if (acc?.template_language && !templateLang) setTemplateLang(acc.template_language)
+    })
+    return () => { cancelled = true }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedAccountId, accounts])
 
   useEffect(() => {
@@ -304,7 +342,7 @@ export default function SocialBulkWhatsApp() {
     const timer = setTimeout(() => { void loadExtractorLeads() }, 350)
     return () => clearTimeout(timer)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mode, extractorUsage, extractorSort, extractorSearch, folderId])
+  }, [mode, extractorUsage, extractorSort, extractorSearch, folderId, subcategory])
 
   const loadStations = async (ngoId) => {
     setLoadingStations(true)
@@ -384,6 +422,7 @@ export default function SocialBulkWhatsApp() {
       const params = new URLSearchParams()
       if (extractorSearch.trim()) params.set('q', extractorSearch.trim())
       if (folderId) params.set('folderId', folderId)
+      if (subcategory) params.set('subcategory', subcategory)
       params.set('onlyUnused', extractorUsage === 'unused' ? 'true' : 'false')
       params.set('usage', extractorUsage)
       params.set('sort', extractorSort)
@@ -480,6 +519,12 @@ export default function SocialBulkWhatsApp() {
       ngoId: r.ngoId || null,
       retryFailed: Boolean(r.retryFailed),
     }))
+    // Manual sources (sheet upload / station donors / loaded failures) are
+    // deliberate operator sends, so they should not be blocked just because a
+    // number was messaged in an earlier campaign. Extractor leads still keep
+    // the global unused-only rule.
+    const allowResend = validRecipients.length > 0 && validRecipients.every((r) =>
+      r.retryFailed || r.source === 'sheet' || r.source === 'station' || r.source === 'failed')
     try {
       const campaign = await apiPost('/whatsapp/campaigns', {
         name: `Bulk - ${accounts.find((a) => String(a.id) === String(selectedAccountId))?.name || 'WhatsApp'} - ${new Date().toISOString().slice(0, 10)}`,
@@ -488,6 +533,7 @@ export default function SocialBulkWhatsApp() {
         templateLang,
         headerImageUrl,
         headerFormat,
+        allowResend,
         recipients: queuedRecipients,
       })
       if (!campaign?.id) throw new Error(campaign?.message || 'Could not start the campaign')
@@ -616,15 +662,34 @@ export default function SocialBulkWhatsApp() {
               </select>
             </label>
             {mode === 'extractor' ? (
-              <label className="bulk-field">
-                <span>FOLDER</span>
-                <select className="bulk-input bulk-select" value={folderId} onChange={(e) => setFolderId(e.target.value)}>
-                  <option value="">All folders</option>
-                  {folders.map((f) => (
-                    <option key={f.id} value={f.id}>{f.name}</option>
-                  ))}
-                </select>
-              </label>
+              <>
+                <label className="bulk-field">
+                  <span>FOLDER</span>
+                  <select
+                    className="bulk-input bulk-select"
+                    value={folderId}
+                    onChange={(e) => { setFolderId(e.target.value); setSubcategory('') }}
+                  >
+                    <option value="">All folders</option>
+                    {folders.map((f) => (
+                      <option key={f.id} value={f.id}>{f.name}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="bulk-field">
+                  <span>SUBCATEGORY</span>
+                  <select
+                    className="bulk-input bulk-select"
+                    value={subcategory}
+                    onChange={(e) => setSubcategory(e.target.value)}
+                  >
+                    <option value="">All subcategories</option>
+                    {subcategories.map((s) => (
+                      <option key={s.name} value={s.name}>{s.name} ({s.count})</option>
+                    ))}
+                  </select>
+                </label>
+              </>
             ) : (
               <label className="bulk-field">
                 <span>SEARCH RECIPIENTS</span>
@@ -740,7 +805,7 @@ export default function SocialBulkWhatsApp() {
 
           <div className="bulk-email-list-head">
             <span>
-              {filteredRecipients.length}{recipientStatusFilter === 'all' ? ` of ${recipients.length}` : ''} recipient{filteredRecipients.length === 1 ? '' : 's'} · {validRecipients.length.toLocaleString('en-IN')} valid{selectedFolder ? ` · ${selectedFolder.name}` : ''}
+              {filteredRecipients.length}{recipientStatusFilter === 'all' ? ` of ${recipients.length}` : ''} recipient{filteredRecipients.length === 1 ? '' : 's'} · {validRecipients.length.toLocaleString('en-IN')} valid{selectedFolder ? ` · ${selectedFolder.name}` : ''}{subcategory ? ` / ${subcategory}` : ''}
             </span>
             <div>
               <button
@@ -806,9 +871,18 @@ export default function SocialBulkWhatsApp() {
           </div>
           <div className="bulk-field">
             <span>TEMPLATE</span>
-            <select className="bulk-input bulk-select" value={selectedTemplate} onChange={(e) => setSelectedTemplate(e.target.value)}>
+            <select
+              className="bulk-input bulk-select"
+              value={selectedTemplate}
+              onChange={(e) => {
+                const name = e.target.value
+                setSelectedTemplate(name)
+                const tpl = templates.find((t) => t.name === name)
+                if (tpl?.language) setTemplateLang(tpl.language)
+              }}
+            >
               {templates.length === 0 && <option value={selectedTemplate}>{selectedTemplate || 'No templates loaded'}</option>}
-              {templates.map((t) => <option key={t.name} value={t.name}>{t.name}</option>)}
+              {templates.map((t) => <option key={`${t.name}-${t.language || 'en'}`} value={t.name}>{t.name}</option>)}
             </select>
           </div>
           <div className="bulk-wa-field-grid">

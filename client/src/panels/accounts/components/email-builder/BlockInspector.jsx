@@ -1,4 +1,5 @@
-import { SOCIAL_PLATFORMS } from './blocks';
+import { useEffect, useRef } from 'react';
+import { SOCIAL_PLATFORMS, richTextToHtml } from './blocks';
 
 function Field({ label, children, span }) {
   return (
@@ -30,22 +31,130 @@ function ColorField({ label, value, fallback, onChange }) {
   );
 }
 
-function TokenButtons({ onInsert }) {
+function RichTextArea({ value, onChange }) {
+  const ref = useRef(null);
+  const lastHtmlRef = useRef('');
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    if (String(value || '') === lastHtmlRef.current) return;
+    const nextHtml = richTextToHtml(value || '');
+    if (el.innerHTML !== nextHtml) el.innerHTML = nextHtml;
+    lastHtmlRef.current = String(value || '');
+  }, [value]);
+
+  const emit = () => {
+    const el = ref.current;
+    if (!el) return;
+    let html = el.innerHTML;
+    if (!el.textContent.trim() && !html.includes('<img') && !/<(br|div|p|li)\b/i.test(html)) html = '';
+    lastHtmlRef.current = html;
+    onChange(html);
+  };
+
+  const exec = (command, argument = null) => {
+    const el = ref.current;
+    if (!el) return;
+    el.focus();
+    document.execCommand(command, false, argument);
+    emit();
+  };
+
+  const addLink = () => {
+    const raw = window.prompt('Enter link URL (e.g. https://beingsevak.org)');
+    if (!raw) return;
+    const url = /^(https?:\/\/|mailto:|tel:)/i.test(raw.trim()) ? raw.trim() : `https://${raw.trim()}`;
+    exec('createLink', url);
+  };
+
+  const insertToken = (token) => {
+    const el = ref.current;
+    if (!el) return;
+    el.focus();
+    const selection = window.getSelection();
+    if (selection && selection.rangeCount > 0 && el.contains(selection.anchorNode)) {
+      const range = selection.getRangeAt(0);
+      range.deleteContents();
+      const node = document.createTextNode(token);
+      range.insertNode(node);
+      range.setStartAfter(node);
+      range.collapse(true);
+      selection.removeAllRanges();
+      selection.addRange(range);
+    } else {
+      el.innerHTML += token;
+    }
+    emit();
+  };
+
+  const onPaste = (event) => {
+    event.preventDefault();
+    const text = event.clipboardData?.getData('text/plain') || '';
+    document.execCommand('insertText', false, text);
+    emit();
+  };
+
+  const tools = [
+    ['Bold', <b>B</b>, () => exec('bold')],
+    ['Italic', <i>I</i>, () => exec('italic')],
+    ['Underline', <u>U</u>, () => exec('underline')],
+    ['Strikethrough', <s>S</s>, () => exec('strikeThrough')],
+  ];
+
   return (
-    <div className="eb-token-row">
-      <button type="button" className="eb-token-btn" onClick={() => onInsert('{{Name}}')}>+ Name</button>
-      <button type="button" className="eb-token-btn" onClick={() => onInsert('{{Email}}')}>+ Email</button>
+    <div className="eb-rich-editor">
+      <div className="eb-format-toolbar" role="toolbar" aria-label="Text formatting">
+        {tools.map(([title, icon, action]) => (
+          <button
+            key={title}
+            type="button"
+            className="eb-format-btn"
+            title={title}
+            aria-label={title}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={action}
+          >
+            {icon}
+          </button>
+        ))}
+        <span className="eb-format-sep" aria-hidden="true" />
+        <button type="button" className="eb-format-btn is-wide" title="Bullet list" onMouseDown={(e) => e.preventDefault()} onClick={() => exec('insertUnorderedList')}>• List</button>
+        <button type="button" className="eb-format-btn is-wide" title="Numbered list" onMouseDown={(e) => e.preventDefault()} onClick={() => exec('insertOrderedList')}>1. List</button>
+        <button type="button" className="eb-format-btn is-wide" title="Insert link" onMouseDown={(e) => e.preventDefault()} onClick={addLink}>Link</button>
+        <button type="button" className="eb-format-btn is-wide" title="Clear formatting" onMouseDown={(e) => e.preventDefault()} onClick={() => { exec('removeFormat'); exec('unlink'); }}>Clear</button>
+      </div>
+      <div
+        ref={ref}
+        className="eb-rich-surface"
+        contentEditable
+        suppressContentEditableWarning
+        role="textbox"
+        aria-multiline="true"
+        aria-label="Block text"
+        data-placeholder="Write your text here..."
+        onInput={emit}
+        onBlur={emit}
+        onPaste={onPaste}
+      />
+      <div className="eb-token-row">
+        <button type="button" className="eb-token-btn" onMouseDown={(e) => e.preventDefault()} onClick={() => insertToken('{{Name}}')}>+ Name</button>
+        <button type="button" className="eb-token-btn" onMouseDown={(e) => e.preventDefault()} onClick={() => insertToken('{{Email}}')}>+ Email</button>
+      </div>
     </div>
   );
 }
 
 function ImageField({ label, value, alt, onSrcChange, onUpload, uploading }) {
+  const isLogo = /logo/i.test(String(label || ''));
+  const isEmbedded = /^data:image\//i.test(String(value || ''));
+  const urlValue = isEmbedded ? '' : (value || '');
   return (
     <Field label={label}>
       <div className="eb-image-picker">
         {value ? <img src={value} alt="" /> : null}
-        <label className="be-btn-small" style={{ cursor: uploading ? 'wait' : 'pointer', display: 'inline-flex', alignItems: 'center' }}>
-          {uploading ? 'Uploading...' : value ? 'Replace' : 'Upload'}
+        <label className="be-btn-small eb-upload-btn" style={{ cursor: uploading ? 'wait' : 'pointer', display: 'inline-flex', alignItems: 'center' }}>
+          {uploading ? 'Uploading...' : value ? (isLogo ? 'Replace logo' : 'Replace') : (isLogo ? 'Upload logo' : 'Upload')}
           <input
             type="file"
             accept="image/png,image/jpeg,image/webp,image/gif"
@@ -62,9 +171,9 @@ function ImageField({ label, value, alt, onSrcChange, onUpload, uploading }) {
       </div>
       <input
         className="be-input"
-        value={value || ''}
+        value={urlValue}
         onChange={(e) => onSrcChange(e.target.value)}
-        placeholder="https://... or upload above"
+        placeholder={isEmbedded ? 'Embedded image — visible everywhere (upload or paste URL to replace)' : 'https://... or upload above'}
         aria-label={alt || label}
       />
     </Field>
@@ -78,10 +187,9 @@ export default function BlockInspector({ block, onChange, onUpload, uploading })
 
   const patch = (value) => onChange({ ...block, ...value });
 
-  const textWithTokens = (field, label = 'Text', rows = 5) => (
+  const textWithTokens = (field, label = 'Text') => (
     <Field label={label}>
-      <textarea className="be-textarea" rows={rows} value={block[field] || ''} onChange={(e) => patch({ [field]: e.target.value })} />
-      <TokenButtons onInsert={(token) => patch({ [field]: `${block[field] || ''}${token}` })} />
+      <RichTextArea value={block[field] || ''} onChange={(next) => patch({ [field]: next })} />
     </Field>
   );
 
@@ -134,7 +242,7 @@ export default function BlockInspector({ block, onChange, onUpload, uploading })
     case 'heading':
       return (
         <>
-          {textWithTokens('text', 'Heading', 2)}
+          {textWithTokens('text', 'Heading')}
           <div className="eb-inspector-row">
             <Field label="Align">
               <AlignSelect value={block.align} onChange={(align) => patch({ align })} />
@@ -150,7 +258,7 @@ export default function BlockInspector({ block, onChange, onUpload, uploading })
     case 'text':
       return (
         <>
-          {textWithTokens('text', 'Text', 7)}
+          {textWithTokens('text', 'Text')}
           <div className="eb-inspector-row">
             <Field label="Align">
               <AlignSelect value={block.align} onChange={(align) => patch({ align })} />
@@ -194,8 +302,8 @@ export default function BlockInspector({ block, onChange, onUpload, uploading })
           <Field label="Alt text">
             <input className="be-input" value={block.alt || ''} onChange={(e) => patch({ alt: e.target.value })} />
           </Field>
-          {textWithTokens('heading', 'Heading', 2)}
-          {textWithTokens('text', 'Text', 5)}
+          {textWithTokens('heading', 'Heading')}
+          {textWithTokens('text', 'Text')}
           <div className="eb-inspector-row">
             <Field label="Image position">
               <select className="be-select" value={block.imagePosition || 'left'} onChange={(e) => patch({ imagePosition: e.target.value })}>
@@ -274,6 +382,20 @@ export default function BlockInspector({ block, onChange, onUpload, uploading })
             <input type="checkbox" checked={block.fullWidth === true} onChange={(e) => patch({ fullWidth: e.target.checked })} />
             <span style={{ margin: 0, textTransform: 'none', letterSpacing: 0, fontSize: 12 }}>Full width button</span>
           </label>
+          <label className="eb-inspector-field" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <input
+              type="checkbox"
+              checked={block.sideBySide === true}
+              onChange={(e) => patch({ sideBySide: e.target.checked })}
+              disabled={block.fullWidth === true}
+            />
+            <span style={{ margin: 0, textTransform: 'none', letterSpacing: 0, fontSize: 12 }}>
+              Side by side with next button
+            </span>
+          </label>
+          {block.sideBySide === true && (
+            <div className="eb-inspector-hint">Place the next button block right below this one — they will render on the same row.</div>
+          )}
         </>
       );
 

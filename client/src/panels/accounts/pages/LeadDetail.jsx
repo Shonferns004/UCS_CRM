@@ -124,7 +124,12 @@ export default function LeadDetail({ logId, onBack, onAfterAction, variant = 'pa
   const [donorChoices, setDonorChoices] = useState({ names: [], pans: [], addresses: [], profiles: [] });
   const [choicesLoading, setChoicesLoading] = useState(false);
 
+  // Only Being Sevak (BSCT) leads auto-fill Email / PAN / Address from saved
+  // donor data. AFLF and MANN leads start blank and must be filled manually.
+  const isBsctLead = resolveNgo(lead?.donor_project)?.code === 'bsct';
+
   const fetchAddressSuggestions = useCallback(async (typed, leadName, leadMobile) => {
+    if (!isBsctLead) { setAddrSuggestions([]); setShowAddrSuggestions(false); return; }
     try {
       const params = new URLSearchParams();
       if (typed && typed.trim().length >= 2) params.set('q', typed.trim());
@@ -135,11 +140,12 @@ export default function LeadDetail({ logId, onBack, onAfterAction, variant = 'pa
       setAddrSuggestions(data || []);
       setShowAddrSuggestions(data?.length > 0);
     } catch { setAddrSuggestions([]); }
-  }, []);
+  }, [isBsctLead]);
 
   const handleAddressChange = (value) => {
     setField('donor_address', value);
     if (addrSuggestTimer.current) clearTimeout(addrSuggestTimer.current);
+    if (!isBsctLead) { setAddrSuggestions([]); setShowAddrSuggestions(false); return; }
     addrSuggestTimer.current = setTimeout(() => fetchAddressSuggestions(value, form.donor_name, form.donor_mobile), 300);
   };
 
@@ -150,6 +156,7 @@ export default function LeadDetail({ logId, onBack, onAfterAction, variant = 'pa
   };
 
   const handleAddressFocus = () => {
+    if (!isBsctLead) return;
     if (addrSuggestions.length === 0) fetchAddressSuggestions(form.donor_address, form.donor_name, form.donor_mobile);
   };
 
@@ -184,7 +191,14 @@ export default function LeadDetail({ logId, onBack, onAfterAction, variant = 'pa
       .then(ll => {
         if (ll && !hasInitRef.current) {
           const {date,time} = parseDatetime(ll.transaction_datetime);
-          setForm({ donor_name:ll.donor_name||'',donor_mobile:ll.donor_mobile||'',donor_city:ll.donor_city||'', donor_email:ll.donor_email||'',donor_address:ll.donor_address||'',donor_pan:ll.donor_pan||ll.pan_number||'', donor_dob:ll.donor_dob?new Date(ll.donor_dob):null, upi_transaction_id:ll.upi_transaction_id||'',transaction_date:date,transaction_time:time, payment_from:ll.payment_from||'',payment_mode:ll.payment_mode||'UPI' });
+          const bsctLead = resolveNgo(ll.donor_project)?.code === 'bsct';
+          setForm({
+            donor_name:ll.donor_name||'',donor_mobile:ll.donor_mobile||'',donor_city:ll.donor_city||'',
+            donor_email: bsctLead ? (ll.donor_email||'') : '',
+            donor_address: bsctLead ? (ll.donor_address||'') : '',
+            donor_pan: bsctLead ? (ll.donor_pan||ll.pan_number||'') : '',
+            donor_dob:ll.donor_dob?new Date(ll.donor_dob):null, upi_transaction_id:ll.upi_transaction_id||'',transaction_date:date,transaction_time:time, payment_from:ll.payment_from||'',payment_mode:ll.payment_mode||'UPI'
+          });
           hasInitRef.current = true;
         }
       }).catch(()=>{})
@@ -225,7 +239,7 @@ export default function LeadDetail({ logId, onBack, onAfterAction, variant = 'pa
   const setField = (key,val) => setForm(prev=>({...prev,[key]:val}));
 
   useEffect(()=>{
-    if(!lead?.donor_mobile || lead?.accounts_status !== 'pending') return;
+    if(!isBsctLead || !lead?.donor_mobile || lead?.accounts_status !== 'pending') return;
     let cancelled = false;
     apiGet('/accounts/receipts/by-mobile?mobile=' + encodeURIComponent(lead.donor_mobile))
       .then(data => {
@@ -239,9 +253,14 @@ export default function LeadDetail({ logId, onBack, onAfterAction, variant = 'pa
       })
       .catch(()=>{});
     return ()=>{ cancelled = true; };
-  },[lead?.log_id, lead?.donor_mobile, lead?.accounts_status]);
+  },[lead?.log_id, lead?.donor_mobile, lead?.accounts_status, isBsctLead]);
 
   useEffect(() => {
+    if (!isBsctLead) {
+      setDonorChoices({ names: [], pans: [], addresses: [], profiles: [] });
+      setChoicesLoading(false);
+      return;
+    }
     const raw = String(lead?.donor_mobile || '').replace(/\D/g, '');
     const mobile = raw.length > 10 ? raw.slice(-10) : raw;
     if (!mobile || mobile.length < 10) {
@@ -306,7 +325,7 @@ export default function LeadDetail({ logId, onBack, onAfterAction, variant = 'pa
       })
       .finally(() => { if (!cancelled) setChoicesLoading(false); });
     return () => { cancelled = true; };
-  }, [lead?.log_id, lead?.donor_mobile, lead?.accounts_status]);
+  }, [lead?.log_id, lead?.donor_mobile, lead?.accounts_status, isBsctLead]);
 
   const applyDonorName = (value) => {
     setForm(prev => ({ ...prev, donor_name: value, donor_receipt_name: value }));
@@ -571,7 +590,7 @@ export default function LeadDetail({ logId, onBack, onAfterAction, variant = 'pa
               <h3 style={{margin:0,fontSize:14,fontWeight:700,color:'var(--ink)'}}>Donor Information</h3>
             </div>
             <div style={{padding:'18px'}}>
-              {isPending && (donorChoices.names.length > 1 || donorChoices.pans.length > 1 || donorChoices.addresses.length > 1) && (
+              {isPending && isBsctLead && (donorChoices.names.length > 1 || donorChoices.pans.length > 1 || donorChoices.addresses.length > 1) && (
                 <div style={{ marginBottom: 16, border: '1px solid #fde68a', background: '#fffbeb', borderRadius: 10, padding: '12px 14px' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
                     <div>

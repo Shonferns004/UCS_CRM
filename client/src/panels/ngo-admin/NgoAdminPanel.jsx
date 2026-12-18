@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, Suspense, lazy } from 'react'
 import { Routes, Route, NavLink, useNavigate, useLocation, Navigate } from 'react-router-dom'
-import { PanelLeftClose, PanelLeftOpen } from 'lucide-react'
+import { LogOut, LayoutDashboard, Building2, UsersRound, Ticket, MessagesSquare } from 'lucide-react'
 import { useUcs } from '../../store'
 import { themes, applyTheme } from '../hr/theme'
 import { usePolling } from './hooks/usePolling'
@@ -15,24 +15,23 @@ import { useMeeting, startMeeting, endMeeting } from '../../meetingStore'
 import { toast } from '../../components/Toast'
 import ToastContainer from '../../components/Toast'
 import ChatWorkspace from '../../components/chat/ChatWorkspace'
+import RouteSkeleton from './pages/RouteSkeleton'
 import ChatNavBadge from '../../components/chat/ChatNavBadge'
-import SidebarFooter from '../../components/admin-sidebar/SidebarFooter'
+import '../social/socialSidebar.css'
+import './ngoAdminSkin.css'
 
-const Dashboard = lazy(() => import('./pages/Dashboard'))
+const Dashboard = lazy(() => import('./pages/DashboardNew'))
 const StationManagement = lazy(() => import('./pages/StationManagement'))
-const ReactivationMaster = lazy(() => import('./pages/ReactivationMaster'))
-const WhatsAppReplyLeads = lazy(() => import('./pages/WhatsAppReplyLeads'))
+const WhatsAppReplyLeads = lazy(() => import('./pages/LeadsHubNew'))
 const NgoAttendance = lazy(() => import('./pages/Attendance'))
 const SearchResults = lazy(() => import('./pages/SearchResults'))
 const TechnicalTickets = lazy(() => import('../../components/TechnicalTickets'))
+const TicketsNew = lazy(() => import('./pages/TicketsNew'))
 const StationWhatsApp = lazy(() => import('../fro/pages/StationWhatsApp'))
-const WhatsAppAdminAutomation = lazy(() => import('./pages/WhatsAppAdminAutomation'))
 
 const NAV = [
   { id: 'dashboard', path: '/ngo-admin/dashboard', label: 'Dashboard', icon: 'dashboard' },
   { id: 'station-mgmt', path: '/ngo-admin/station-mgmt', label: 'Stations & FROs', icon: 'station' },
-  { id: 'wa-admin', path: '/ngo-admin/wa-admin', label: 'WA Admin', icon: 'chat' },
-  { id: 'reactivation-plan', path: '/ngo-admin/reactivation-plan', label: 'Reactivation Plan', icon: 'monthly' },
   { id: 'leads-hub', path: '/ngo-admin/leads-hub', label: 'Leads Hub', icon: 'leads' },
 
   // { id: 'attendance', path: '/ngo-admin/attendance', label: 'Attendance', icon: 'attendance' },
@@ -42,30 +41,72 @@ const NAV = [
 ]
 
 const ICONS = {
-  dashboard: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="3" y="3" width="7" height="7" /><rect x="14" y="3" width="7" height="7" /><rect x="3" y="14" width="7" height="7" /><rect x="14" y="14" width="7" height="7" /></svg>,
-  alerts: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>,
-  station: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>,
-  monthly: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/><path d="M8 15h8"/><path d="M8 19h5"/></svg>,
-  attendance: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>,
-  froStatus: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M5 17a4 4 0 0 1 8 0"/><circle cx="9" cy="7" r="4"/><path d="M13 4.13A4 4 0 0 1 18 8v4"/><path d="M18 12v6"/><line x1="16" y1="18" x2="20" y2="18"/></svg>,
-  callAnalytics: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>,
-  dataOverview: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18"/><path d="M9 21V9"/></svg>,
-  codes: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>,
-  tickets: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg>,
-  chat: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M20 14a2 2 0 0 1-2 2H8l-4 4V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2Z"/></svg>,
-  clock: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>,
-  leads: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>,
+  dashboard: <LayoutDashboard size={18} strokeWidth={1.9} />,
+  station: <Building2 size={18} strokeWidth={1.9} />,
+  leads: <UsersRound size={18} strokeWidth={1.9} />,
+  tickets: <Ticket size={18} strokeWidth={1.9} />,
+  chat: <MessagesSquare size={18} strokeWidth={1.9} />,
 }
 
 // Flat sidebar order.
-const SIDEBAR_ITEMS = ['dashboard', 'station-mgmt', 'wa-admin', 'reactivation-plan', 'leads-hub', 'my-tickets', 'chat']
+const SIDEBAR_ITEMS = ['dashboard', 'station-mgmt', 'leads-hub', 'chat', 'my-tickets']
 
 const MAX_DROPDOWN = 4
 
 const currency = n => n != null ? '\u20B9' + Number(n).toLocaleString('en-IN') : '\u2014'
 
-function Sidebar({ open, onClose, collapsed, onToggleCollapse, onOpenSettings }) {
+const initialsOf = (name) => String(name || '')
+  .trim()
+  .split(/\s+/)
+  .filter(Boolean)
+  .slice(0, 2)
+  .map(part => part[0])
+  .join('')
+  .toUpperCase()
+
+function Sidebar({ open, onClose, onOpenSettings }) {
   const location = useLocation()
+  const { user, logout } = useUcs()
+  const [filter, setFilter] = useState('')
+  const searchRef = useRef(null)
+  const accountRef = useRef(null)
+  const [logoutMenuOpen, setLogoutMenuOpen] = useState(false)
+
+  useEffect(() => {
+    if (!logoutMenuOpen) return undefined
+    const onDown = (event) => {
+      if (accountRef.current && !accountRef.current.contains(event.target)) setLogoutMenuOpen(false)
+    }
+    const onKey = (event) => { if (event.key === 'Escape') setLogoutMenuOpen(false) }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [logoutMenuOpen])
+
+  // Cmd/Ctrl+K jumps to the sidebar tool filter, same as the Social Panel.
+  useEffect(() => {
+    const onKeyDown = (event) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault()
+        searchRef.current?.focus()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
+
+  const q = filter.trim().toLowerCase()
+  const visibleIds = SIDEBAR_ITEMS.filter((id) => {
+    if (!q) return true
+    const item = NAV.find((n) => n.id === id)
+    return String(item?.label || '').toLowerCase().includes(q)
+  })
+
+  const displayName = String(user?.name || 'Admin').trim()
+  const firstName = displayName.split(/\s+/)[0]
 
   const renderItem = (id) => {
     const n = NAV.find(item => item.id === id)
@@ -75,14 +116,13 @@ function Sidebar({ open, onClose, collapsed, onToggleCollapse, onOpenSettings })
       <NavLink
         key={n.id}
         to={n.path}
-        className={`snav-item${active ? ' active' : ''}`}
+        className={`ss-nav-item${active ? ' is-active' : ''}`}
         onClick={() => onClose?.()}
-        title={collapsed ? n.label : undefined}
-        aria-label={collapsed ? n.label : undefined}
+        title={n.label}
       >
-        <span className="ico">{ICONS[n.icon]}</span>
-        <span className="sb-item-body">
-          <span className="sb-item-label snav-label">{n.label}</span>
+        <span className="ss-nav-item-left">
+          <span className="ss-nav-icon">{ICONS[n.icon]}</span>
+          <span className="ss-nav-item-label">{n.label}</span>
         </span>
         {n.id === 'chat' && <ChatNavBadge quiet />}
       </NavLink>
@@ -92,28 +132,83 @@ function Sidebar({ open, onClose, collapsed, onToggleCollapse, onOpenSettings })
   return (
     <>
       {open && <div className="sidebar-overlay" onClick={onClose} />}
-      <aside className={`sidebar rail-pinned${open ? ' open' : ''}`}>
-        <div className="sb-header">
-          <div className="sb-mark" aria-hidden="true">NA</div>
-          <div className="sb-brand">
-            <h1>UFS</h1>
-            <span>Admin Panel</span>
+      <aside className={`social-sidebar-shell nga-sidebar-shell${open ? ' open' : ''}`} aria-label="UFS Admin Navigation">
+        <div className="social-sidebar">
+          <div className="ss-brand-row">
+            <div className="ss-brand-left">
+              <div className="ss-brand-mark">NA</div>
+              <div>
+                <div className="ss-brand-title">UFS</div>
+                <div className="ss-brand-sub">Admin Panel</div>
+              </div>
+            </div>
           </div>
-          <button
-            type="button"
-            className="sb-collapse"
-            onClick={onToggleCollapse}
-            aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            aria-expanded={!collapsed}
-            title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-          >
-            {collapsed ? <PanelLeftOpen size={15} /> : <PanelLeftClose size={15} />}
-          </button>
+
+          <div className="ss-search-box">
+            <svg className="ss-search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" />
+            </svg>
+            <input
+              ref={searchRef}
+              className="ss-search-input"
+              type="text"
+              placeholder="Filter tools..."
+              aria-label="Filter UFS Admin tools"
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+            />
+            <span className="ss-kbd-pill">⌘K</span>
+          </div>
+
+          <div className="ss-nav-scroll">
+            {visibleIds.length > 0 ? (
+              <nav className="ss-nav-section" aria-label="Admin & Operations">
+                <div className="ss-section-label">Admin &amp; Operations</div>
+                {visibleIds.map(renderItem)}
+              </nav>
+            ) : (
+              <div className="ss-empty">No tools match “{filter.trim()}”.</div>
+            )}
+          </div>
+
+          <div className="ss-divider" />
+
+          <div className="ss-account-wrap" ref={accountRef}>
+            {logoutMenuOpen && (
+              <div className="ss-account-menu" role="menu" aria-label="Account menu">
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="ss-account-menu-item is-danger"
+                  onClick={() => { setLogoutMenuOpen(false); onClose?.(); logout(); }}
+                >
+                  <LogOut size={14} />
+                  <span>Log out</span>
+                </button>
+              </div>
+            )}
+            <button
+              type="button"
+              className="ss-account-card"
+              title="Account menu"
+              aria-label="Open account menu"
+              aria-haspopup="menu"
+              aria-expanded={logoutMenuOpen}
+              onClick={() => setLogoutMenuOpen((open) => !open)}
+            >
+              <div className="ss-account-left">
+                <div className="ss-account-avatar">{initialsOf(displayName) || '?'}</div>
+                <div style={{ minWidth: 0 }}>
+                  <div className="ss-account-name">{firstName}</div>
+                  <div className="ss-account-role">UFS Admin · Online</div>
+                </div>
+              </div>
+              <svg className="ss-account-gear" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ transform: logoutMenuOpen ? 'rotate(180deg)' : 'none', transition: 'transform .15s' }}>
+                <polyline points="6 9 12 15 18 9" />
+              </svg>
+            </button>
+          </div>
         </div>
-        <nav className="sidebar-nav" aria-label="Admin navigation">
-          {SIDEBAR_ITEMS.map(renderItem)}
-        </nav>
-        <SidebarFooter onSettings={onOpenSettings} onNavigate={onClose} />
       </aside>
     </>
   )
@@ -129,7 +224,6 @@ export default function NgoAdminPanel() {
   // Desktop rail state, kept across reloads the same way the theme is. Collapsing
   // is a deliberate choice about how much of the board you can see, so it should
   // survive a refresh rather than springing open on every one.
-  const [navCollapsed, setNavCollapsed] = useState(() => localStorage.getItem('ngoadmin_nav_collapsed') === '1')
   const [themeName, setThemeName] = useState(() => localStorage.getItem('ngoadmin_theme') || 'sky')
   const [searchQuery, setSearchQuery] = useState('')
   const [searchResults, setSearchResults] = useState({ donors: [], fros: [], stations: [] })
@@ -156,10 +250,6 @@ export default function NgoAdminPanel() {
   const [meetingTitle, setMeetingTitle] = useState('');
   const [meetingTeams, setMeetingTeams] = useState([]);
   const [teamsList, setTeamsList] = useState([]);
-
-  useEffect(() => {
-    localStorage.setItem('ngoadmin_nav_collapsed', navCollapsed ? '1' : '0');
-  }, [navCollapsed]);
 
   useEffect(() => {
     if (meetingActive) setShowMeetingPrompt(false);
@@ -336,13 +426,11 @@ export default function NgoAdminPanel() {
   };
 
 return (
-    <div className="app">
+    <div className="app nga-app">
       {!isSuperAdmin && (
         <Sidebar
           open={sidebarOpen}
           onClose={() => setSidebarOpen(false)}
-          collapsed={navCollapsed}
-          onToggleCollapse={() => setNavCollapsed(c => !c)}
           onOpenSettings={() => { setSidebarOpen(false); setShowSettings(true) }}
         />
       )}
@@ -579,19 +667,17 @@ return (
         )}
 
         <div className="content-body" style={{ marginRight: drawerOpen ? 320 : 0, transition: 'margin-right .25s ease' }}>
-          <Suspense fallback={<div style={{display:'flex',justifyContent:'center',alignItems:'center',height:'60vh'}}><span style={{fontSize:13,color:'var(--ink-soft)'}}>Loading...</span></div>}>
+          <Suspense fallback={<RouteSkeleton path={location.pathname} />}>
           <Routes>
             <Route index element={<Navigate to="dashboard" replace />} />
         <Route path="dashboard" element={<Dashboard />} />
         <Route path="station-mgmt" element={<StationManagement />} />
-        <Route path="wa-admin" element={<WhatsAppAdminAutomation />} />
-        <Route path="reactivation-plan" element={<ReactivationMaster />} />
 <Route path="leads-hub" element={<WhatsAppReplyLeads />} />
         {/* Old bookmark: the same screen used to live at /wa-reply-leads. */}
         <Route path="wa-reply-leads" element={<Navigate to="/ngo-admin/leads-hub" replace />} />
             <Route path="attendance" element={<NgoAttendance />} />
             <Route path="search" element={<SearchResults />} />
-            <Route path="my-tickets" element={<TechnicalTickets panel="ngo_admin" />} />
+            <Route path="my-tickets" element={<TicketsNew />} />
             <Route path="to-super-admin" element={<TechnicalTickets panel="ngo_admin" toSuperAdmin canResolve canRaise={false} />} />
             <Route path="chat" element={<ChatWorkspace />} />
         <Route path="whatsapp" element={<StationWhatsApp />} />

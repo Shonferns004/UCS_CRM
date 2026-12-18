@@ -322,7 +322,10 @@ export function scheduleEmailValidation({ delayMs = 6000 } = {}) {
   if (typeof autoTimer.unref === 'function') autoTimer.unref();
 }
 
-export async function emailValidationStatus() {
+export async function emailValidationStatus(ownerScope = null) {
+  const params = [WORKSPACE];
+  let ownerClause = '';
+  if (ownerScope) { params.push(ownerScope); ownerClause = ' AND owner_user_id = $2'; }
   const { rows } = await db._pool.query(
     `SELECT
         COUNT(*) FILTER (WHERE email IS NOT NULL AND email <> '')::int AS with_email,
@@ -330,8 +333,8 @@ export async function emailValidationStatus() {
         COUNT(*) FILTER (WHERE email IS NOT NULL AND email <> '' AND email_valid IS FALSE)::int AS invalid,
         COUNT(*) FILTER (WHERE email IS NOT NULL AND email <> '' AND email_valid IS NULL)::int AS pending
        FROM extractor_leads
-      WHERE workspace_id = $1`,
-    [WORKSPACE],
+      WHERE workspace_id = $1${ownerClause}`,
+    params,
   );
   return {
     running,

@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import multer from 'multer';
-import { authenticate, requireWhatsAppAdmin } from '../middleware/authMiddleware.js';
+import { authenticate, authenticateRole, requireWhatsAppAdmin } from '../middleware/authMiddleware.js';
 import {
   list, getById, create, update, remove, createTemplate, listAccountTemplates, deleteAccountTemplate, uploadTemplateMedia,
 } from '../controllers/whatsappAccountController.js';
@@ -33,13 +33,22 @@ const router = Router();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 16 * 1024 * 1024 } });
 
 router.use(authenticate);
+
+// Read list: team members get only their assigned accounts (sanitized of
+// tokens); the Digital Head and staff get everything.
+router.get(
+  '/',
+  authenticateRole('accounts', 'super_admin', 'master', 'admin', 'social', 'digital'),
+  list,
+);
+
+// Everything below manages accounts/tokens: Digital Head + staff only.
 router.use(requireWhatsAppAdmin);
 
 // Declared before '/:accountId/...' so the literal segment is never read as an id.
 router.get('/agents/search', searchAgents);
 router.get('/agents/list', listAssignableAgents);
 
-router.get('/', list);
 router.post('/', create);
 router.get('/:accountId', getById);
 router.put('/:accountId', update);

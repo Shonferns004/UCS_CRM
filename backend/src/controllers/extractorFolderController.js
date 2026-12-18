@@ -1,5 +1,6 @@
 import ExcelJS from 'exceljs';
 import db from '../config/db.js';
+import { extractorOwnerScope, ownerIdOf } from '../utils/socialAccess.js';
 
 const WORKSPACE = 'default';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -14,40 +15,83 @@ function mapFolder(row) {
     id: row.id,
     name: row.name,
     leadCount: Number(row.lead_count) || 0,
+    ownerId: row.owner_user_id || null,
+    ownerName: row.owner_name || null,
+    createdBy: row.created_by || null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
 }
 
-export const listFolders = async (_req, res) => {
+export const listFolders = async (req, res) => {
+  const ownerScope = await extractorOwnerScope(req.user);
+  const params = [WORKSPACE];
+  let ownerClause = '';
+  let leadOwnerClause = '';
+  if (ownerScope) {
+    params.push(ownerScope);
+    ownerClause = `AND f.owner_user_id = $${params.length}`;
+    leadOwnerClause = `AND l.owner_user_id = $${params.length}`;
+  }
   const { rows } = await db._pool.query(
-    `SELECT f.id, f.name, f.created_at, f.updated_at,
+    `SELECT f.id, f.name, f.created_by, f.owner_user_id, f.created_at, f.updated_at,
+            w.name AS owner_name,
             COUNT(l.id)::int AS lead_count
        FROM extractor_folders f
+       LEFT JOIN workers w ON w.id::text = f.owner_user_id
        LEFT JOIN extractor_leads l
-         ON l.folder_id = f.id AND l.workspace_id = f.workspace_id
-      WHERE f.workspace_id = $1
-      GROUP BY f.id
+         ON l.folder_id = f.id AND l.workspace_id = f.workspace_id ${leadOwnerClause}
+      WHERE f.workspace_id = $1 ${ownerClause}
+      GROUP BY f.id, w.name
       ORDER BY f.created_at DESC`,
-    [WORKSPACE],
+    params,
   );
   return res.json({ folders: rows.map(mapFolder) });
+};
+
+export const listSubcategories = async (req, res) => {
+  const ownerScope = await extractorOwnerScope(req.user);
+  const folderId = String(req.query.folderId || '').trim();
+  const params = [WORKSPACE];
+  let where = `workspace_id = $1 AND category_label IS NOT NULL AND btrim(category_label) <> ''`;
+  if (folderId === 'none') {
+    where += ' AND folder_id IS NULL';
+  } else if (folderId && UUID_RE.test(folderId)) {
+    params.push(folderId);
+    where += ` AND folder_id = $${params.length}`;
+  }
+  if (ownerScope) {
+    params.push(ownerScope);
+    where += ` AND owner_user_id = $${params.length}`;
+  }
+  const { rows } = await db._pool.query(
+    `SELECT category_label AS name, COUNT(*)::int AS count
+       FROM extractor_leads
+      WHERE ${where}
+      GROUP BY category_label
+      ORDER BY count DESC, category_label ASC`,
+    params,
+  );
+  return res.json({
+    subcategories: rows.map((row) => ({ name: row.name, count: Number(row.count) || 0 })),
+  });
 };
 
 export const createFolder = async (req, res) => {
   const name = cleanName(req.body?.name);
   if (!name) return res.status(400).json({ message: 'Folder name is required.' });
+  const ownerId = ownerIdOf(req.user);
   try {
     const { rows } = await db._pool.query(
-      `INSERT INTO extractor_folders (workspace_id, name, created_by)
-       VALUES ($1, $2, $3)
-       RETURNING id, name, created_at, updated_at`,
-      [WORKSPACE, name, req.user?.email || req.user?.name || null],
+      `INSERT INTO extractor_folders (workspace_id, name, created_by, owner_user_id)
+       VALUES ($1, $2, $3, $4)
+       RETURNING id, name, created_by, owner_user_id, created_at, updated_at`,
+      [WORKSPACE, name, req.user?.email || req.user?.name || null, ownerId],
     );
     return res.status(201).json({ folder: mapFolder({ ...rows[0], lead_count: 0 }) });
   } catch (error) {
     if (error?.code === '23505') {
-      return res.status(409).json({ message: `A folder named "${name}" already exists.` });
+      return res.status(409).json({ message: `You already have a folder named "${name}".` });
     }
     throw error;
   }
@@ -56,9 +100,16 @@ export const createFolder = async (req, res) => {
 export const deleteFolder = async (req, res) => {
   const id = String(req.params.id || '');
   if (!UUID_RE.test(id)) return res.status(404).json({ message: 'Folder not found.' });
+  const ownerScope = await extractorOwnerScope(req.user);
+  const params = [id, WORKSPACE];
+  let ownerClause = '';
+  if (ownerScope) {
+    params.push(ownerScope);
+    ownerClause = ` AND owner_user_id = $${params.length}`;
+  }
   const { rowCount } = await db._pool.query(
-    `DELETE FROM extractor_folders WHERE id = $1 AND workspace_id = $2`,
-    [id, WORKSPACE],
+    `DELETE FROM extractor_folders WHERE id = $1 AND workspace_id = $2${ownerClause}`,
+    params,
   );
   if (!rowCount) return res.status(404).json({ message: 'Folder not found.' });
   return res.json({ deleted: true });
@@ -67,22 +118,35 @@ export const deleteFolder = async (req, res) => {
 export const exportFolderXlsx = async (req, res) => {
   const id = String(req.params.id || '');
   if (!UUID_RE.test(id)) return res.status(404).json({ message: 'Folder not found.' });
+  const ownerScope = await extractorOwnerScope(req.user);
 
+  const folderParams = [id, WORKSPACE];
+  let folderOwnerClause = '';
+  if (ownerScope) {
+    folderParams.push(ownerScope);
+    folderOwnerClause = ` AND owner_user_id = $${folderParams.length}`;
+  }
   const folderResult = await db._pool.query(
-    `SELECT id, name FROM extractor_folders WHERE id = $1 AND workspace_id = $2`,
-    [id, WORKSPACE],
+    `SELECT id, name FROM extractor_folders WHERE id = $1 AND workspace_id = $2${folderOwnerClause}`,
+    folderParams,
   );
   const folder = folderResult.rows[0];
   if (!folder) return res.status(404).json({ message: 'Folder not found.' });
 
+  const leadParams = [WORKSPACE, id];
+  let leadOwnerClause = '';
+  if (ownerScope) {
+    leadParams.push(ownerScope);
+    leadOwnerClause = ` AND owner_user_id = $${leadParams.length}`;
+  }
   const { rows: leads } = await db._pool.query(
     `SELECT display_name, phone_e164, phone_raw, email, category, category_label, address,
             website, phone_region_city, phone_region_state, lead_status, verification_status,
             captured_at, source_names, source_url, last_batch_id
        FROM extractor_leads
-      WHERE workspace_id = $1 AND folder_id = $2
+      WHERE workspace_id = $1 AND folder_id = $2${leadOwnerClause}
       ORDER BY captured_at DESC NULLS LAST, id`,
-    [WORKSPACE, id],
+    leadParams,
   );
 
   const fmt = (value) => {

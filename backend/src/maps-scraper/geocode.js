@@ -1,0 +1,144 @@
+/**
+ * City geocoding (OpenStreetMap Nominatim) and city grid cells.
+ * Nominatim asks for at most one request a second: lookups are serialised and cached.
+ */
+import { NOMINATIM_URL } from './constants.js';
+
+const UA = 'UCS-CRM-MapsScraper/1.0 (admin@beingsevak.org)';
+const cache = new Map(); // normalised query -> { value, at }
+const TTL_MS = 24 * 60 * 60 * 1000;
+
+let chain = Promise.resolve();
+let lastCall = 0;
+
+function enqueue(task) {
+  const run = chain.then(async () => {
+    const wait = Math.max(0, 1100 - (Date.now() - lastCall));
+    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+    lastCall = Date.now();
+    return task();
+  });
+  chain = run.catch(() => undefined);
+  return run;
+}
+
+function normaliseCoords(lat, lon) {
+  const flat = Number(lat);
+  const flon = Number(lon);
+  if (!Number.isFinite(flat) || !Number.isFinite(flon)) return null;
+  if (flat < -90 || flat > 90 || flon < -180 || flon > 180) return null;
+  const fmt = (v) => v.toFixed(7).replace(/0+$/, '').replace(/\.$/, '') || '0';
+  return { lat: fmt(flat), lon: fmt(flon) };
+}
+
+export function normaliseLatLon(lat, lon) {
+  return normaliseCoords(lat, lon);
+}
+
+// Nominatim types that name a real settlement / area, not a road, station or shop that happens
+// to match the words. "Mumbai, Pune" otherwise matches "Old Pune–Mumbai Highway" (a 250 m strip).
+const SETTLEMENT_TYPES = new Set([
+  'city', 'town', 'village', 'municipality', 'hamlet', 'suburb', 'neighbourhood', 'neighborhood',
+  'quarter', 'borough', 'administrative', 'county', 'state_district', 'state', 'province', 'region',
+  'city_district', 'district', 'isolated_dwelling',
+]);
+
+/**
+ * Resolve a city / place name to { lat, lon, bbox: [south, north, west, east] | null, displayName }.
+ * Returns null when nothing matched a settlement-like place (roads, stations etc. are ignored).
+ */
+export async function geocodeCity(city) {
+  const query = String(city || '').trim();
+  if (!query) return null;
+  const key = query.toLowerCase();
+  const hit = cache.get(key);
+  if (hit && Date.now() - hit.at < TTL_MS) return hit.value;
+
+  const url = `${NOMINATIM_URL}?q=${encodeURIComponent(query)}&format=json&limit=10&addressdetails=1`;
+  const data = await enqueue(async () => {
+    const res = await fetch(url, {
+      headers: { 'User-Agent': UA, Accept: 'application/json', 'Accept-Language': 'en' },
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) throw new Error(`Geocoding service answered HTTP ${res.status}`);
+    return res.json();
+  });
+
+  if (!Array.isArray(data) || !data.length) {
+    cache.set(key, { value: null, at: Date.now() });
+    return null;
+  }
+
+  const accepted = data.find((item) => {
+    const kind = String(item?.addresstype || '').toLowerCase();
+    const type = String(item?.type || '').toLowerCase();
+    // An administrative boundary or a settlement is fine; a road/railway/commercial POI is not.
+    if (SETTLEMENT_TYPES.has(kind) || SETTLEMENT_TYPES.has(type)) return true;
+    return false;
+  });
+  if (!accepted) {
+    cache.set(key, { value: null, at: Date.now() });
+    return null;
+  }
+
+  const coords = normaliseCoords(accepted.lat, accepted.lon);
+  if (!coords) return null;
+  let bbox = null;
+  if (Array.isArray(accepted.boundingbox) && accepted.boundingbox.length === 4) {
+    const [s, n, w, e] = accepted.boundingbox.map(Number);
+    if ([s, n, w, e].every(Number.isFinite) && n > s && e > w) bbox = [s, n, w, e];
+  }
+  const value = {
+    lat: coords.lat,
+    lon: coords.lon,
+    bbox,
+    displayName: String(accepted.display_name || query).slice(0, 200),
+  };
+  cache.set(key, { value, at: Date.now() });
+  return value;
+}
+
+/**
+ * Split a Nominatim bounding box [south, north, west, east] into n x n cells.
+ * radius (m) = 1.15 x half the cell diagonal (min 1000); zoom is picked so the viewport
+ * roughly spans the cell, exactly like the standalone kit's --grid.
+ */
+export function gridCells(bbox, n) {
+  const [s, north, w, e] = bbox.map(Number);
+  const dlat = (north - s) / n;
+  const dlon = (e - w) / n;
+  const mPerDeg = 6371000 * Math.PI / 180;
+  const cells = [];
+  for (let i = 0; i < n; i += 1) {
+    for (let j = 0; j < n; j += 1) {
+      const lat = s + (i + 0.5) * dlat;
+      const lon = w + (j + 0.5) * dlon;
+      const cos = Math.cos((lat * Math.PI) / 180);
+      const width = Math.max(1.0, dlon * mPerDeg * cos);
+      const diag = Math.hypot(dlat * mPerDeg, width);
+      const zoom = Math.round(Math.log2((156543.03 * cos * 1000) / width));
+      cells.push({
+        lat: lat.toFixed(6),
+        lon: lon.toFixed(6),
+        radius: Math.max(1000, Math.ceil((1.15 * diag) / 2)),
+        zoom: Math.min(17, Math.max(11, zoom)),
+        bbox: [s + i * dlat, s + (i + 1) * dlat, w + j * dlon, w + (j + 1) * dlon],
+      });
+    }
+  }
+  return cells;
+}
+
+export function inBbox(row, bbox, margin = 0.10) {
+  const rawLat = row.latitude;
+  const rawLon = row.longitude;
+  if (rawLat === null || rawLat === undefined || String(rawLat).trim() === ''
+    || rawLon === null || rawLon === undefined || String(rawLon).trim() === '') return true;
+  const lat = Number(rawLat);
+  const lon = Number(rawLon);
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return true;
+  const [s, n, w, e] = bbox;
+  const my = (n - s) * margin;
+  const mx = (e - w) * margin;
+  return lat >= s - my && lat <= n + my && lon >= w - mx && lon <= e + mx;
+}

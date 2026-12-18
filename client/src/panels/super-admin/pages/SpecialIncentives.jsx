@@ -4,57 +4,24 @@ import { useRealtime } from '../../../hooks/useRealtime'
 import { toast } from '../../../components/Toast'
 import ConfirmDialog from '../../../components/ConfirmDialog'
 import {
-  Trophy, ClockCounterClockwise, Plus, X, PencilSimple, Trash,
+  Trophy, ClockCounterClockwise, X, PencilSimple, Trash,
   Camera, Sparkle, PaperPlaneTilt, CheckCircle, CaretRight, ArrowsClockwise,
-  CalendarBlank, FileText,
+  FileText, Timer, Clock,
 } from '@phosphor-icons/react'
-
-// ─── Tokens (NGO wise Incentive visual language) ────────────
-const C = {
-  text: '#10213D',
-  muted: '#6D7E95',
-  line: '#DCE7F5',
-  pageBg: '#F7FAFE',
-  blue: '#2F7DF4',
-}
+import { Zap } from 'lucide-react'
 
 const NGO_META = [
-  { key: 'all', label: 'All NGOs', bg: '#F0F7FF', border: '#9CC8FF', accent: '#3B82F6' },
-  { key: 'bsct', label: 'BSCT', bg: '#F0FBFD', border: '#BCE8F3', accent: '#24A7C7' },
-  { key: 'aflf', label: 'AFLF', bg: '#F7F3FF', border: '#DCCBFF', accent: '#8B5CF6' },
-  { key: 'mann', label: 'MANN', bg: '#FFF3F8', border: '#F7C7DD', accent: '#EC4899' },
+  { key: 'all', label: 'All NGOs', accent: '#3E4F32' },
+  { key: 'bsct', label: 'BSCT', accent: '#3E4F32' },
+  { key: 'aflf', label: 'AFLF', accent: '#0369A1' },
+  { key: 'mann', label: 'MANN', accent: '#904D00' },
 ]
 
 const RANK_META = [
-  { color: '#A9760C', bg: '#FDF1D6' },
-  { color: '#5E6B7E', bg: '#EEF2F6' },
-  { color: '#9A5A22', bg: '#FBEDDE' },
+  { color: '#904D00', bg: '#FEF3C7' },
+  { color: '#485244', bg: '#F1F4EE' },
+  { color: '#663500', bg: '#FEF3C7' },
 ]
-
-const SI_CSS = `
-.si-scope, .si-scope *, .si-scope *:before, .si-scope *:after { box-sizing: border-box; }
-.si-scope { font-family: var(--font-ui, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', sans-serif); color: ${C.text}; max-width: 100%; }
-.si-scope img { max-width: 100%; }
-.si-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: start; max-width: 100%; }
-.si-col { min-width: 0; max-width: 100%; }
-.si-panel { background: #fff; border: 1px solid ${C.line}; border-radius: 12px; padding: 12px; max-width: 100%; }
-.si-selectors { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
-.si-selectors > * { min-width: 0; }
-.si-noscroll { scrollbar-width: none; -ms-overflow-style: none; }
-.si-noscroll::-webkit-scrollbar { display: none; width: 0; height: 0; }
-@keyframes si-shimmer { 0% { background-position: -400px 0; } 100% { background-position: 400px 0; } }
-.si-shimmer { background: linear-gradient(90deg, #F2F6FB 25%, #E8EEF6 37%, #F2F6FB 63%); background-size: 800px 100%; animation: si-shimmer 1.2s ease-in-out infinite; border-radius: 6px; }
-@keyframes si-rot { to { transform: rotate(360deg); } }
-.si-spin { animation: si-rot .7s linear infinite; }
-@media (max-width: 1199px) {
-  .si-grid { grid-template-columns: minmax(0, 1fr); }
-  .si-selectors { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
-@media (max-width: 767px) {
-  .si-grid { grid-template-columns: minmax(0, 1fr); }
-  .si-selectors { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
-`
 
 const fmt = (n) => {
   const v = Number(n)
@@ -65,13 +32,13 @@ const fmtDate = (d) => {
   if (!d) return '—'
   const dt = new Date(d)
   if (Number.isNaN(dt.getTime())) return '—'
-  return dt.toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+  return dt.toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true })
 }
 const fmtTimeOnly = (d) => {
   if (!d) return '—'
   const dt = new Date(d)
   if (Number.isNaN(dt.getTime())) return '—'
-  return dt.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })
+  return dt.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true })
 }
 // Never negative: a bad end_at pair must not render a negative duration.
 const fmtElapsed = (start, end) => {
@@ -83,9 +50,6 @@ const fmtElapsed = (start, end) => {
   if (!h) return `${m}m`
   return m ? `${h}h ${m}m` : `${h}h`
 }
-// "28 Sept 2026, 10:03 am → 7:00 pm · 8h 57m". Renders in browser-local time on
-// purpose: the modal builds start_at/end_at from local wall clock (todayAt →
-// toISOString), so local rendering round-trips. Do not add an IST offset here.
 const fmtSpan = (start, end) => {
   if (!start) return '—'
   const s = new Date(start)
@@ -101,14 +65,13 @@ const todayLocal = () => {
   const d = new Date()
   return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
 }
-const DEFAULT_END_TIME = '19:00' // blank end time → race runs until 7:00 PM today
+const DEFAULT_END_TIME = '19:00'
 const toTimeInput = (d) => {
   if (!d) return ''
   const dt = new Date(d)
   if (Number.isNaN(dt.getTime())) return ''
   return `${pad2(dt.getHours())}:${pad2(dt.getMinutes())}`
 }
-// Combine today's date with an HH:MM time → a local Date (null when blank).
 const todayAt = (hhmm) => {
   if (!hhmm) return null
   const dt = new Date(`${todayLocal()}T${hhmm}`)
@@ -125,82 +88,60 @@ const matchNgoId = (ngos, key) => {
   return found ? found.id : null
 }
 
-// ─── Avatar ───────────────────────────────────────────────
+/* ─── Avatar ─── */
 function Avatar({ url, name, size = 30 }) {
   const [err, setErr] = useState(false)
   useEffect(() => { setErr(false) }, [url])
-  const box = {
-    width: size, height: size, borderRadius: '50%', flexShrink: 0,
-    border: '1.5px solid #EAF1FB', background: '#EAF1FB', objectFit: 'cover',
-  }
+  const box = { width: size, height: size, fontSize: Math.max(10, size * 0.36) }
   if (url && !err) {
-    return <img src={url} alt={name} onError={() => setErr(true)} style={{ ...box, display: 'block' }} />
+    return <img src={url} alt={name} onError={() => setErr(true)} className="si-avatar" style={box} />
   }
-  return (
-    <div style={{ ...box, color: '#4473B8', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: size * 0.4, fontWeight: 700 }}>
-      {initialsOf(name)}
-    </div>
-  )
+  return <span className="si-avatar" style={box}>{initialsOf(name)}</span>
 }
 
-// ─── Top-3 performer row ──────────────────────────────────
+/* ─── Top-3 performer row ─── */
 function TopRow({ p, i, max }) {
   const rank = RANK_META[i] || RANK_META[2]
   const pct = max > 0 ? Math.min(100, Math.round((Number(p.collected) || 0) / max * 100)) : 0
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 0' }}>
-      <span style={{
-        width: 24, height: 24, borderRadius: '50%', background: rank.bg, color: rank.color,
-        display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-        fontSize: 11, fontWeight: 700, flexShrink: 0,
-      }}>{i + 1}</span>
+    <div className="si-top-row">
+      <span className="si-rank" style={{ background: rank.bg, color: rank.color }}>{i + 1}</span>
       <Avatar url={p.photo_url} name={p.name} size={30} />
-      <span style={{
-        flex: '1 1 0', minWidth: 0, fontSize: 13, fontWeight: 600, color: C.text,
-        overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-      }}>{p.name}</span>
-      <span style={{ fontSize: 13, fontWeight: 600, color: C.text, whiteSpace: 'nowrap', flexShrink: 0 }}>{money(p.collected)}</span>
-      <span style={{ flex: '0 1 64px', minWidth: 40, height: 6, borderRadius: 999, background: '#EDF2F7', overflow: 'hidden', flexShrink: 0 }}>
-        <span style={{ display: 'block', width: `${pct}%`, height: '100%', borderRadius: 999, background: p.accent || C.blue, transition: 'width .3s ease' }} />
-      </span>
+      <span className="si-top-name">{p.name}</span>
+      <span className="si-top-money">{money(p.collected)}</span>
+      <span className="si-top-bar"><span style={{ width: `${pct}%` }} /></span>
     </div>
   )
 }
 
-// ─── One NGO leaderboard card (Top 3 only) ────────────────
+/* ─── One NGO leaderboard card (Top 3 only) ─── */
 function NgoCard({ meta, rows, onViewAll }) {
   const top3 = (rows || []).slice(0, 3)
   const max = top3.length ? Math.max(...top3.map((p) => Number(p.collected) || 0)) : 0
   return (
-    <div style={{ border: '1px solid #E5EDF7', borderRadius: 10, background: '#fff', overflow: 'hidden' }}>
-      <div style={{
-        padding: '8px 12px', background: meta.bg, borderBottom: '1px solid #EEF2F8',
-        display: 'flex', alignItems: 'center', gap: 8,
-      }}>
-        <span style={{ flex: 1, minWidth: 0, fontSize: 13, fontWeight: 700, color: C.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-          {meta.label}
-        </span>
-        <button type="button" onClick={onViewAll}
-          style={{ display: 'inline-flex', alignItems: 'center', gap: 3, border: 'none', background: 'none', padding: 0, color: C.blue, fontSize: 11.5, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit', whiteSpace: 'nowrap' }}>
+    <div className="si-ngo-card">
+      <div className="si-ngo-head">
+        <span className="si-ngo-title">{meta.label}</span>
+        <button type="button" className="si-link-btn" onClick={onViewAll}>
           View All <CaretRight size={12} weight="bold" />
         </button>
       </div>
-      <div style={{ padding: '4px 12px 8px' }}>
-        <div style={{ fontSize: 11, fontWeight: 700, color: C.muted, margin: '4px 0 2px' }}>Top 3 performers</div>
+      <div className="si-ngo-body">
+        <div className="si-ngo-sub">Top 3 performers</div>
         {top3.length === 0 ? (
-          <div style={{ padding: '14px 4px', textAlign: 'center' }}>
-            <div style={{ fontSize: 12.5, fontWeight: 600, color: C.text }}>No verified collections yet</div>
-            <div style={{ fontSize: 11.5, color: C.muted, marginTop: 3 }}>Top 3 performers will appear here.</div>
+          <div className="si-ngo-empty">
+            <div className="si-ngo-empty-title">No verified collections yet</div>
+            <div className="si-ngo-empty-sub">Top 3 performers will appear here.</div>
           </div>
         ) : (
-          top3.map((p, i) => <TopRow key={`${meta.key}-${p.worker_id || i}`} p={{ ...p, accent: meta.accent }} i={i} max={max} />)
+          top3.map((p, i) => <TopRow key={`${meta.key}-${p.worker_id || i}`} p={p} i={i} max={max} />)
         )}
       </div>
     </div>
   )
 }
 
-// ─── Winner celebration composer (mirrors Lead Incentive History) ───
+/* ─── Winner celebration composer ─── */
 function WinnerComposer({ inc, onSent }) {
   const [photo, setPhoto] = useState(null)
   const [message, setMessage] = useState(inc.congrats_message || inc.message || '')
@@ -250,34 +191,22 @@ function WinnerComposer({ inc, onSent }) {
   }
 
   return (
-    <div style={{ marginTop: 10, padding: 12, borderRadius: 10, border: `1px solid ${C.line}`, background: '#F8FAFD' }}>
-      {error && (
-        <div style={{ padding: '8px 10px', borderRadius: 8, background: '#FEF2F2', color: '#C0392B', fontSize: 11.5, fontWeight: 600, marginBottom: 10 }}>{error}</div>
-      )}
-      <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start' }}>
-        <button type="button" onClick={() => fileRef.current && fileRef.current.click()} disabled={sending} aria-label="Upload winner photo"
-          style={{ width: 56, height: 56, borderRadius: 10, border: photo ? 'none' : '1.5px dashed #B9C8DC', background: photo ? 'transparent' : '#fff', color: '#6C8EBF', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', flexShrink: 0, overflow: 'hidden', padding: 0 }}>
-          {photo ? (
-            <img src={photo.dataUrl} alt="Winner" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
-          ) : (
-            <Camera size={20} />
-          )}
+    <div className="inc-composer">
+      {error && <div className="inc-inline-error">{error}</div>}
+      <div className="inc-composer-row">
+        <button type="button" className="inc-photo-btn" onClick={() => fileRef.current && fileRef.current.click()} disabled={sending} aria-label="Attach winner badge image">
+          {photo ? <img src={photo.dataUrl} alt="Winner" /> : <Camera size={20} />}
         </button>
         <input ref={fileRef} type="file" accept="image/jpeg,image/png,image/webp" style={{ display: 'none' }}
           onChange={(e) => { pickPhoto(e.target.files && e.target.files[0]); e.target.value = '' }} />
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <textarea value={message} onChange={(e) => setMessage(e.target.value)} disabled={sending} rows={2}
-            placeholder="Write a congratulation… or let AI write it"
-            style={{ width: '100%', minHeight: 56, padding: '8px 10px', border: '1px solid #DCE7F5', borderRadius: 10, background: '#fff', fontSize: 12.5, color: C.text, fontFamily: 'inherit', outline: 'none', resize: 'vertical', boxSizing: 'border-box' }} />
-        </div>
+        <textarea className="inc-composer-text" value={message} onChange={(e) => setMessage(e.target.value)} disabled={sending} rows={2}
+          placeholder="Write a congratulation… or let AI write it" />
       </div>
-      <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
-        <button type="button" onClick={aiWrite} disabled={aiBusy || sending}
-          style={{ display: 'inline-flex', alignItems: 'center', gap: 6, height: 32, padding: '0 12px', borderRadius: 8, border: '1px solid #E2EAF5', background: '#fff', color: C.blue, fontSize: 12, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit', whiteSpace: 'nowrap' }}>
+      <div className="inc-composer-actions">
+        <button type="button" className="inc-btn-ai" onClick={aiWrite} disabled={aiBusy || sending}>
           <Sparkle size={14} /> {aiBusy ? 'Writing…' : 'AI Write'}
         </button>
-        <button type="button" onClick={send} disabled={sending}
-          style={{ flex: 1, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6, height: 32, padding: '0 12px', borderRadius: 8, border: 'none', background: C.blue, color: '#fff', fontSize: 12, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit', whiteSpace: 'nowrap' }}>
+        <button type="button" className="inc-btn-send" onClick={send} disabled={sending}>
           <PaperPlaneTilt size={14} /> {sending ? 'Sending…' : 'Send to all panels'}
         </button>
       </div>
@@ -286,82 +215,67 @@ function WinnerComposer({ inc, onSent }) {
 }
 
 const STATUS_META = {
-  active: { label: 'LIVE', bg: '#EAF9F0', text: '#18A957' },
-  won: { label: 'WON', bg: '#FFF5DF', text: '#B7791F' },
-  verified: { label: 'VERIFIED', bg: '#E8F3FF', text: '#1477E8' },
-  ended: { label: 'ENDED', bg: '#F1F6FC', text: '#6C8EBF' },
-  cancelled: { label: 'CANCELLED', bg: '#FDECEC', text: '#D92D20' },
+  active: { label: 'Live', cls: 'is-active' },
+  won: { label: 'Won', cls: 'is-won' },
+  verified: { label: 'Verified', cls: 'is-verified' },
+  ended: { label: 'Ended', cls: 'is-ended' },
+  cancelled: { label: 'Cancelled', cls: 'is-cancelled' },
 }
 
 function StatusPill({ status }) {
   const m = STATUS_META[status] || STATUS_META.ended
-  return (
-    <span style={{
-      display: 'inline-flex', alignItems: 'center', gap: 6, padding: '3px 10px',
-      borderRadius: 999, background: m.bg, color: m.text, fontSize: 11, fontWeight: 600, whiteSpace: 'nowrap',
-    }}>
-      <span style={{ width: 6, height: 6, borderRadius: '50%', background: m.text, display: 'inline-block' }} />
-      {m.label}
-    </span>
-  )
+  return <span className={`inc-pill ${m.cls}`}>{m.label}</span>
 }
 
-// ─── One history row (all business actions preserved) ─────
+/* ─── One history card (all business actions preserved) ─── */
 function HistoryRow({ inc, busyId, onEdit, onCancel, onArchive, onDelete, onSent }) {
-  const meta = STATUS_META[inc.status] || STATUS_META.ended
   const isArchived = !!inc.archived_at
-  const smallBtn = (border, bg, color) => ({
-    display: 'inline-flex', alignItems: 'center', gap: 4, height: 28, padding: '0 10px',
-    borderRadius: 7, border: `1px solid ${border}`, background: bg, color,
-    fontSize: 11, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit', whiteSpace: 'nowrap',
-  })
+  const showWinner = inc.status === 'won' || inc.status === 'verified'
   return (
-    <div style={{ border: `1px solid ${C.line}`, borderRadius: 12, background: '#fff', padding: '10px 12px', opacity: isArchived ? 0.72 : 1 }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ fontSize: 13, fontWeight: 700, color: C.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-            {inc.title}
-          </div>
-          <div style={{ fontSize: 11, color: C.muted, marginTop: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+    <article className={`si-hcard${isArchived ? ' is-archived' : ''}`}>
+      <div className="si-hcard-top">
+        <div className="si-hcard-main">
+          <h3 className="si-hcard-title">{inc.title}</h3>
+          <div className="si-hcard-meta">
             {inc.ngo_name || 'All NGOs'} · {money(inc.target_amount)} target · {money(inc.incentive_amount)} reward
           </div>
-          <div title={`${fmtDate(inc.start_at)} → ${fmtDate(inc.end_at)}`} style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 11, color: C.muted, marginTop: 2 }}>
-            <ClockCounterClockwise size={11} weight="bold" style={{ flexShrink: 0 }} />
-            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{fmtSpan(inc.start_at, inc.end_at)}</span>
+          <div className="si-hcard-time" title={`${fmtDate(inc.start_at)} → ${fmtDate(inc.end_at)}`}>
+            <Clock size={14} />
+            <span>{fmtSpan(inc.start_at, inc.end_at)}</span>
           </div>
         </div>
-        <StatusPill status={inc.status} />
-        {!isArchived && inc.status === 'active' && (
-          <>
-            <button type="button" onClick={() => onEdit(inc)} title="Edit incentive" aria-label={`Edit ${inc.title}`}
-              style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 28, height: 28, borderRadius: 7, border: '1px solid #E2EAF5', background: '#fff', color: '#52698A', cursor: 'pointer' }}>
-              <PencilSimple size={13} />
+        <div className="si-hcard-actions">
+          <StatusPill status={inc.status} />
+          {!isArchived && inc.status === 'active' && (
+            <>
+              <button type="button" className="si-icon-btn" onClick={() => onEdit(inc)} title="Edit incentive" aria-label={`Edit ${inc.title}`}>
+                <PencilSimple size={14} />
+              </button>
+              <button type="button" className="si-mini-btn is-cancel" onClick={() => onCancel(inc.id)} disabled={busyId === inc.id}>
+                {busyId === inc.id ? '…' : 'Cancel'}
+              </button>
+            </>
+          )}
+          {!isArchived && showWinner && (
+            <button type="button" className="si-mini-btn" onClick={() => onArchive(inc.id)} disabled={busyId === inc.id}>
+              {busyId === inc.id ? '…' : 'Archive'}
             </button>
-            <button type="button" onClick={() => onCancel(inc.id)} disabled={busyId === inc.id} style={smallBtn('#FECACA', '#FEF2F2', '#B91C1C')}>
-              {busyId === inc.id ? '…' : 'Cancel'}
-            </button>
-          </>
-        )}
-        {!isArchived && inc.status !== 'active' && (
-          <button type="button" onClick={() => onArchive(inc.id)} disabled={busyId === inc.id} style={smallBtn('#E2EAF5', '#fff', '#52698A')}>
-            {busyId === inc.id ? '…' : 'Archive'}
+          )}
+          <button type="button" className="si-icon-btn is-danger" onClick={() => onDelete(inc)} disabled={busyId === inc.id} title="Delete incentive" aria-label={`Delete ${inc.title}`}>
+            <Trash size={15} />
           </button>
-        )}
-        <button type="button" onClick={() => onDelete(inc)} disabled={busyId === inc.id} title="Delete incentive" aria-label={`Delete ${inc.title}`}
-          style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 28, height: 28, borderRadius: 7, border: '1px solid #FECACA', background: '#FEF2F2', color: '#B91C1C', cursor: 'pointer' }}>
-          <Trash size={13} />
-        </button>
+        </div>
       </div>
 
-      {(inc.status === 'won' || inc.status === 'verified') && (
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 10, padding: '8px 10px', borderRadius: 8, background: '#FFFDF5', border: '1px solid #FDE9C0' }}>
-          <Trophy size={15} weight="fill" color="#B7791F" style={{ flexShrink: 0 }} />
-          <div style={{ flex: 1, minWidth: 0, fontSize: 12, fontWeight: 600, color: C.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-            {inc.winner_name || 'Winner'} · won {money(inc.incentive_amount)}
-            {inc.claim_status === 'verified'
-              ? ` · Prize issued${inc.claimed_at ? ` ${fmtDate(inc.claimed_at)}` : ''}`
-              : ' · Prize pending verification'}
-          </div>
+      {showWinner && (
+        <div className="si-winner-banner">
+          <Trophy size={16} weight="fill" />
+          <span className="si-winner-name">{inc.winner_name || 'Winner'}</span>
+          <span>
+            · won {money(inc.incentive_amount)} · {inc.claim_status === 'verified'
+              ? `Prize issued${inc.claimed_at ? ` ${fmtDate(inc.claimed_at)}` : ''}`
+              : 'Prize pending verification'}
+          </span>
         </div>
       )}
 
@@ -370,25 +284,25 @@ function HistoryRow({ inc, busyId, onEdit, onCancel, onArchive, onDelete, onSent
       )}
 
       {inc.celebrated_at && (
-        <div style={{ marginTop: 10, padding: 10, borderRadius: 10, background: '#F8FAFD', border: '1px solid #EEF2F8' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, fontWeight: 700, color: '#18A957', marginBottom: 8 }}>
-            <CheckCircle size={13} /> Sent to all panels
+        <div className="si-celebrated">
+          <div className="si-celebrated-label">
+            <CheckCircle size={14} weight="fill" /> Sent to all panels
           </div>
-          <div style={{ display: 'flex', gap: 10 }}>
+          <div className="si-celebrated-body">
             {inc.winner_photo_url && (
-              <img src={inc.winner_photo_url} alt={inc.winner_name} style={{ width: 56, height: 56, borderRadius: 10, objectFit: 'cover', flexShrink: 0, display: 'block' }} />
+              <img src={inc.winner_photo_url} alt={inc.winner_name} className="si-celebrated-img" />
             )}
-            <div style={{ flex: 1, minWidth: 0, fontSize: 12.5, color: C.text, lineHeight: 1.55 }}>
+            <div className="si-celebrated-text">
               {inc.congrats_message || inc.message || 'Celebration sent to all panels.'}
             </div>
           </div>
         </div>
       )}
-    </div>
+    </article>
   )
 }
 
-// ─── Create / Edit incentive modal ────────────────────────
+/* ─── Create / Edit incentive modal ─── */
 function IncentiveModal({ initial, ngoOptions, saving, error, onSave, onClose }) {
   const [form, setForm] = useState(() => ({
     ngo_id: initial?.ngo_id || '',
@@ -408,7 +322,6 @@ function IncentiveModal({ initial, ngoOptions, saving, error, onSave, onClose })
     return () => window.removeEventListener('keydown', onKey)
   }, [onClose])
 
-  // Lock the page behind the modal so it never scrolls underneath.
   useEffect(() => {
     const prev = document.body.style.overflow
     document.body.style.overflow = 'hidden'
@@ -440,105 +353,79 @@ function IncentiveModal({ initial, ngoOptions, saving, error, onSave, onClose })
     finally { setAiBusy(false) }
   }
 
-  const pillFor = (name) => {
-    const meta = NGO_META.find((m) => m.key !== 'all' && String(name || '').toUpperCase().includes(m.label))
-    return meta || null
-  }
-
-  const label = (t) => (
-    <label style={{ fontSize: 11.5, fontWeight: 700, color: C.text, display: 'block', marginBottom: 6 }}>{t}</label>
-  )
-  const box = {
-    width: '100%', boxSizing: 'border-box', padding: '0 12px', height: 38,
-    borderRadius: 9, border: `1px solid ${C.line}`, background: '#fff',
-    color: C.text, fontSize: 13, outline: 'none', fontFamily: 'inherit',
-  }
-
   const pills = [{ id: '', name: 'All NGOs' }, ...(ngoOptions || [])]
+  const isAllActive = String(form.ngo_id || '') === ''
 
   return (
-    <div style={{ position: 'fixed', inset: 0, zIndex: 99992, background: 'rgba(18,35,63,.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16, overflow: 'auto' }} onClick={onClose}>
-      <div onClick={(e) => e.stopPropagation()} style={{ width: 'min(520px, calc(100vw - 32px))', maxHeight: 'calc(100vh - 24px)', overflowY: 'auto', background: '#fff', border: `1px solid ${C.line}`, borderRadius: 14, boxShadow: '0 24px 60px rgba(18,35,63,.18)', margin: 'auto' }}>
-        <div style={{ padding: '16px 20px', borderBottom: '1px solid #EEF2F8', display: 'flex', alignItems: 'center', gap: 10, position: 'sticky', top: 0, background: '#fff' }}>
-          <span style={{ width: 32, height: 32, borderRadius: 9, background: '#FFF7E8', color: '#B7791F', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-            <Trophy size={16} weight="fill" />
-          </span>
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={{ fontSize: 15, fontWeight: 700, color: C.text }}>{initial ? 'Edit Incentive' : 'Create Incentive'}</div>
-            <div style={{ fontSize: 12, color: C.muted, marginTop: 1 }}>Reward top performers for an NGO</div>
+    <div className="inc-modal-overlay" onClick={onClose}>
+      <div className="si-modal" onClick={(e) => e.stopPropagation()}>
+        <div className="si-modal-head">
+          <span className="si-modal-ico"><Trophy size={18} weight="fill" /></span>
+          <div className="si-modal-head-copy">
+            <h2>{initial ? 'Edit Incentive' : 'Create Incentive'}</h2>
+            <p>Reward top performers for an NGO</p>
           </div>
-          <button type="button" onClick={onClose} aria-label="Close" style={{ width: 28, height: 28, borderRadius: 8, border: '1px solid #E2EAF5', background: '#fff', color: C.muted, display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', flexShrink: 0 }}>
-            <X size={14} weight="bold" />
+          <button type="button" className="si-modal-close" onClick={onClose} aria-label="Close modal">
+            <X size={16} weight="bold" />
           </button>
         </div>
 
-        <div style={{ padding: '16px 20px 0', display: 'flex', flexDirection: 'column', gap: 12 }}>
-          {error && (
-            <div style={{ padding: '9px 12px', borderRadius: 8, background: '#FEF2F2', color: '#C0392B', fontSize: 12, fontWeight: 600 }}>{error}</div>
-          )}
-          <div>
-            {label('NGO')}
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        <div className="si-modal-form">
+          {error && <div className="inc-inline-error">{error}</div>}
+
+          <div className="si-modal-group">
+            <span className="si-modal-label">NGO</span>
+            <div className="si-ngo-pills">
               {pills.map((n) => {
                 const isActive = String(form.ngo_id || '') === String(n.id || '')
-                const meta = n.id ? pillFor(n.name) : NGO_META.find((m) => m.key === 'all')
                 return (
-                  <button key={n.id || 'all'} type="button" onClick={() => set('ngo_id', n.id || '')}
-                    style={{
-                      padding: '8px 14px', borderRadius: 999, cursor: 'pointer', fontFamily: 'inherit',
-                      fontSize: 12.5, fontWeight: 700, color: C.text, whiteSpace: 'nowrap',
-                      background: meta ? meta.bg : '#F8FAFD',
-                      border: `1.5px solid ${isActive ? (meta ? meta.accent : C.blue) : (meta ? meta.border : C.line)}`,
-                      boxShadow: isActive ? `0 0 0 1px ${meta ? meta.accent : C.blue}` : 'none',
-                    }}>
+                  <button key={n.id || 'all'} type="button"
+                    className={`si-ngo-pill${isActive ? ' is-active' : ''}`}
+                    onClick={() => set('ngo_id', n.id || '')}>
                     {n.name}
                   </button>
                 )
               })}
             </div>
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-            <div>
-              {label('Target (₹)')}
-              <input type="number" value={form.target_amount} onChange={(e) => set('target_amount', e.target.value)} placeholder="12000" style={box} />
-            </div>
-            <div>
-              {label('Reward (₹)')}
-              <input type="number" value={form.incentive_amount} onChange={(e) => set('incentive_amount', e.target.value)} placeholder="500" style={box} />
-            </div>
+
+          <div className="si-modal-grid2">
+            <label className="si-modal-field">
+              <span>Target (₹)</span>
+              <input type="number" value={form.target_amount} onChange={(e) => set('target_amount', e.target.value)} placeholder="12000" />
+            </label>
+            <label className="si-modal-field">
+              <span>Reward (₹)</span>
+              <input type="number" value={form.incentive_amount} onChange={(e) => set('incentive_amount', e.target.value)} placeholder="500" />
+            </label>
           </div>
-          <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
-              <label style={{ fontSize: 11.5, fontWeight: 700, color: C.text, display: 'block', flex: 1 }}>Title</label>
-              <button type="button" onClick={aiWrite} disabled={aiBusy || saving}
-                style={{ display: 'inline-flex', alignItems: 'center', gap: 5, height: 28, padding: '0 10px', borderRadius: 7, border: '1px solid #E2EAF5', background: '#fff', color: C.blue, fontSize: 11.5, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit', whiteSpace: 'nowrap' }}>
-                <Sparkle size={13} /> {aiBusy ? 'Writing…' : 'AI Write'}
+
+          <div className="si-modal-group">
+            <div className="si-label-row">
+              <span className="si-modal-label">Title</span>
+              <button type="button" className="si-ai-link" onClick={aiWrite} disabled={aiBusy || saving}>
+                <Sparkle size={14} /> <span>{aiBusy ? 'Writing…' : 'AI Write'}</span>
               </button>
             </div>
-            <input value={form.title} onChange={(e) => set('title', e.target.value)} placeholder="e.g. BSCT Collection Race" style={box} />
-            {aiError && (
-              <div style={{ fontSize: 11.5, color: '#C0392B', marginTop: 6 }}>{aiError}</div>
-            )}
+            <input className="si-modal-input" value={form.title} onChange={(e) => set('title', e.target.value)} placeholder="e.g. BSCT Collection Race" />
+            {aiError && <div className="inc-inline-error" style={{ marginTop: 8, marginBottom: 0 }}>{aiError}</div>}
           </div>
-          <div>
-            {label('Message')}
-            <textarea value={form.message} onChange={(e) => set('message', e.target.value)} placeholder="Whoever collects the fastest…" rows={2}
-              style={{ ...box, height: 'auto', minHeight: 56, padding: '8px 12px', resize: 'vertical' }} />
-          </div>
-          <div>
-            <label style={{ fontSize: 11.5, fontWeight: 700, color: C.text, display: 'block', marginBottom: 6 }}>End Time <span style={{ fontWeight: 500, color: C.muted }}>(optional — defaults to 7:00 PM today)</span></label>
-            <input type="time" value={form.end_at} onChange={(e) => set('end_at', e.target.value)} style={box} />
-            <div style={{ fontSize: 11, color: C.muted, marginTop: 4 }}>This race starts 3 minutes after you click start and counts until this time.</div>
-          </div>
+
+          <label className="si-modal-field">
+            <span>Message</span>
+            <textarea rows={3} value={form.message} onChange={(e) => set('message', e.target.value)} placeholder="Whoever collects the fastest…" />
+          </label>
+
+          <label className="si-modal-field">
+            <span>End Time <span className="si-modal-opt">(optional — defaults to 7:00 PM today)</span></span>
+            <input type="time" value={form.end_at} onChange={(e) => set('end_at', e.target.value)} />
+            <span className="si-modal-help">This race starts 3 minutes after you click start and counts until this time.</span>
+          </label>
         </div>
 
-        <div style={{ padding: '14px 20px 18px', display: 'flex', gap: 10 }}>
-          <button type="button" onClick={onClose} disabled={saving}
-            style={{ flex: 1, height: 38, borderRadius: 8, border: `1px solid ${C.line}`, background: '#fff', color: '#33475F', fontSize: 13, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' }}>
-            Cancel
-          </button>
-          <button type="button" onClick={() => onSave(form)} disabled={saving}
-            style={{ flex: 1, height: 38, borderRadius: 8, border: 'none', background: C.blue, color: '#fff', fontSize: 13, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' }}>
+        <div className="si-modal-foot">
+          <button type="button" className="si-modal-cancel" onClick={onClose} disabled={saving}>Cancel</button>
+          <button type="button" className="si-modal-submit" onClick={() => onSave(form)} disabled={saving}>
             {saving ? 'Saving…' : (initial ? 'Save' : 'Start')}
           </button>
         </div>
@@ -547,7 +434,7 @@ function IncentiveModal({ initial, ngoOptions, saving, error, onSave, onClose })
   )
 }
 
-// ─── View All modal (full leaderboard, dashboard stays Top 3) ───
+/* ─── View All modal (full leaderboard, dashboard stays Top 3) ─── */
 function ViewAllModal({ meta, rows, onClose }) {
   const max = rows.length ? Math.max(...rows.map((p) => Number(p.collected) || 0)) : 0
   useEffect(() => {
@@ -555,50 +442,47 @@ function ViewAllModal({ meta, rows, onClose }) {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [onClose])
-  // Lock the page behind the modal so it never scrolls underneath.
   useEffect(() => {
     const prev = document.body.style.overflow
     document.body.style.overflow = 'hidden'
     return () => { document.body.style.overflow = prev }
   }, [])
   return (
-    <div style={{ position: 'fixed', inset: 0, zIndex: 99991, background: 'rgba(18,35,63,.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }} onClick={onClose}>
-      <div onClick={(e) => e.stopPropagation()} style={{ width: 'min(480px, 100%)', maxHeight: '84vh', display: 'flex', flexDirection: 'column', background: '#fff', border: `1px solid ${C.line}`, borderRadius: 14, boxShadow: '0 24px 60px rgba(18,35,63,.18)', overflow: 'hidden' }}>
-        <div style={{ padding: '14px 18px', borderBottom: '1px solid #EEF2F8', background: meta.bg, display: 'flex', alignItems: 'center', gap: 10 }}>
-          <Trophy size={16} weight="fill" color={meta.accent} style={{ flexShrink: 0 }} />
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={{ fontSize: 14, fontWeight: 700, color: C.text }}>{meta.label} · Leaderboard</div>
-            <div style={{ fontSize: 11.5, color: C.muted, marginTop: 1 }}>{rows.length} performer{rows.length !== 1 ? 's' : ''}</div>
+    <div className="inc-modal-overlay" onClick={onClose}>
+      <div className="si-vmodal" onClick={(e) => e.stopPropagation()}>
+        <div className="si-vmodal-head">
+          <Trophy size={16} weight="fill" />
+          <div className="si-vmodal-copy">
+            <div className="si-vmodal-title">{meta.label} · Leaderboard</div>
+            <div className="si-vmodal-sub">{rows.length} performer{rows.length !== 1 ? 's' : ''}</div>
           </div>
-          <button type="button" onClick={onClose} aria-label="Close" style={{ width: 28, height: 28, borderRadius: 8, border: '1px solid #E2EAF5', background: '#fff', color: C.muted, display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', flexShrink: 0 }}>
+          <button type="button" className="si-modal-close" onClick={onClose} aria-label="Close">
             <X size={14} weight="bold" />
           </button>
         </div>
-        <div className="si-noscroll" style={{ overflowY: 'auto', padding: '6px 18px 14px' }}>
-          {rows.length === 0 && (
-            <div style={{ padding: 24, textAlign: 'center', fontSize: 12.5, color: C.muted }}>No verified collections yet.</div>
-          )}
-          {rows.map((p, i) => <TopRow key={p.worker_id || i} p={{ ...p, accent: meta.accent }} i={i} max={max} />)}
+        <div className="si-vmodal-body">
+          {rows.length === 0 && <div className="si-vmodal-empty">No verified collections yet.</div>}
+          {rows.map((p, i) => <TopRow key={p.worker_id || i} p={p} i={i} max={max} />)}
         </div>
       </div>
     </div>
   )
 }
 
-// ─── Main page ──────────────────────────────────────────
+/* ─── Main page ─── */
 export default function SpecialIncentives() {
   const [history, setHistory] = useState([])
   const [ngos, setNgos] = useState([])
-  const [selected, setSelected] = useState('all')
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState(null)
   const [busyId, setBusyId] = useState(null)
-  const [confirm, setConfirm] = useState(null) // pending destructive action | null
+  const [confirm, setConfirm] = useState(null)
   const [confirmBusy, setConfirmBusy] = useState(false)
-  const [modal, setModal] = useState(null) // null | { mode: 'create' } | { mode: 'edit', inc }
+  const [modal, setModal] = useState(null)
   const [modalSaving, setModalSaving] = useState(false)
   const [modalError, setModalError] = useState('')
-  const [viewAll, setViewAll] = useState(null) // ngo meta key
+  const [viewAll, setViewAll] = useState(null)
+  const [histFilter, setHistFilter] = useState('ended')
 
   const loadHistory = useCallback(async () => {
     try {
@@ -612,6 +496,11 @@ export default function SpecialIncentives() {
   }, [])
 
   useEffect(() => { loadHistory() }, [loadHistory])
+  useEffect(() => {
+    const open = () => { setModalError(''); setModal({ mode: 'create' }) }
+    window.addEventListener('sa:create-incentive', open)
+    return () => window.removeEventListener('sa:create-incentive', open)
+  }, [])
   useEffect(() => {
     let alive = true
     api('/ngos').then((list) => { if (alive) setNgos(Array.isArray(list) ? list : []) }).catch(() => {})
@@ -628,7 +517,6 @@ export default function SpecialIncentives() {
   useRealtime('special_incentives', { event: '*', onInsert: reloadSoon, onUpdate: reloadSoon, onDelete: reloadSoon })
   useRealtime('special_incentive_progress', { event: '*', onInsert: reloadSoon, onUpdate: reloadSoon, onDelete: reloadSoon })
 
-  // Resolve the four fixed NGO buckets to real ids.
   const buckets = useMemo(() => NGO_META.map((m) => ({
     ...m,
     ngo_id: matchNgoId(ngos, m.key),
@@ -638,7 +526,6 @@ export default function SpecialIncentives() {
     i.status === 'active' && !i.archived_at && (key === 'all' ? true : String(i.ngo_id) === String(ngo_id))
   ), [history])
 
-  // Leaderboard rows per bucket (active incentives only).
   const boards = useMemo(() => {
     const out = {}
     const rowOf = (r, ngoLabel) => ({
@@ -652,8 +539,6 @@ export default function SpecialIncentives() {
       const incs = b.key === 'all'
         ? (history || []).filter((i) => i.status === 'active' && !i.archived_at)
         : activeOf(b.key, b.ngo_id)
-      // Zero-collection rows stay: a race that just started has seeded ₹0
-      // contenders and must already show on the leaderboard.
       const merged = []
       for (const inc of incs) {
         for (const r of inc.leaderboard || []) {
@@ -661,7 +546,6 @@ export default function SpecialIncentives() {
         }
       }
       merged.sort((a, b2) => (b2.collected || 0) - (a.collected || 0))
-      // De-dupe performers appearing in several races (keep their best).
       const seen = new Set()
       out[b.key] = merged.filter((p) => {
         if (seen.has(p.worker_id)) return false
@@ -672,41 +556,16 @@ export default function SpecialIncentives() {
     return out
   }, [buckets, history, activeOf])
 
-  const filteredHistory = useMemo(() => {
-    if (selected === 'all') return history
-    const b = buckets.find((x) => x.key === selected)
-    if (!b || !b.ngo_id) return []
-    return (history || []).filter((i) => String(i.ngo_id) === String(b.ngo_id))
-  }, [history, selected, buckets])
-
-  // History section filter tabs: All | Ended | Archived.
-  const [histFilter, setHistFilter] = useState('all')
+  // History filters: Ended (all closed / won races) | Archived.
   const endedList = useMemo(
-    () => (history || []).filter((i) => (i.status === 'ended' || i.status === 'cancelled') && !i.archived_at),
+    () => (history || []).filter((i) => i.status !== 'active' && !i.archived_at),
     [history]
   )
   const archivedList = useMemo(
     () => (history || []).filter((i) => !!i.archived_at),
     [history]
   )
-  const visibleHistory = histFilter === 'ended'
-    ? endedList.filter((i) => selected === 'all' || String(i.ngo_id) === String((buckets.find((x) => x.key === selected) || {}).ngo_id))
-    : histFilter === 'archived'
-      ? archivedList.filter((i) => selected === 'all' || String(i.ngo_id) === String((buckets.find((x) => x.key === selected) || {}).ngo_id))
-      : filteredHistory
-  // No "All" pill — the base view shows everything; picking an active
-  // filter again clears it back to all.
-  const histFilterBtn = (key, label) => {
-    const isActive = histFilter === key
-    return (
-      <button key={key} type="button" onClick={() => setHistFilter(isActive ? 'all' : key)}
-        style={{
-          padding: '5px 12px', borderRadius: 999, border: `1px solid ${isActive ? C.blue : C.line}`,
-          background: isActive ? '#E8F3FF' : '#fff', color: isActive ? C.blue : C.muted,
-          fontSize: 11.5, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit', whiteSpace: 'nowrap',
-        }}>{label}</button>
-    )
-  }
+  const visibleHistory = histFilter === 'archived' ? archivedList : endedList
 
   // A race is live only after its start moment — it starts 3 minutes after
   // being created, so the board doesn't flash a "LIVE" card before that.
@@ -723,8 +582,6 @@ export default function SpecialIncentives() {
     if (!String(form.title).trim()) { setModalError('Title is required'); return }
     if (!(Number(form.target_amount) > 0)) { setModalError('Target must be more than zero'); return }
     if (!(Number(form.incentive_amount) > 0)) { setModalError('Reward must be more than zero'); return }
-    // A race always starts "today" — 3 minutes from now. An already-live race
-    // being edited keeps its original start so it is not restarted.
     const startAt = modal?.mode === 'edit' && modal.inc?.start_at
       ? new Date(modal.inc.start_at)
       : new Date(Date.now() + 3 * 60 * 1000)
@@ -830,120 +687,115 @@ export default function SpecialIncentives() {
 
   return (
     <div className="si-scope">
-      <style>{SI_CSS}</style>
-
-      {/* Main grid */}
-          <div className="si-grid">
-            <div className="si-col">
-              <div className="si-panel">
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12, flexWrap: 'wrap' }}>
-                  <span style={{ width: 32, height: 32, borderRadius: 9, background: '#FFF7E8', color: '#B7791F', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                    <Trophy size={16} weight="fill" />
-                  </span>
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ fontSize: 18, fontWeight: 700, color: C.text, lineHeight: 1.2 }}>Leaderboard</div>
-                    <div style={{ fontSize: 12, color: C.muted, marginTop: 1 }}>Top 3 performers for each NGO</div>
-                  </div>
-                  <button type="button" onClick={() => { setModalError(''); setModal({ mode: 'create' }) }}
-                    style={{ display: 'inline-flex', alignItems: 'center', gap: 6, height: 32, padding: '0 12px', borderRadius: 8, border: 'none', background: C.blue, color: '#fff', fontSize: 12, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit', whiteSpace: 'nowrap' }}>
-                    <Plus size={14} weight="bold" /> Create New
-                  </button>
-                </div>
-
-                {loading ? (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                    {[0, 1, 2, 3].map((i) => (
-                      <div key={i} className="si-shimmer" style={{ height: 148, borderRadius: 10 }} />
-                    ))}
-                  </div>
-                ) : loadError ? (
-                  <div style={{ padding: '40px 16px', textAlign: 'center' }}>
-                    <div style={{ fontSize: 13.5, fontWeight: 600, color: C.text }}>Unable to load leaderboard</div>
-                    <div style={{ fontSize: 12, color: C.muted, marginTop: 4 }}>{loadError}</div>
-                    <button type="button" onClick={refresh}
-                      style={{ marginTop: 12, display: 'inline-flex', alignItems: 'center', gap: 6, height: 32, padding: '0 14px', borderRadius: 8, border: '1px solid #E2EAF5', background: '#fff', color: C.blue, fontSize: 12, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' }}>
-                      <ArrowsClockwise size={14} /> Retry
-                    </button>
-                  </div>
-                ) : !hasLive ? null : (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                    {buckets
-                      // Only buckets holding a live race render — dead NGO
-                      // cards ("No verified collections yet" with no race
-                      // behind them) stay hidden.
-                      .filter((b) => (boards[b.key] || []).length > 0 || activeOf(b.key, b.ngo_id).length > 0)
-                      .map((b) => (
-                        <NgoCard key={b.key} meta={b} rows={boards[b.key] || []} onViewAll={() => setViewAll(b.key)} />
-                      ))}
-                  </div>
-                )}
+      <div className="si-grid">
+        {/* Left Column: Leaderboard */}
+        <div className="si-col">
+          <section className="si-panel">
+            <div className="si-panel-head">
+              <span className="si-head-ico is-amber"><Trophy size={18} weight="fill" /></span>
+              <div className="si-head-copy">
+                <h2>Leaderboard</h2>
+                <p>Top 3 performers for each NGO</p>
               </div>
             </div>
 
-            <div className="si-col">
-              <div className="si-panel">
-                <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12 }}>
-                  <span style={{ width: 32, height: 32, borderRadius: 9, background: '#E8F3FF', color: C.blue, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                    <ClockCounterClockwise size={16} />
-                  </span>
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ fontSize: 18, fontWeight: 700, color: C.text, lineHeight: 1.2 }}>History</div>
-                    <div style={{ fontSize: 12, color: C.muted, marginTop: 1 }}>All incentives across NGOs</div>
-                  </div>
+            {loading ? (
+              <div className="si-pad-list">
+                {[0, 1, 2, 3].map((i) => (
+                  <div key={i} className="si-shimmer" style={{ height: 148, borderRadius: 12 }} />
+                ))}
+              </div>
+            ) : loadError ? (
+              <div className="si-state">
+                <div className="si-state-title">Unable to load leaderboard</div>
+                <div className="si-state-sub">{loadError}</div>
+                <button type="button" className="si-btn-outline" onClick={refresh}>
+                  <ArrowsClockwise size={14} /> Retry
+                </button>
+              </div>
+            ) : !hasLive ? (
+              <div className="si-empty">
+                <span className="si-empty-ico"><Timer size={22} /></span>
+                <div className="si-empty-copy">
+                  <p className="si-empty-title">No active race right now</p>
+                  <p className="si-empty-sub">Start an NGO collection race to track live top 3 performers across BSCT, MANN, and AFLF.</p>
                 </div>
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
-                  {histFilterBtn('ended', `Ended${endedList.length ? ` (${endedList.length})` : ''}`)}
-                  {histFilterBtn('archived', `Archived${archivedList.length ? ` (${archivedList.length})` : ''}`)}
-                </div>
+                <button type="button" className="si-btn-ghost" onClick={() => { setModalError(''); setModal({ mode: 'create' }) }}>
+                  <Zap size={15} />
+                  <span>Launch quick race</span>
+                </button>
+              </div>
+            ) : (
+              <div className="si-live-list">
+                {buckets
+                  .filter((b) => (boards[b.key] || []).length > 0 || activeOf(b.key, b.ngo_id).length > 0)
+                  .map((b) => (
+                    <NgoCard key={b.key} meta={b} rows={boards[b.key] || []} onViewAll={() => setViewAll(b.key)} />
+                  ))}
+              </div>
+            )}
+          </section>
+        </div>
 
-                {loading ? (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                    {[0, 1, 2].map((i) => (
-                      <div key={i} className="si-shimmer" style={{ height: 64, borderRadius: 10 }} />
-                    ))}
-                  </div>
-                ) : loadError ? (
-                  <div style={{ padding: '40px 16px', textAlign: 'center' }}>
-                    <div style={{ fontSize: 13.5, fontWeight: 600, color: C.text }}>Unable to load history</div>
-                    <div style={{ fontSize: 12, color: C.muted, marginTop: 4 }}>{loadError}</div>
-                    <button type="button" onClick={refresh}
-                      style={{ marginTop: 12, display: 'inline-flex', alignItems: 'center', gap: 6, height: 32, padding: '0 14px', borderRadius: 8, border: '1px solid #E2EAF5', background: '#fff', color: C.blue, fontSize: 12, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' }}>
-                      <ArrowsClockwise size={14} /> Retry
-                    </button>
-                  </div>
-                ) : visibleHistory.length === 0 ? (
-                  <div style={{ padding: '60px 20px', textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}>
-                    <span style={{ width: 60, height: 60, borderRadius: '50%', background: '#E8F3FF', color: '#6C8EBF', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                      <FileText size={28} />
-                    </span>
-                    <div style={{ fontSize: 14, fontWeight: 700, color: C.text, marginTop: 12 }}>
-                      {histFilter === 'ended' ? 'No ended incentives' : histFilter === 'archived' ? 'No archived incentives' : 'History will appear here'}
-                    </div>
-                    <div style={{ fontSize: 12.5, color: C.muted, marginTop: 4, lineHeight: 1.55 }}>
-                      {histFilter === 'all'
-                        ? (<>Select an NGO or create a new incentive<br />to see the history.</>)
-                        : 'Incentives will appear here when they close.'}
-                    </div>
-                  </div>
-                ) : (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                    {visibleHistory.map((inc) => (
-                      <HistoryRow
-                        key={inc.id}
-                        inc={inc}
-                        busyId={busyId}
-                        onEdit={(row) => { setModalError(''); setModal({ mode: 'edit', inc: row }) }}
-                        onCancel={cancelInc}
-                        onArchive={archiveInc}
-                        onDelete={removeInc}
-                        onSent={() => loadHistory()}
-                      />
-                    ))}
-                  </div>
-                )}
+        {/* Right Column: History */}
+        <div className="si-col">
+          <section className="si-panel">
+            <div className="si-panel-head si-panel-head-split">
+              <div className="si-panel-head-left">
+                <span className="si-head-ico is-sky"><ClockCounterClockwise size={18} /></span>
+                <div className="si-head-copy">
+                  <h2>History</h2>
+                  <p>All incentives across NGOs</p>
+                </div>
+              </div>
+              <div className="si-seg" role="tablist" aria-label="History filter">
+                <button type="button" className={histFilter === 'ended' ? 'is-active' : ''} onClick={() => setHistFilter('ended')}>Ended</button>
+                <button type="button" className={histFilter === 'archived' ? 'is-active' : ''} onClick={() => setHistFilter('archived')}>
+                  Archived{archivedList.length ? ` (${archivedList.length})` : ''}
+                </button>
               </div>
             </div>
-          </div>
+
+            {loading ? (
+              <div className="si-pad-list">
+                {[0, 1, 2].map((i) => (
+                  <div key={i} className="si-shimmer" style={{ height: 96, borderRadius: 12 }} />
+                ))}
+              </div>
+            ) : loadError ? (
+              <div className="si-state">
+                <div className="si-state-title">Unable to load history</div>
+                <div className="si-state-sub">{loadError}</div>
+                <button type="button" className="si-btn-outline" onClick={refresh}>
+                  <ArrowsClockwise size={14} /> Retry
+                </button>
+              </div>
+            ) : visibleHistory.length === 0 ? (
+              <div className="si-state si-state-tall">
+                <span className="si-state-ico"><FileText size={24} /></span>
+                <div className="si-state-title">{histFilter === 'ended' ? 'No ended incentives' : 'No archived incentives'}</div>
+                <div className="si-state-sub">Incentives will appear here when they close.</div>
+              </div>
+            ) : (
+              <div className="si-history-list">
+                {visibleHistory.map((inc) => (
+                  <HistoryRow
+                    key={inc.id}
+                    inc={inc}
+                    busyId={busyId}
+                    onEdit={(row) => { setModalError(''); setModal({ mode: 'edit', inc: row }) }}
+                    onCancel={cancelInc}
+                    onArchive={archiveInc}
+                    onDelete={removeInc}
+                    onSent={() => loadHistory()}
+                  />
+                ))}
+              </div>
+            )}
+          </section>
+        </div>
+      </div>
+
       {modal && (
         <IncentiveModal
           initial={modal.mode === 'edit' ? modal.inc : null}

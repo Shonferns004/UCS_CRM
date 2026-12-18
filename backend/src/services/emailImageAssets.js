@@ -65,6 +65,32 @@ export async function buildInlineImageAttachments(html) {
   let index = 0;
 
   for (const src of sources) {
+    // Self-contained data URLs (new uploads on local installs): decode and
+    // attach inline so recipients anywhere see the image without any server.
+    const dataMatch = /^data:image\/(png|jpe?g|gif|webp);base64,([\s\S]+)$/i.exec(src);
+    if (dataMatch) {
+      const ext = dataMatch[1].toLowerCase() === 'jpg' ? 'jpeg' : dataMatch[1].toLowerCase();
+      const contentType = ext === 'jpg' ? 'image/jpeg' : `image/${ext}`;
+      try {
+        const content = Buffer.from(dataMatch[2], 'base64');
+        if (!content.length || totalBytes + content.length > MAX_TOTAL_BYTES) continue;
+        totalBytes += content.length;
+        index += 1;
+        const cid = `emailasset${index}.${crypto.randomBytes(6).toString('hex')}@ucs-crm`;
+        cidBySrc.set(src, cid);
+        attachments.push({
+          filename: `embedded-image-${index}.${ext === 'jpeg' ? 'jpg' : ext}`,
+          content,
+          contentType,
+          cid,
+          contentDisposition: 'inline',
+        });
+      } catch {
+        // Keep original data URL if decoding fails.
+      }
+      continue;
+    }
+
     const fileName = resolveLocalEmailAsset(src);
     if (!fileName) continue;
     const ext = path.extname(fileName).slice(1).toLowerCase();
@@ -86,6 +112,7 @@ export async function buildInlineImageAttachments(html) {
         content,
         contentType,
         cid,
+        contentDisposition: 'inline',
       });
     } catch {
       // File moved or unreadable: keep the original URL rather than breaking
@@ -104,6 +131,39 @@ export async function buildInlineImageAttachments(html) {
   });
 
   return { html: rewritten, attachments };
+}
+
+/**
+ * Replace local email-asset URLs with data URLs for preview HTML so previews
+ * opened from another device/browser still show uploaded images.
+ */
+export async function inlineLocalEmailAssetsForPreview(html) {
+  const source = String(html || '');
+  if (!source) return source;
+  const sources = new Set();
+  for (const match of source.matchAll(/<img\b[^>]*\bsrc=(["'])([^"']+)\1/gi)) {
+    if (resolveLocalEmailAsset(match[2])) sources.add(match[2]);
+  }
+  if (!sources.size) return source;
+  const dataBySrc = new Map();
+  for (const src of sources) {
+    const fileName = resolveLocalEmailAsset(src);
+    const ext = path.extname(fileName || '').slice(1).toLowerCase();
+    const contentType = MIME_BY_EXT[ext];
+    if (!fileName || !contentType) continue;
+    try {
+      const content = await fs.promises.readFile(path.join(EMAIL_ASSET_DIR, fileName));
+      if (content.length) dataBySrc.set(src, `data:${contentType};base64,${content.toString('base64')}`);
+    } catch { /* leave original URL */ }
+  }
+  if (!dataBySrc.size) return source;
+  return source.replace(/<img\b[^>]*>/gi, (tag) => {
+    const match = /\bsrc=(["'])([^"']+)\1/i.exec(tag);
+    if (!match) return tag;
+    const replacement = dataBySrc.get(match[2]);
+    if (!replacement) return tag;
+    return tag.replace(/(\bsrc=)(["'])([^"']+)\2/i, (_all, prefix, quote) => `${prefix}${quote}${replacement}${quote}`);
+  });
 }
 
 export default buildInlineImageAttachments;

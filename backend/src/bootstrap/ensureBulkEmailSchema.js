@@ -188,7 +188,7 @@ export async function ensureBulkEmailSchema() {
     CREATE TABLE IF NOT EXISTS bulk_email_replies (
       message_id TEXT PRIMARY KEY,
       campaign_id BIGINT,
-      lead_id BIGINT,
+      lead_id UUID,
       from_email TEXT,
       from_name TEXT,
       subject TEXT,
@@ -196,6 +196,21 @@ export async function ensureBulkEmailSchema() {
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
   `);
+  // Older installs created lead_id as BIGINT while leads.id is UUID, which made
+  // every reply-list join fail with "operator does not exist: uuid = bigint".
+  // Preserve the reply rows (their message/subject/body still matter) and null
+  // the unusable numeric lead link before switching the column type.
+  const ensureLeadIdUuid = async (table) => {
+    const { rows } = await db._pool.query(
+      `SELECT data_type FROM information_schema.columns
+        WHERE table_schema = 'public' AND table_name = $1 AND column_name = 'lead_id'`,
+      [table],
+    );
+    if (rows[0] && rows[0].data_type !== 'uuid') {
+      await db._pool.query(`ALTER TABLE ${table} ALTER COLUMN lead_id TYPE uuid USING NULL::uuid`);
+    }
+  };
+  await ensureLeadIdUuid('bulk_email_replies');
   await db._pool.query(`CREATE INDEX IF NOT EXISTS idx_bulk_email_replies_campaign ON bulk_email_replies(campaign_id);`);
   await db._pool.query(`CREATE INDEX IF NOT EXISTS idx_bulk_email_replies_lead ON bulk_email_replies(lead_id);`);
   // The fresh reply text (quoted thread stripped) is stored with the message so
@@ -245,10 +260,11 @@ export async function ensureBulkEmailSchema() {
       received_at TIMESTAMPTZ,
       is_read BOOLEAN NOT NULL DEFAULT FALSE,
       campaign_id BIGINT,
-      lead_id BIGINT,
+      lead_id UUID,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
   `);
+  await ensureLeadIdUuid('email_messages');
   await db._pool.query(`CREATE UNIQUE INDEX IF NOT EXISTS idx_email_messages_unique ON email_messages(account_email, message_id);`);
   await db._pool.query(`CREATE INDEX IF NOT EXISTS idx_email_messages_list ON email_messages(account_email, received_at DESC);`);
   await db._pool.query(`CREATE INDEX IF NOT EXISTS idx_email_messages_campaign ON email_messages(campaign_id);`);

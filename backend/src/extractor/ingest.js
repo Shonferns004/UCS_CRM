@@ -123,11 +123,13 @@ export async function ingestCaptureBatch({ batch, userId = null }) {
   const result = {
     accepted: 0,
     updated: 0,
+    skipped: 0,
     duplicatesIgnored: 0,
     rejected: 0,
     rejections: [],
     batchId: batch.batchId,
   };
+  const ownerUserId = userId != null && String(userId).trim() ? String(userId).trim() : null;
 
   /** @type {Array<{lead: object, rowHash: string, rowIndex: number}>} */
   const inputs = [];
@@ -166,7 +168,7 @@ export async function ingestCaptureBatch({ batch, userId = null }) {
     const hashes = inputs.map((input) => input.rowHash);
     const existingRows = hashes.length
       ? await client.query(
-          `SELECT row_hash, last_batch_id
+          `SELECT row_hash, last_batch_id, owner_user_id
              FROM extractor_leads
             WHERE row_hash = ANY($1::text[])`,
           [hashes],
@@ -175,8 +177,22 @@ export async function ingestCaptureBatch({ batch, userId = null }) {
     const previousBatch = new Map(
       existingRows.rows.map((row) => [row.row_hash, row.last_batch_id]),
     );
+    const existingOwner = new Map(
+      existingRows.rows.map((row) => [row.row_hash, row.owner_user_id]),
+    );
 
-    for (const input of inputs) {
+    // A lead belongs to the first extractor. Capturing the same business again
+    // under a different owner skips it instead of handing the lead to them.
+    const processable = inputs.filter((input) => {
+      const owner = existingOwner.get(input.rowHash);
+      if (owner && ownerUserId && String(owner) !== ownerUserId) {
+        result.skipped += 1;
+        return false;
+      }
+      return true;
+    });
+
+    for (const input of processable) {
       const lead = input.lead;
       const upsert = await client.query(
         `INSERT INTO extractor_leads (
@@ -184,10 +200,11 @@ export async function ingestCaptureBatch({ batch, userId = null }) {
            phone_e164, phone_raw, phone_region_state, phone_region_city,
            phone_region_source, phone_line_type, website, email,
            source_names, source_url, captured_at, verification_status,
-           lead_status, last_fetched_at, row_hash, first_batch_id, last_batch_id, folder_id
+           lead_status, last_fetched_at, row_hash, first_batch_id, last_batch_id, folder_id,
+           owner_user_id
          ) VALUES (
            $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,
-           $18,$19,$20,$21,$22,$23,$24
+           $18,$19,$20,$21,$22,$23,$24,$25
          )
          ON CONFLICT (row_hash) DO UPDATE SET
            display_name = EXCLUDED.display_name,
@@ -212,6 +229,7 @@ export async function ingestCaptureBatch({ batch, userId = null }) {
            last_fetched_at = EXCLUDED.last_fetched_at,
            last_batch_id = EXCLUDED.last_batch_id,
            folder_id = COALESCE(EXCLUDED.folder_id, extractor_leads.folder_id),
+           owner_user_id = COALESCE(extractor_leads.owner_user_id, EXCLUDED.owner_user_id),
            updated_at = NOW()
          RETURNING (xmax = 0) AS inserted, last_batch_id`,
         [
@@ -239,6 +257,7 @@ export async function ingestCaptureBatch({ batch, userId = null }) {
           batch.batchId,
           batch.batchId,
           lead.folderId,
+          ownerUserId,
         ],
       );
 
@@ -249,11 +268,11 @@ export async function ingestCaptureBatch({ batch, userId = null }) {
       else result.updated += 1;
     }
 
-    if (inputs.length) {
+    if (processable.length) {
       const values = [];
       const placeholders = [];
       let i = 1;
-      for (const input of inputs) {
+      for (const input of processable) {
         placeholders.push(`($${i++}, $${i++}, $${i++}, $${i++})`);
         values.push(batch.batchId, input.rowHash, WORKSPACE, input.rowIndex);
       }

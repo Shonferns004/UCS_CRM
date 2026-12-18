@@ -1,0 +1,1421 @@
+/* UFS Admin Panel — mockup-aligned shell + Stations & FROs page */
+.panel-ngo-admin {
+  --ufs-primary: #3e4f32;
+  --ufs-primary-container: #526644;
+  --ufs-secondary: #904d00;
+  --ufs-secondary-container: #fef3c7;
+  --ufs-on-secondary-container: #663500;
+  --ufs-tertiary: #0369a1;
+  --ufs-tertiary-container: #e0f2fe;
+  --ufs-on-tertiary-container: #0c4a6e;
+  --ufs-error: #ba1a1a;
+  --ufs-error-container: #ffdad6;
+  --ufs-on-error-container: #93000a;
+  --ufs-surface: #f8faf7;
+  --ufs-card: #ffffff;
+  --ufs-low: #f8faf7;
+  --ufs-container: #f1f4ee;
+  --ufs-high: #eaefe6;
+  --ufs-highest: #e2e8dd;
+  --ufs-variant: #e9efe4;
+  --ufs-line: #dce2d8;
+  --ufs-ink: #141912;
+  --ufs-soft: #485244;
+  --ufs-muted: #6c7668;
+  --ufs-font: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --ufs-mono: 'DM Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  --bg: #f8faf7;
+  --card-bg: #ffffff;
+  --line: #dce2d8;
+  --ink: #141912;
+  --ink-soft: #485244;
+  --sage: #3e4f32;
+  --sage-light: #526644;
+
+  --rail-w: 288px;
+  --rail-w-rail: 76px;
+  --rail-bg: #ffffff;
+  --rail-line: #dce2d8;
+  --rail-ink: #141912;
+  --rail-muted: #485244;
+  --rail-accent: #3e4f32;
+  --rail-hover: #f8faf7;
+  --rail-active: #e9efe4;
+  --rail-item-h: 36px;
+  --rail-radius: 8px;
+  font-family: var(--ufs-font);
+  background: #f8faf7 !important;
+}
+
+/* Theme presets write --bg/--card-bg inline on the panel root, which made the
+   page background white instead of the mockup surface. Keep the shell on the
+   mockup background across every admin route. */
+.panel-ngo-admin .app,
+.panel-ngo-admin .main,
+.panel-ngo-admin .content-body {
+  background: #f8faf7 !important;
+}
+
+/* ------------------------------ Sidebar ------------------------------ */
+.panel-ngo-admin .app > .sidebar {
+  padding: 14px !important;
+  background: var(--ufs-card);
+  border-right: 1px solid var(--ufs-line);
+  font-family: var(--ufs-font);
+}
+.panel-ngo-admin .app > .sidebar .sb-header {
+  min-height: 0;
+  padding: 0 0 12px;
+  gap: 10px;
+  border-bottom: 1px solid var(--ufs-line);
+}
+.panel-ngo-admin .app > .sidebar .sb-mark {
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  background: var(--ufs-primary-container);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 600;
+}
+.panel-ngo-admin .app > .sidebar .sb-brand h1 {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--ufs-ink);
+}
+.panel-ngo-admin .app > .sidebar .sb-brand span {
+  margin-top: 1px;
+  font-family: var(--ufs-mono);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ufs-soft);
+}
+.panel-ngo-admin .app > .sidebar .sb-collapse {
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--ufs-line);
+  border-radius: 8px;
+  background: var(--ufs-low);
+  color: var(--ufs-soft);
+}
+.panel-ngo-admin .app > .sidebar .sb-collapse:hover {
+  background: var(--ufs-container);
+  border-color: var(--ufs-line);
+  color: var(--ufs-ink);
+}
+
+.panel-ngo-admin .sb-filter-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 34px;
+  margin: 2px 0;
+  padding: 0 30px 0 31px;
+  border: 1px solid var(--ufs-line);
+  border-radius: 8px;
+  background: var(--ufs-low);
+  flex-shrink: 0;
+}
+.panel-ngo-admin .sb-filter-icon {
+  position: absolute;
+  left: 10px;
+  color: var(--ufs-soft);
+  pointer-events: none;
+}
+.panel-ngo-admin .sb-filter-input {
+  width: 100%;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--ufs-ink);
+  font-family: var(--ufs-font);
+  font-size: 12px;
+  line-height: 18px;
+}
+.panel-ngo-admin .sb-filter-input::placeholder { color: var(--ufs-soft); }
+.panel-ngo-admin .sb-filter-wrap:focus-within {
+  border-color: var(--ufs-primary);
+  background: #ffffff;
+  box-shadow: 0 0 0 1px var(--ufs-primary);
+}
+.panel-ngo-admin .sb-filter-kbd {
+  position: absolute;
+  right: 7px;
+  padding: 1px 5px;
+  border: 1px solid var(--ufs-line);
+  border-radius: 6px;
+  background: #ffffff;
+  font-family: var(--ufs-mono);
+  font-size: 9px;
+  line-height: 14px;
+  color: var(--ufs-soft);
+  pointer-events: none;
+}
+
+.panel-ngo-admin .app > .sidebar .sidebar-nav {
+  gap: 2px;
+  padding: 4px 0 8px;
+}
+.panel-ngo-admin .app > .sidebar .sb-section {
+  margin: 2px 0 4px;
+  padding: 0 8px;
+  font-family: var(--ufs-mono);
+  font-size: 9.5px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--ufs-soft);
+  opacity: 1;
+}
+.panel-ngo-admin .sb-filter-empty {
+  padding: 12px 8px;
+  font-size: 11.5px;
+  color: var(--ufs-soft);
+  text-align: center;
+}
+.panel-ngo-admin .app > .sidebar .snav-item {
+  min-height: 34px;
+  padding: 0 9px;
+  gap: 9px;
+  border-radius: 8px;
+  color: var(--ufs-soft);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 18px;
+}
+.panel-ngo-admin .app > .sidebar .snav-item:hover {
+  background: var(--ufs-low);
+  color: var(--ufs-ink);
+  transform: none;
+}
+.panel-ngo-admin .app > .sidebar .snav-item:active { transform: translateY(1px); }
+.panel-ngo-admin .app > .sidebar .snav-item.active,
+.panel-ngo-admin .app > .sidebar .snav-item[aria-current='page'] {
+  background: var(--ufs-variant);
+  color: var(--ufs-primary);
+  font-weight: 600;
+}
+.panel-ngo-admin .app > .sidebar .ico {
+  width: 18px;
+  height: 18px;
+  color: var(--ufs-soft);
+}
+.panel-ngo-admin .app > .sidebar .snav-item:hover .ico { color: var(--ufs-ink); }
+.panel-ngo-admin .app > .sidebar .snav-item.active .ico,
+.panel-ngo-admin .app > .sidebar .snav-item[aria-current='page'] .ico { color: var(--ufs-primary); }
+.panel-ngo-admin .app > .sidebar .chat-nav-badge {
+  margin-left: auto;
+  min-width: 20px;
+  height: 18px;
+  padding: 0 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  background: var(--ufs-variant) !important;
+  color: var(--ufs-primary) !important;
+  font-family: var(--ufs-mono);
+  font-size: 9.5px;
+  font-weight: 500;
+}
+
+.panel-ngo-admin .app > .sidebar .sb-footer {
+  padding: 10px 0 0;
+  gap: 2px;
+  border-top: 1px solid var(--ufs-line);
+}
+.panel-ngo-admin .app > .sidebar .sb-footer .snav-item { width: 100%; }
+.panel-ngo-admin .app > .sidebar .sb-user {
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--ufs-line);
+  border-radius: 12px;
+  background: var(--ufs-low);
+}
+.panel-ngo-admin .app > .sidebar .sb-avatar {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--ufs-variant);
+  color: var(--ufs-primary);
+  font-size: 12px;
+  font-weight: 600;
+}
+.panel-ngo-admin .app > .sidebar .sb-user-body {
+  flex: 1;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  text-align: left;
+}
+.panel-ngo-admin .app > .sidebar .sb-user .sb-item-label {
+  font-size: 12.5px;
+  line-height: 17px;
+  font-weight: 600;
+  color: var(--ufs-ink);
+}
+.panel-ngo-admin .app > .sidebar .sb-user-sub {
+  font-size: 11px;
+  line-height: 15px;
+  color: var(--ufs-soft);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+.panel-ngo-admin .app > .sidebar .sb-user-chevron {
+  flex-shrink: 0;
+  color: var(--ufs-soft);
+}
+.panel-ngo-admin .app.nav-collapsed > .sidebar .sb-filter-wrap,
+.panel-ngo-admin .app.nav-collapsed > .sidebar .sb-section,
+.panel-ngo-admin .app.nav-collapsed > .sidebar .sb-user-body,
+.panel-ngo-admin .app.nav-collapsed > .sidebar .sb-user-chevron,
+.panel-ngo-admin .app.nav-collapsed > .sidebar .sb-filter-empty { display: none !important; }
+.panel-ngo-admin .app.nav-collapsed > .sidebar { padding: 14px 10px !important; align-items: center; }
+.panel-ngo-admin .app.nav-collapsed > .sidebar .sb-header { justify-content: center; width: 100%; }
+.panel-ngo-admin .app.nav-collapsed > .sidebar .sb-avatar { margin: 0 auto; }
+
+/* Topbar adopts the mockup surface/line palette */
+.panel-ngo-admin .main > .topbar {
+  background: #ffffff;
+  border-bottom: 1px solid var(--ufs-line);
+}
+.panel-ngo-admin .topbar .eyebrow { font-family: var(--ufs-mono); font-size: 10px; color: var(--ufs-soft); }
+.panel-ngo-admin .topbar h2 { font-family: var(--ufs-font); color: var(--ufs-ink); }
+
+/* ------------------------------ Stations & FROs page ------------------------------ */
+.panel-ngo-admin .station-mgmt-page {
+  padding: 16px !important;
+  margin: 0 !important;
+  background: #f8faf7 !important;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  font-family: var(--ufs-font);
+  color: var(--ufs-ink);
+}
+
+.nga-stf-topbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  background: var(--ufs-card);
+  border: 1px solid var(--ufs-line);
+  border-radius: 16px;
+  box-shadow: 0 1px 3px rgba(20, 25, 18, 0.06);
+}
+.nga-stf-topbar-left { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.nga-stf-topbar h1 {
+  margin: 0;
+  font-size: 15px;
+  line-height: 20px;
+  letter-spacing: -0.01em;
+  font-weight: 600;
+  color: var(--ufs-ink);
+}
+.nga-cohort {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 999px;
+  border: 1px solid var(--ufs-line);
+  background: var(--ufs-container);
+}
+.nga-cohort-tab {
+  border: none;
+  border-radius: 999px;
+  padding: 4px 14px;
+  background: transparent;
+  color: var(--ufs-soft);
+  font-family: var(--ufs-font);
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 120ms ease-out, color 120ms ease-out;
+}
+.nga-cohort-tab:hover { color: var(--ufs-ink); }
+.nga-cohort-tab.is-active {
+  background: var(--ufs-primary);
+  color: #ffffff;
+  font-weight: 600;
+}
+.nga-stf-topbar-right { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.nga-stf-hidden-note {
+  display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border-radius: 999px;
+  background: var(--ufs-secondary-container); color: var(--ufs-on-secondary-container);
+  font-family: var(--ufs-mono); font-size: 10px; font-weight: 500; white-space: nowrap;
+}
+.nga-stf-search { position: relative; display: flex; align-items: center; }
+.nga-stf-search svg { position: absolute; left: 11px; color: var(--ufs-soft); pointer-events: none; }
+.nga-stf-search input {
+  width: 240px;
+  max-width: 100%;
+  height: 36px;
+  padding: 0 12px 0 33px;
+  border: 1px solid var(--ufs-line);
+  border-radius: 12px;
+  background: var(--ufs-low);
+  color: var(--ufs-ink);
+  font-family: var(--ufs-font);
+  font-size: 12px;
+  line-height: 18px;
+  outline: none;
+  transition: border-color 120ms ease-out, box-shadow 120ms ease-out, background 120ms ease-out;
+}
+.nga-stf-search input::placeholder { color: var(--ufs-soft); }
+.nga-stf-search input:focus { border-color: var(--ufs-primary); background: #ffffff; box-shadow: 0 0 0 1px var(--ufs-primary); }
+
+.nga-stf-tools { position: relative; flex-shrink: 0; }
+.nga-stf-more {
+  width: 36px;
+  height: 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--ufs-line);
+  border-radius: 12px;
+  background: #ffffff;
+  color: var(--ufs-soft);
+  cursor: pointer;
+  transition: background 120ms ease-out, color 120ms ease-out;
+}
+.nga-stf-more:hover { background: var(--ufs-low); color: var(--ufs-ink); }
+.nga-stf-menu {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  margin-top: 5px;
+  z-index: 400;
+  min-width: 228px;
+  padding: 4px;
+  border: 1px solid var(--ufs-line);
+  border-radius: 12px;
+  background: #ffffff;
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.16);
+  overflow: hidden;
+}
+
+.nga-stf-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+.nga-stf-col {
+  background: var(--ufs-card);
+  border: 1px solid var(--ufs-line);
+  border-radius: 16px;
+  box-shadow: 0 1px 3px rgba(20, 25, 18, 0.06);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.nga-stf-col-head {
+  padding: 12px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: #ffffff;
+}
+.nga-stf-col.is-bsct { border-color: #bfdbfe; }
+.nga-stf-col.is-aflf { border-color: #a7f3d0; }
+.nga-stf-col.is-mann { border-color: #fbcfe8; }
+.nga-stf-col.is-other { border-color: var(--ufs-line); }
+.nga-stf-col-head.is-bsct { background: #2563eb; color: #ffffff; }
+.nga-stf-col-head.is-aflf { background: #047857; color: #ffffff; }
+.nga-stf-col-head.is-mann { background: #be185d; color: #ffffff; }
+.nga-stf-col-head.is-other { background: #6c7668; color: #ffffff; }
+.nga-stf-col-head.is-bsct span { color: #eff6ff; }
+.nga-stf-col-head strong { font-size: 15px; line-height: 20px; font-weight: 600; letter-spacing: -0.01em; }
+.nga-stf-col-head span { font-family: var(--ufs-mono); font-size: 11px; line-height: 16px; font-weight: 500; opacity: 0.95; white-space: nowrap; }
+.nga-stf-col-sub {
+  display: grid;
+  grid-template-columns: 5fr 7fr;
+  gap: 8px;
+  padding: 8px 14px;
+  background: var(--ufs-low);
+  border-bottom: 1px solid var(--ufs-line);
+  font-family: var(--ufs-mono);
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ufs-soft);
+}
+.nga-stf-col-sub.is-bsct { background: rgba(239, 246, 255, 0.6); border-bottom-color: #dbeafe; color: #1e3a8a; }
+.nga-stf-col-sub.is-aflf { background: rgba(236, 253, 245, 0.6); border-bottom-color: #d1fae5; color: #064e3b; }
+.nga-stf-col-sub.is-mann { background: rgba(253, 242, 248, 0.6); border-bottom-color: #fce7f3; color: #831843; }
+.nga-stf-list { display: flex; flex-direction: column; }
+.nga-stf-row {
+  display: grid;
+  grid-template-columns: 5fr 7fr;
+  gap: 8px;
+  align-items: center;
+  padding: 10px 14px;
+  border-bottom: 1px solid rgba(220, 226, 216, 0.6);
+  transition: background 120ms ease-out;
+}
+.nga-stf-row:last-child { border-bottom: none; }
+.nga-stf-row:hover { background: rgba(248, 250, 247, 0.7); }
+.nga-stf-station { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.nga-stf-code-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.nga-stf-code {
+  border: none;
+  background: transparent;
+  padding: 0;
+  font-family: var(--ufs-font);
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 600;
+  color: var(--ufs-primary);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.nga-stf-code:hover { text-decoration: underline; }
+.nga-stf-col.is-bsct .nga-stf-code { color: #1d4ed8; }
+.nga-stf-col.is-aflf .nga-stf-code { color: #047857; }
+.nga-stf-col.is-mann .nga-stf-code { color: #be185d; }
+.nga-tier {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 6px;
+  border-radius: 999px;
+  font-family: var(--ufs-mono);
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.nga-tier.is-premium { background: #f3e8ff; color: #6b21a8; }
+.nga-tier.is-high { background: #dbeafe; color: #1e40af; }
+.nga-tier.is-medium { background: #d1fae5; color: #065f46; }
+.nga-tier.is-low { background: #fef3c7; color: #92400e; }
+.nga-tier.is-below { background: #f1f5f9; color: #334155; }
+.nga-stf-extras { display: flex; flex-wrap: wrap; gap: 4px; width: fit-content; }
+.nga-stf-extras button {
+  border-radius: 8px;
+  font-family: var(--ufs-mono);
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  padding: 2px 6px;
+  max-width: 100%;
+  text-transform: none;
+}
+.nga-stf-donors { font-size: 12px; line-height: 18px; color: var(--ufs-soft); font-variant-numeric: tabular-nums; }
+.nga-stf-transfer { font-size: 10.5px; line-height: 15px; color: var(--ufs-secondary); font-weight: 600; }
+.nga-stf-fro-col { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.nga-stf-fro-col .searchable-select {
+  flex: 1;
+  min-width: 0;
+  max-width: none !important;
+}
+.nga-stf-fro-col .searchable-select > div:first-child {
+  background: transparent !important;
+  padding: 4px 20px 4px 4px !important;
+  border: 0;
+  border-radius: 6px;
+  font-family: var(--ufs-font) !important;
+  font-size: 12px !important;
+  line-height: 18px;
+  color: var(--ufs-ink);
+  position: relative;
+  min-height: 28px;
+}
+.nga-stf-fro-col .searchable-select > div:first-child:hover { background: transparent !important; }
+.nga-stf-fro-col .searchable-select > div:first-child > svg {
+  position: absolute;
+  right: 2px;
+  width: 15px;
+  height: 15px;
+  color: var(--ufs-soft);
+}
+.nga-stf-stack-note { flex: 1; font-size: 11px; color: var(--ufs-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nga-fro-count {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--ufs-variant);
+  color: var(--ufs-primary);
+  font-family: var(--ufs-mono);
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+.nga-stf-col.is-bsct .nga-fro-count { background: #eff6ff; color: #1d4ed8; }
+.nga-stf-col.is-aflf .nga-fro-count { background: #ecfdf5; color: #047857; }
+.nga-stf-col.is-mann .nga-fro-count { background: #fdf2f8; color: #be185d; }
+.nga-stf-empty { padding: 22px 12px; text-align: center; font-size: 12px; color: var(--ufs-soft); }
+
+/* Modals & dialog chrome in the admin panel (mockup: surface-container-lowest,
+   outline-variant border, rounded-lg 16px, shadow-xl, px-5 py-4 header). */
+.panel-ngo-admin .modal-overlay {
+  background: rgba(20, 25, 18, 0.4);
+  padding: 20px;
+}
+.panel-ngo-admin .modal {
+  background: #ffffff;
+  border: 1px solid var(--ufs-line);
+  border-radius: 16px;
+  box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 8px 10px -6px rgba(0, 0, 0, 0.1);
+}
+.panel-ngo-admin .modal-head {
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--ufs-line);
+}
+.panel-ngo-admin .modal-head h3 {
+  font-family: var(--ufs-font);
+  font-size: 15px;
+  line-height: 20px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--ufs-ink);
+}
+.panel-ngo-admin .modal-foot {
+  border-top: 1px solid var(--ufs-line);
+  background: #ffffff;
+}
+.panel-ngo-admin .modal .btn {
+  font-family: var(--ufs-font);
+  font-weight: 600;
+  border-radius: 8px;
+}
+.panel-ngo-admin .modal .btn-primary {
+  background: var(--ufs-primary, #3e4f32);
+  border-color: var(--ufs-primary, #3e4f32);
+  color: #ffffff;
+}
+.panel-ngo-admin .modal .btn-primary:hover:not(:disabled) {
+  background: var(--ufs-primary-container, #526644);
+  border-color: var(--ufs-primary-container, #526644);
+}
+.panel-ngo-admin .modal input:focus,
+.panel-ngo-admin .modal select:focus {
+  outline: none;
+  border-color: var(--ufs-primary, #3e4f32) !important;
+  box-shadow: 0 0 0 1px var(--ufs-primary, #3e4f32);
+  background-color: #ffffff !important;
+}
+
+/* Shared mockup modal pieces */
+.panel-ngo-admin .nga-modal-close {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--ufs-soft);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 120ms ease-out, color 120ms ease-out;
+}
+.panel-ngo-admin .nga-modal-close:hover {
+  background: var(--ufs-low);
+  color: var(--ufs-ink);
+}
+.panel-ngo-admin .nga-modal-sub {
+  margin-top: 2px;
+  font-family: var(--ufs-font);
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 400;
+  color: var(--ufs-soft);
+}
+.panel-ngo-admin .nga-modal-label {
+  display: block;
+  margin: 0;
+  font-family: var(--ufs-mono);
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ufs-soft);
+}
+.panel-ngo-admin .nga-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 16px;
+  border: 1px solid var(--ufs-line);
+  border-radius: 12px;
+  background: #ffffff;
+  color: var(--ufs-ink);
+  font-family: var(--ufs-font);
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 120ms ease-out, border-color 120ms ease-out;
+}
+.panel-ngo-admin .nga-btn:hover:not(:disabled) {
+  background: var(--ufs-low);
+}
+.panel-ngo-admin .nga-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.panel-ngo-admin .nga-btn-primary {
+  background: var(--ufs-primary);
+  border-color: var(--ufs-primary);
+  color: #ffffff;
+}
+.panel-ngo-admin .nga-btn-primary:hover:not(:disabled) {
+  background: var(--ufs-primary-container);
+  border-color: var(--ufs-primary-container);
+}
+
+/* Row ⋮ action popover — fixed w-52 surface-container-lowest card, py-1.5 */
+.panel-ngo-admin .nga-row-kebab {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  border: 1px solid var(--ufs-line);
+  border-radius: 8px;
+  background: var(--ufs-card);
+  color: var(--ufs-soft);
+  cursor: pointer;
+  transition: background 120ms ease-out;
+}
+.panel-ngo-admin .nga-row-kebab:hover {
+  background: var(--ufs-low);
+}
+.panel-ngo-admin .nga-row-menu {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  z-index: 300;
+  margin-top: 6px;
+  width: 208px;
+  padding: 6px 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--ufs-card);
+  border: 1px solid var(--ufs-line);
+  border-radius: 12px;
+  box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -4px rgba(0, 0, 0, 0.1);
+  overflow: hidden;
+}
+.panel-ngo-admin .nga-row-menu-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  border: none;
+  background: transparent;
+  text-align: left;
+  font-family: var(--ufs-font);
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 500;
+  color: var(--ufs-ink);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 120ms ease-out, color 120ms ease-out;
+}
+.panel-ngo-admin .nga-row-menu-item:hover {
+  background: var(--ufs-variant);
+  color: var(--ufs-primary);
+}
+.panel-ngo-admin .nga-row-menu-ico {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+}
+.panel-ngo-admin .nga-row-menu-item.is-primary .nga-row-menu-ico {
+  color: var(--ufs-primary);
+}
+.panel-ngo-admin .nga-row-menu-item.is-settings {
+  color: var(--ufs-soft);
+}
+.panel-ngo-admin .nga-row-menu-item.is-settings:hover {
+  background: var(--ufs-low);
+  color: var(--ufs-ink);
+}
+.panel-ngo-admin .nga-row-menu-item.is-danger {
+  color: var(--ufs-error);
+}
+.panel-ngo-admin .nga-row-menu-item.is-danger:hover {
+  background: rgba(255, 218, 214, 0.4);
+  color: var(--ufs-error);
+}
+.panel-ngo-admin .nga-row-menu-divider {
+  margin: 4px 0;
+  border-top: 1px solid var(--ufs-line);
+}
+.panel-ngo-admin .nga-row-menu-active {
+  margin-left: auto;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--ufs-primary);
+  color: #ffffff;
+  font-family: var(--ufs-mono);
+  font-size: 9px;
+  line-height: 16px;
+  font-weight: 500;
+}
+
+@keyframes ufsPulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
+.nga-stf-skel { padding: 14px; display: flex; flex-direction: column; gap: 10px; animation: ufsPulse 1.5s ease-in-out infinite; }
+.nga-stf-skel-row { display: grid; grid-template-columns: 5fr 7fr; gap: 10px; align-items: center; }
+.nga-stf-sk { display: block; background: var(--ufs-highest); border-radius: 6px; }
+
+@media (max-width: 1024px) {
+  .nga-stf-grid { grid-template-columns: 1fr; }
+}
+@media (max-width: 720px) {
+  .panel-ngo-admin .station-mgmt-page { padding: 10px !important; }
+  .nga-stf-search input { width: 100%; min-width: 180px; }
+  .nga-stf-topbar-right { width: 100%; }
+  .nga-stf-search { flex: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .nga-stf-skel { animation: none; }
+}
+
+/* ------------------------------ Sidebar: Social Panel look ------------------------------ */
+/* The admin sidebar reuses the Social Panel sidebar shell: a floating white
+   rounded card (252px) on the page surface with brand row, search box, nav and
+   account card. These overrides replace the older rail/fixed sidebar rules. */
+.panel-ngo-admin .app.nga-app > .nga-sidebar-shell {
+  position: fixed !important;
+  top: 0 !important;
+  left: 0 !important;
+  bottom: 0 !important;
+  height: auto !important;
+  width: 252px !important;
+  z-index: 1200;
+  background: transparent;
+}
+.panel-ngo-admin .social-sidebar .ss-nav-icon svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.panel-ngo-admin .social-sidebar .ss-nav-item .chat-nav-badge {
+  margin-left: auto;
+  height: 18px;
+  min-width: 20px;
+  padding: 0 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  background: var(--ufs-variant, #e9efe4);
+  color: var(--ufs-primary, #3e4f32);
+  font-family: var(--ufs-mono, "DM Mono", monospace);
+  font-size: 9.5px;
+  font-weight: 500;
+}
+@media (min-width: 821px) {
+  .panel-ngo-admin .app.nga-app > .nga-sidebar-shell ~ .main {
+    margin-left: 252px !important;
+    transition: none !important;
+  }
+  .panel-ngo-admin .app.nga-app > .nga-sidebar-shell ~ .main > .topbar {
+    left: 252px !important;
+    transition: none !important;
+  }
+}
+@media (max-width: 820px) {
+  .panel-ngo-admin .app.nga-app > .nga-sidebar-shell {
+    width: 262px !important;
+    padding: 8px !important;
+    z-index: 2100;
+    transform: translateX(-105%);
+    transition: transform 250ms ease !important;
+    box-shadow: none !important;
+  }
+  .panel-ngo-admin .app.nga-app > .nga-sidebar-shell.open {
+    transform: translateX(0);
+  }
+  .panel-ngo-admin .app.nga-app .sidebar-overlay {
+    z-index: 2099;
+  }
+  .panel-ngo-admin .app.nga-app > .nga-sidebar-shell ~ .main {
+    margin-left: 0 !important;
+  }
+  .panel-ngo-admin .app.nga-app > .nga-sidebar-shell ~ .main > .topbar {
+    left: 0 !important;
+  }
+}
+
+/* Wheel picker columns */
+.nga-wheel-col {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.nga-wheel-col::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+.nga-wheel-col:focus-visible {
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.28);
+  border-radius: 10px;
+}
+
+/* ------------------------------ Assigned Donors modal ------------------------------ */
+.panel-ngo-admin .nga-icon-btn {
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  border: 1px solid var(--ufs-line);
+  border-radius: 12px;
+  background: #ffffff;
+  color: var(--ufs-soft);
+  cursor: pointer;
+  transition: background 120ms ease-out, color 120ms ease-out;
+}
+.panel-ngo-admin .nga-icon-btn:hover:not(:disabled) {
+  background: var(--ufs-low);
+  color: var(--ufs-ink);
+}
+.panel-ngo-admin .nga-icon-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.panel-ngo-admin .nga-cat-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--ufs-line);
+  background: #ffffff;
+  color: var(--ufs-soft);
+  font-family: var(--ufs-font);
+  font-size: 11px;
+  line-height: 16px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 120ms ease-out, border-color 120ms ease-out, color 120ms ease-out;
+}
+.panel-ngo-admin .nga-cat-pill strong { font-weight: 700; }
+.panel-ngo-admin .nga-cat-pill:hover { background: var(--ufs-low); }
+.panel-ngo-admin .nga-cat-pill.is-all {
+  border-color: var(--ufs-primary);
+  background: var(--ufs-variant);
+  color: var(--ufs-primary);
+}
+.panel-ngo-admin .nga-cat-pill.is-all:hover { background: #dfe8d9; }
+.panel-ngo-admin .nga-cat-pill.is-premium {
+  border-color: #e9d5ff;
+  background: rgba(250, 245, 255, 0.7);
+  color: #6b21a8;
+}
+.panel-ngo-admin .nga-cat-pill.is-premium .nga-cat-range { color: #7e22ce; }
+.panel-ngo-admin .nga-cat-pill.is-premium:hover { background: #f3e8ff; }
+.panel-ngo-admin .nga-cat-pill.is-premium.is-active { border-color: #7e22ce; background: #f3e8ff; }
+.panel-ngo-admin .nga-cat-pill.is-high {
+  border-color: #bfdbfe;
+  background: rgba(239, 246, 255, 0.7);
+  color: #1e40af;
+}
+.panel-ngo-admin .nga-cat-pill.is-high .nga-cat-range { color: #1d4ed8; }
+.panel-ngo-admin .nga-cat-pill.is-high:hover { background: #dbeafe; }
+.panel-ngo-admin .nga-cat-pill.is-high.is-active { border-color: #1d4ed8; background: #dbeafe; }
+.panel-ngo-admin .nga-cat-pill.is-medium {
+  border-color: #a7f3d0;
+  background: rgba(236, 253, 245, 0.7);
+  color: #065f46;
+}
+.panel-ngo-admin .nga-cat-pill.is-medium .nga-cat-range { color: #047857; }
+.panel-ngo-admin .nga-cat-pill.is-medium:hover { background: #d1fae5; }
+.panel-ngo-admin .nga-cat-pill.is-medium.is-active { border-color: #047857; background: #d1fae5; }
+.panel-ngo-admin .nga-cat-pill.is-low {
+  border-color: #fde68a;
+  background: rgba(255, 251, 235, 0.7);
+  color: #92400e;
+}
+.panel-ngo-admin .nga-cat-pill.is-low .nga-cat-range { color: #b45309; }
+.panel-ngo-admin .nga-cat-pill.is-low:hover { background: #fef3c7; }
+.panel-ngo-admin .nga-cat-pill.is-low.is-active { border-color: #b45309; background: #fef3c7; }
+.panel-ngo-admin .nga-cat-pill.is-below {
+  border-color: #e2e8f0;
+  background: #f8fafc;
+  color: #334155;
+}
+.panel-ngo-admin .nga-cat-pill.is-below .nga-cat-range { color: #64748b; }
+.panel-ngo-admin .nga-cat-pill.is-below:hover { background: #f1f5f9; }
+.panel-ngo-admin .nga-cat-pill.is-below.is-active { border-color: #64748b; background: #f1f5f9; }
+.panel-ngo-admin .nga-cat-range { opacity: 0.8; }
+
+.panel-ngo-admin .nga-donor-row {
+  transition: background 120ms ease-out;
+}
+.panel-ngo-admin .nga-donor-row:hover {
+  background: rgba(248, 250, 247, 0.6);
+}
+.panel-ngo-admin .nga-donor-row + .nga-donor-row {
+  border-top: 1px solid rgba(220, 226, 216, 0.6);
+}
+.panel-ngo-admin .nga-del-btn {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  border: 1px solid rgba(186, 26, 26, 0.3);
+  border-radius: 8px;
+  background: rgba(255, 218, 214, 0.2);
+  color: var(--ufs-error);
+  cursor: pointer;
+  transition: background 120ms ease-out;
+}
+.panel-ngo-admin .nga-del-btn:hover:not(:disabled) {
+  background: rgba(255, 218, 214, 0.5);
+}
+.panel-ngo-admin .nga-del-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* Sidebar account card + logout menu */
+.panel-ngo-admin .nga-sidebar-shell .ss-account-wrap {
+  position: relative;
+  width: 100%;
+}
+.panel-ngo-admin .nga-sidebar-shell .ss-account-wrap .ss-account-card {
+  width: 100%;
+}
+.panel-ngo-admin .nga-sidebar-shell .ss-account-menu {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(100% + 6px);
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px;
+  background: #ffffff;
+  border: 1px solid var(--ufs-line);
+  border-radius: 12px;
+  box-shadow: 0 10px 28px rgba(20, 25, 18, 0.14);
+  animation: ngaAccountMenuIn 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.panel-ngo-admin .nga-sidebar-shell .ss-account-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  font-family: var(--ufs-font);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  color: var(--ufs-ink);
+  text-align: left;
+  cursor: pointer;
+  transition: background 120ms ease-out, color 120ms ease-out;
+}
+.panel-ngo-admin .nga-sidebar-shell .ss-account-menu-item:hover {
+  background: var(--ufs-container);
+}
+.panel-ngo-admin .nga-sidebar-shell .ss-account-menu-item.is-danger {
+  color: var(--ufs-error);
+}
+.panel-ngo-admin .nga-sidebar-shell .ss-account-menu-item.is-danger:hover {
+  background: #fff1f2;
+}
+@keyframes ngaAccountMenuIn {
+  from { opacity: 0; transform: translateY(4px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+/* Keep station-column dropdowns (Search FRO selector / row menu) unclipped */
+.panel-ngo-admin .nga-stf-col { overflow: visible; }
+.panel-ngo-admin .nga-stf-col-head { border-radius: 15px 15px 0 0; }
+.panel-ngo-admin .nga-stf-row:last-child,
+.panel-ngo-admin .nga-stf-empty { border-radius: 0 0 15px 15px; }
+.panel-ngo-admin .nga-stf-row:focus-within,
+.panel-ngo-admin .nga-stf-row:has(.searchable-select:focus-within),
+.panel-ngo-admin .nga-stf-row:has(.nga-row-menu) {
+  position: relative;
+  z-index: 60;
+}
+
+.panel-ngo-admin .nga-sidebar-shell .ss-account-menu-divider {
+  height: 1px;
+  margin: 2px 4px;
+  background: var(--ufs-line);
+}
+
+/* Search FRO dropdown: never show a horizontal scrollbar */
+.panel-ngo-admin .searchable-select > div:last-child {
+  overflow-x: hidden !important;
+  max-width: 100%;
+}
+.panel-ngo-admin .searchable-select > div:last-child > div {
+  overflow-x: hidden;
+  min-width: 0;
+}
+
+/* Slim thumb-only scrollbar inside Search FRO dropdown */
+.panel-ngo-admin .searchable-select > div:last-child > div[style*="overflow-y"] {
+  scrollbar-width: thin;
+  scrollbar-color: #b3c0aa transparent;
+}
+.panel-ngo-admin .searchable-select > div:last-child > div[style*="overflow-y"]::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.panel-ngo-admin .searchable-select > div:last-child > div[style*="overflow-y"]::-webkit-scrollbar-track {
+  background: transparent;
+}
+.panel-ngo-admin .searchable-select > div:last-child > div[style*="overflow-y"]::-webkit-scrollbar-thumb {
+  background: #b3c0aa;
+  border: none;
+  border-radius: 999px;
+}
+.panel-ngo-admin .searchable-select > div:last-child > div[style*="overflow-y"]::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+/* Use custom webkit scrollbar (thumb-only) instead of Chromium's standard
+   scrollbar, which paints native up/down arrow buttons. */
+.panel-ngo-admin .searchable-select > div:last-child > div[style*="overflow-y"] {
+  scrollbar-width: auto;
+  scrollbar-color: auto;
+}
+.panel-ngo-admin .searchable-select > div:last-child > div[style*="overflow-y"]::-webkit-scrollbar-button {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
+}
+
+/* ==========================================================================
+   UFS Admin — global ease + staggered entrance motion
+   ========================================================================== */
+@keyframes ngaEaseUp {
+  from { transform: translateY(10px); }
+  to { transform: translateY(0); }
+}
+@keyframes ngaEaseLeft {
+  from { transform: translateX(-8px); }
+  to { transform: translateX(0); }
+}
+@keyframes ngaEaseScale {
+  from { transform: translateY(6px) scale(0.985); }
+  to { transform: translateY(0) scale(1); }
+}
+@keyframes ngaEaseFade {
+  from { opacity: 1; }
+  to { opacity: 1; }
+}
+
+/* Page-level stagger: each top-level block eases in one after another */
+.panel-ngo-admin .nga-dash-page > *,
+.panel-ngo-admin .nga-lh-page > *,
+.panel-ngo-admin .nga-tk-page > *,
+.panel-ngo-admin .station-mgmt-page > * {
+  animation: ngaEaseUp 0.5s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.panel-ngo-admin .nga-dash-page > *:nth-child(1),
+.panel-ngo-admin .nga-lh-page > *:nth-child(1),
+.panel-ngo-admin .nga-tk-page > *:nth-child(1),
+.panel-ngo-admin .station-mgmt-page > *:nth-child(1) { animation-delay: 0ms; }
+.panel-ngo-admin .nga-dash-page > *:nth-child(2),
+.panel-ngo-admin .nga-lh-page > *:nth-child(2),
+.panel-ngo-admin .nga-tk-page > *:nth-child(2),
+.panel-ngo-admin .station-mgmt-page > *:nth-child(2) { animation-delay: 55ms; }
+.panel-ngo-admin .nga-dash-page > *:nth-child(3),
+.panel-ngo-admin .nga-lh-page > *:nth-child(3),
+.panel-ngo-admin .nga-tk-page > *:nth-child(3),
+.panel-ngo-admin .station-mgmt-page > *:nth-child(3) { animation-delay: 110ms; }
+.panel-ngo-admin .nga-dash-page > *:nth-child(4),
+.panel-ngo-admin .nga-lh-page > *:nth-child(4),
+.panel-ngo-admin .nga-tk-page > *:nth-child(4),
+.panel-ngo-admin .station-mgmt-page > *:nth-child(4) { animation-delay: 165ms; }
+.panel-ngo-admin .nga-dash-page > *:nth-child(5),
+.panel-ngo-admin .nga-lh-page > *:nth-child(5),
+.panel-ngo-admin .nga-tk-page > *:nth-child(5),
+.panel-ngo-admin .station-mgmt-page > *:nth-child(5) { animation-delay: 220ms; }
+.panel-ngo-admin .nga-dash-page > *:nth-child(6),
+.panel-ngo-admin .nga-lh-page > *:nth-child(6),
+.panel-ngo-admin .nga-tk-page > *:nth-child(6),
+.panel-ngo-admin .station-mgmt-page > *:nth-child(6) { animation-delay: 275ms; }
+.panel-ngo-admin .nga-dash-page > *:nth-child(7),
+.panel-ngo-admin .nga-lh-page > *:nth-child(7),
+.panel-ngo-admin .nga-tk-page > *:nth-child(7),
+.panel-ngo-admin .station-mgmt-page > *:nth-child(7) { animation-delay: 330ms; }
+.panel-ngo-admin .nga-dash-page > *:nth-child(8),
+.panel-ngo-admin .nga-lh-page > *:nth-child(8),
+.panel-ngo-admin .nga-tk-page > *:nth-child(8),
+.panel-ngo-admin .station-mgmt-page > *:nth-child(8) { animation-delay: 385ms; }
+.panel-ngo-admin .nga-dash-page > *:nth-child(n+9),
+.panel-ngo-admin .nga-lh-page > *:nth-child(n+9),
+.panel-ngo-admin .nga-tk-page > *:nth-child(n+9),
+.panel-ngo-admin .station-mgmt-page > *:nth-child(n+9) { animation-delay: 440ms; }
+
+/* Cards / tiles inside grids get their own micro-stagger */
+.panel-ngo-admin .nga-dash-row-2 > *,
+.panel-ngo-admin .nga-dash-row-2-eq > *,
+.panel-ngo-admin .nga-dash-col > *,
+.panel-ngo-admin .nga-lh-channels > *,
+.panel-ngo-admin .nga-lh-split > *,
+.panel-ngo-admin .nga-tk-status-grid > *,
+.panel-ngo-admin .nga-tk-split > *,
+.panel-ngo-admin .nga-stf-grid > * {
+  animation: ngaEaseScale 0.48s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.panel-ngo-admin .nga-dash-row-2 > *:nth-child(1),
+.panel-ngo-admin .nga-dash-row-2-eq > *:nth-child(1),
+.panel-ngo-admin .nga-dash-col > *:nth-child(1),
+.panel-ngo-admin .nga-lh-channels > *:nth-child(1),
+.panel-ngo-admin .nga-lh-split > *:nth-child(1),
+.panel-ngo-admin .nga-tk-status-grid > *:nth-child(1),
+.panel-ngo-admin .nga-tk-split > *:nth-child(1),
+.panel-ngo-admin .nga-stf-grid > *:nth-child(1) { animation-delay: 40ms; }
+.panel-ngo-admin .nga-dash-row-2 > *:nth-child(2),
+.panel-ngo-admin .nga-dash-row-2-eq > *:nth-child(2),
+.panel-ngo-admin .nga-dash-col > *:nth-child(2),
+.panel-ngo-admin .nga-lh-channels > *:nth-child(2),
+.panel-ngo-admin .nga-lh-split > *:nth-child(2),
+.panel-ngo-admin .nga-tk-status-grid > *:nth-child(2),
+.panel-ngo-admin .nga-tk-split > *:nth-child(2),
+.panel-ngo-admin .nga-stf-grid > *:nth-child(2) { animation-delay: 95ms; }
+.panel-ngo-admin .nga-dash-row-2 > *:nth-child(3),
+.panel-ngo-admin .nga-dash-row-2-eq > *:nth-child(3),
+.panel-ngo-admin .nga-lh-channels > *:nth-child(3),
+.panel-ngo-admin .nga-tk-status-grid > *:nth-child(3),
+.panel-ngo-admin .nga-stf-grid > *:nth-child(3) { animation-delay: 150ms; }
+.panel-ngo-admin .nga-lh-channels > *:nth-child(4),
+.panel-ngo-admin .nga-tk-status-grid > *:nth-child(4) { animation-delay: 205ms; }
+.panel-ngo-admin .nga-tk-status-grid > *:nth-child(5) { animation-delay: 260ms; }
+
+/* Lists and table rows */
+.panel-ngo-admin .nga-dash-table.is-wide tbody tr,
+.panel-ngo-admin .nga-dash-perf-item,
+.panel-ngo-admin .nga-dash-team-row,
+.panel-ngo-admin .nga-dash-station-row,
+.panel-ngo-admin .nga-lh-row,
+.panel-ngo-admin .nga-lh-email-row,
+.panel-ngo-admin .nga-tk-row,
+.panel-ngo-admin .nga-stf-row {
+  animation: ngaEaseUp 0.36s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.panel-ngo-admin .nga-dash-table.is-wide tbody tr:nth-child(1),
+.panel-ngo-admin .nga-dash-perf-item:nth-child(1),
+.panel-ngo-admin .nga-dash-team-row:nth-child(1),
+.panel-ngo-admin .nga-dash-station-row:nth-child(1),
+.panel-ngo-admin .nga-lh-row:nth-child(1),
+.panel-ngo-admin .nga-lh-email-row:nth-child(1),
+.panel-ngo-admin .nga-tk-row:nth-child(1),
+.panel-ngo-admin .nga-stf-row:nth-child(1) { animation-delay: 20ms; }
+.panel-ngo-admin .nga-dash-table.is-wide tbody tr:nth-child(2),
+.panel-ngo-admin .nga-dash-perf-item:nth-child(2),
+.panel-ngo-admin .nga-dash-team-row:nth-child(2),
+.panel-ngo-admin .nga-dash-station-row:nth-child(2),
+.panel-ngo-admin .nga-lh-row:nth-child(2),
+.panel-ngo-admin .nga-lh-email-row:nth-child(2),
+.panel-ngo-admin .nga-tk-row:nth-child(2),
+.panel-ngo-admin .nga-stf-row:nth-child(2) { animation-delay: 60ms; }
+.panel-ngo-admin .nga-dash-table.is-wide tbody tr:nth-child(3),
+.panel-ngo-admin .nga-dash-perf-item:nth-child(3),
+.panel-ngo-admin .nga-dash-team-row:nth-child(3),
+.panel-ngo-admin .nga-dash-station-row:nth-child(3),
+.panel-ngo-admin .nga-lh-row:nth-child(3),
+.panel-ngo-admin .nga-lh-email-row:nth-child(3),
+.panel-ngo-admin .nga-tk-row:nth-child(3),
+.panel-ngo-admin .nga-stf-row:nth-child(3) { animation-delay: 100ms; }
+.panel-ngo-admin .nga-dash-table.is-wide tbody tr:nth-child(4),
+.panel-ngo-admin .nga-dash-perf-item:nth-child(4),
+.panel-ngo-admin .nga-dash-team-row:nth-child(4),
+.panel-ngo-admin .nga-dash-station-row:nth-child(4),
+.panel-ngo-admin .nga-lh-row:nth-child(4),
+.panel-ngo-admin .nga-lh-email-row:nth-child(4),
+.panel-ngo-admin .nga-tk-row:nth-child(4),
+.panel-ngo-admin .nga-stf-row:nth-child(4) { animation-delay: 140ms; }
+.panel-ngo-admin .nga-dash-table.is-wide tbody tr:nth-child(5),
+.panel-ngo-admin .nga-dash-perf-item:nth-child(5),
+.panel-ngo-admin .nga-dash-team-row:nth-child(5),
+.panel-ngo-admin .nga-dash-station-row:nth-child(5),
+.panel-ngo-admin .nga-lh-row:nth-child(5),
+.panel-ngo-admin .nga-lh-email-row:nth-child(5),
+.panel-ngo-admin .nga-tk-row:nth-child(5),
+.panel-ngo-admin .nga-stf-row:nth-child(5) { animation-delay: 180ms; }
+.panel-ngo-admin .nga-dash-table.is-wide tbody tr:nth-child(6),
+.panel-ngo-admin .nga-dash-perf-item:nth-child(6),
+.panel-ngo-admin .nga-dash-team-row:nth-child(6),
+.panel-ngo-admin .nga-dash-station-row:nth-child(6),
+.panel-ngo-admin .nga-lh-row:nth-child(6),
+.panel-ngo-admin .nga-lh-email-row:nth-child(6),
+.panel-ngo-admin .nga-tk-row:nth-child(6),
+.panel-ngo-admin .nga-stf-row:nth-child(6) { animation-delay: 220ms; }
+.panel-ngo-admin .nga-dash-table.is-wide tbody tr:nth-child(7),
+.panel-ngo-admin .nga-dash-perf-item:nth-child(7),
+.panel-ngo-admin .nga-dash-team-row:nth-child(7),
+.panel-ngo-admin .nga-dash-station-row:nth-child(7),
+.panel-ngo-admin .nga-lh-row:nth-child(7),
+.panel-ngo-admin .nga-lh-email-row:nth-child(7),
+.panel-ngo-admin .nga-tk-row:nth-child(7),
+.panel-ngo-admin .nga-stf-row:nth-child(7) { animation-delay: 260ms; }
+.panel-ngo-admin .nga-dash-table.is-wide tbody tr:nth-child(n+8),
+.panel-ngo-admin .nga-dash-perf-item:nth-child(n+8),
+.panel-ngo-admin .nga-dash-team-row:nth-child(n+8),
+.panel-ngo-admin .nga-dash-station-row:nth-child(n+8),
+.panel-ngo-admin .nga-lh-row:nth-child(n+8),
+.panel-ngo-admin .nga-lh-email-row:nth-child(n+8),
+.panel-ngo-admin .nga-tk-row:nth-child(n+8),
+.panel-ngo-admin .nga-stf-row:nth-child(n+8) { animation-delay: 300ms; }
+
+/* Sidebar stagger */
+.panel-ngo-admin .nga-sidebar-shell .ss-brand-row,
+.panel-ngo-admin .nga-sidebar-shell .ss-search-box,
+.panel-ngo-admin .nga-sidebar-shell .ss-section-label,
+.panel-ngo-admin .nga-sidebar-shell .ss-nav-item,
+.panel-ngo-admin .nga-sidebar-shell .ss-account-wrap {
+  animation: ngaEaseLeft 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.panel-ngo-admin .nga-sidebar-shell .ss-brand-row { animation-delay: 0ms; }
+.panel-ngo-admin .nga-sidebar-shell .ss-search-box { animation-delay: 45ms; }
+.panel-ngo-admin .nga-sidebar-shell .ss-section-label { animation-delay: 85ms; }
+.panel-ngo-admin .nga-sidebar-shell .ss-nav-item:nth-child(1) { animation-delay: 110ms; }
+.panel-ngo-admin .nga-sidebar-shell .ss-nav-item:nth-child(2) { animation-delay: 145ms; }
+.panel-ngo-admin .nga-sidebar-shell .ss-nav-item:nth-child(3) { animation-delay: 180ms; }
+.panel-ngo-admin .nga-sidebar-shell .ss-nav-item:nth-child(4) { animation-delay: 215ms; }
+.panel-ngo-admin .nga-sidebar-shell .ss-nav-item:nth-child(5) { animation-delay: 250ms; }
+.panel-ngo-admin .nga-sidebar-shell .ss-account-wrap { animation-delay: 280ms; }
+
+/* Chat workspace + rows */
+.chat-scope .chat-rail { animation: ngaEaseScale 0.48s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.chat-scope .chat-thread { animation: ngaEaseScale 0.52s cubic-bezier(0.22, 1, 0.36, 1) both; animation-delay: 45ms; }
+.chat-scope .chat-convo.chat-rail-item { animation: ngaEaseUp 0.34s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.chat-scope .chat-list .chat-convo:nth-child(2) { animation-delay: 25ms; }
+.chat-scope .chat-list .chat-convo:nth-child(3) { animation-delay: 50ms; }
+.chat-scope .chat-list .chat-convo:nth-child(4) { animation-delay: 75ms; }
+.chat-scope .chat-list .chat-convo:nth-child(5) { animation-delay: 100ms; }
+.chat-scope .chat-list .chat-convo:nth-child(n+6) { animation-delay: 125ms; }
+.chat-scope .chat-row { animation: ngaEaseUp 0.34s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.chat-scope .chat-pinned-strip { animation: ngaEaseFade 0.4s ease both; }
+
+/* Menus, dropdowns, dialogs */
+.panel-ngo-admin .modal,
+.panel-ngo-admin .nga-row-menu,
+.panel-ngo-admin .searchable-select > div:last-child,
+.panel-ngo-admin .nga-stf-menu {
+  animation: ngaEaseScale 0.2s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Smooth hover transitions + subtle elevation */
+.panel-ngo-admin .nga-dash-card,
+.panel-ngo-admin .nga-lh-channel,
+.panel-ngo-admin .nga-lh-queue-card,
+.panel-ngo-admin .nga-lh-inspector,
+.panel-ngo-admin .nga-lh-email-card,
+.panel-ngo-admin .nga-tk-card,
+.panel-ngo-admin .nga-stf-col,
+.panel-ngo-admin .nga-tk-status-card,
+.panel-ngo-admin .nga-dash-ngoTile,
+.panel-ngo-admin .nga-dash-att-box,
+.panel-ngo-admin .nga-dash-queue-row,
+.panel-ngo-admin .nga-dash-channel-row,
+.panel-ngo-admin .nga-dash-btn,
+.panel-ngo-admin .nga-lh-btn,
+.panel-ngo-admin .nga-tk-btn,
+.panel-ngo-admin .ss-nav-item,
+.panel-ngo-admin .ss-account-card,
+.panel-ngo-admin .nga-dash-perf-item,
+.panel-ngo-admin .nga-dash-team-row {
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+              box-shadow 0.2s ease,
+              background-color 0.18s ease,
+              border-color 0.18s ease,
+              color 0.18s ease;
+}
+.panel-ngo-admin .nga-dash-card:hover,
+.panel-ngo-admin .nga-lh-queue-card:hover,
+.panel-ngo-admin .nga-lh-inspector:hover,
+.panel-ngo-admin .nga-lh-email-card:hover,
+.panel-ngo-admin .nga-tk-card:hover,
+.panel-ngo-admin .nga-stf-col:hover,
+.panel-ngo-admin .nga-tk-status-card:hover {
+  box-shadow: 0 10px 26px rgba(20, 25, 18, 0.08);
+}
+.panel-ngo-admin .nga-lh-channel:hover,
+.panel-ngo-admin .nga-dash-ngoTile:hover,
+.panel-ngo-admin .nga-dash-att-box:hover,
+.panel-ngo-admin .nga-tk-status-card:hover,
+.panel-ngo-admin .nga-dash-btn:hover,
+.panel-ngo-admin .nga-lh-btn:hover,
+.panel-ngo-admin .nga-tk-btn:hover {
+  transform: translateY(-1px);
+}
+.panel-ngo-admin .nga-dash-perf-item:hover,
+.panel-ngo-admin .nga-dash-team-row:hover,
+.panel-ngo-admin .nga-dash-queue-row:hover,
+.panel-ngo-admin .nga-dash-channel-row:hover {
+  background: rgba(241, 244, 238, 0.7);
+  border-radius: 10px;
+}
+.chat-scope .chat-convo.chat-rail-item {
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.18s ease, border-color 0.18s ease;
+}
+.chat-scope .chat-convo.chat-rail-item:hover { transform: translateX(2px); }
+.chat-scope .chat-bubble {
+  transition: box-shadow 0.2s ease, border-color 0.2s ease, transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.chat-scope .chat-bubble:hover { box-shadow: 0 6px 18px rgba(20, 25, 18, 0.07); }
+
+/* Respect reduced-motion preference */
+@media (prefers-reduced-motion: reduce) {
+  .panel-ngo-admin *,
+  .panel-ngo-admin *::before,
+  .panel-ngo-admin *::after,
+  .chat-scope * {
+    animation: none !important;
+    transition: none !important;
+  }
+}

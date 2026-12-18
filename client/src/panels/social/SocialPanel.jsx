@@ -1,5 +1,6 @@
 import { useState, lazy, Suspense, useEffect, useRef } from 'react'
 import { Routes, Route, Navigate, NavLink, useLocation, useNavigate } from 'react-router-dom'
+import { Settings, LogOut } from 'lucide-react'
 import { useUcs } from '../../store'
 import SocialDailyReport from './pages/SocialDailyReport'
 import SocialLeadsReport from './pages/SocialLeadsReport'
@@ -7,6 +8,7 @@ import ChatWorkspace from '../../components/chat/ChatWorkspace'
 import ChatNavBadge from '../../components/chat/ChatNavBadge'
 import ToastContainer from '../../components/Toast'
 import { fetchTaskAssignAccess } from '../../api/taskAssignments'
+import { fetchSocialAccess } from '../../api/socialAccess'
 import './socialSidebar.css'
 
 // A focused screen for the AI programme ideas: pick the segment and turn an
@@ -29,7 +31,9 @@ const SocialBulk = lazy(() => import('./pages/SocialBulk'))
 const MetaAdsPage = lazy(() => import('./pages/SocialMetaAds'))
 const SocialGoogleAds = lazy(() => import('./pages/SocialGoogleAds'))
 const SocialExtractor = lazy(() => import('./pages/SocialExtractor'))
+const SocialMapsScraper = lazy(() => import('./pages/SocialMapsScraper'))
 const SocialSettings = lazy(() => import('./pages/SocialSettings'))
+const SocialAccess = lazy(() => import('./pages/SocialAccess'))
 
 // Social Media Manager workspace. Mirrors the Developer panel's self-contained
 // shell (inline styles, own toast host) and hosts the report, the shared monthly
@@ -48,8 +52,10 @@ const NAV = [
   { id: 'google-ads', path: '/social/google-ads', label: 'Google Analytics', icon: 'analytics' },
   { id: 'meta-ads', path: '/social/meta-ads', label: 'Meta Ads', icon: 'meta' },
   { id: 'extractor', path: '/social/extractor', label: 'Extractor', icon: 'extractor' },
+  { id: 'maps-scraper', path: '/social/maps-scraper', label: 'Maps Scraper', icon: 'map' },
   { id: 'chat', path: '/social/chat', label: 'Community', icon: 'chat' },
   { id: 'tickets', path: '/social/tickets', label: 'Tickets', icon: 'ticket' },
+  { id: 'access', path: '/social/access', label: 'Account Access', icon: 'access', headOnly: true },
 ]
 
 const ICONS = {
@@ -71,7 +77,9 @@ const ICONS = {
   analytics: <svg className="ss-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>,
   meta: <svg className="ss-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="m9 9 5 12 2-5 5-2z"/><path d="M5 4v3M3.5 5.5h3M20 3v2M19 4h2"/></svg>,
   extractor: <svg className="ss-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><circle cx="10.5" cy="10.5" r="6.5"/><line x1="20.5" y1="20.5" x2="15.2" y2="15.2"/><line x1="8" y1="10.5" x2="13" y2="10.5"/><line x1="10.5" y1="8" x2="10.5" y2="13"/></svg>,
+  map: <svg className="ss-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M12 21s-6-5.2-6-10a6 6 0 1 1 12 0c0 4.8-6 10-6 10z"/><circle cx="12" cy="11" r="2.2"/></svg>,
   help: <svg className="ss-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>,
+  access: <svg className="ss-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>,
   logout: <svg className="ss-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>,
 }
 
@@ -91,10 +99,26 @@ const initialsOf = (name) => String(name || '')
 export default function SocialPanel() {
   const location = useLocation()
   const navigate = useNavigate()
-  const { user } = useUcs()
+  const { user, logout } = useUcs()
   const isSuperAdmin = user?.role === 'super_admin'
   const [query, setQuery] = useState('')
   const searchRef = useRef(null)
+  const accountRef = useRef(null)
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false)
+
+  useEffect(() => {
+    if (!accountMenuOpen) return undefined
+    const onDown = (event) => {
+      if (accountRef.current && !accountRef.current.contains(event.target)) setAccountMenuOpen(false)
+    }
+    const onKey = (event) => { if (event.key === 'Escape') setAccountMenuOpen(false) }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [accountMenuOpen])
 
   // Assign UI is for the Social head only; everyone else sees the plan read-only
   // (their tasks still show in the Daily Report). Starts hidden so no member ever
@@ -105,6 +129,17 @@ export default function SocialPanel() {
     fetchTaskAssignAccess()
       .then((res) => { if (alive) setCanAssign(Boolean(res?.can_assign)) })
       .catch(() => { if (alive) setCanAssign(false) })
+    return () => { alive = false }
+  }, [])
+
+  // Digital/Social head (or super_admin) manages WhatsApp + email account
+  // assignments. Members never see the Access screen or account Settings.
+  const [canManageAccess, setCanManageAccess] = useState(null)
+  useEffect(() => {
+    let alive = true
+    fetchSocialAccess()
+      .then((res) => { if (alive) setCanManageAccess(Boolean(res?.can_manage)) })
+      .catch(() => { if (alive) setCanManageAccess(false) })
     return () => { alive = false }
   }, [])
 
@@ -130,7 +165,7 @@ export default function SocialPanel() {
   const [bulkOpen, setBulkOpen] = useState(bulkActive)
   useEffect(() => { if (bulkActive) setBulkOpen(true) }, [bulkActive])
   const visibleItems = NAV.filter((item) => (
-    (!item.headOnly || canAssign)
+    (!item.headOnly || (item.id === 'access' ? canManageAccess : canAssign))
     && (!q || item.label.toLowerCase().includes(q) || (item.children || []).some((c) => c.label.toLowerCase().includes(q)))
   ))
   const dashboardItems = visibleItems.filter((item) => item.id === 'leads')
@@ -243,22 +278,52 @@ export default function SocialPanel() {
 
           <div className="ss-divider" />
 
-          <button
-            type="button"
-            className="ss-account-card"
-            title={`${displayName} · Open settings`}
-            aria-label="Open Social Panel settings"
-            onClick={() => navigate('/social/settings')}
-          >
-            <div className="ss-account-left">
-              <div className="ss-account-avatar">{initialsOf(displayName) || '?'}</div>
-              <div style={{ minWidth: 0 }}>
-                <div className="ss-account-name">{firstName}</div>
-                <div className="ss-account-role">Social Panel · Online</div>
+          <div className="ss-account-wrap" ref={accountRef}>
+            {accountMenuOpen && (
+              <div className="ss-account-menu" role="menu" aria-label="Account menu">
+                {canManageAccess && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="ss-account-menu-item"
+                    onClick={() => { setAccountMenuOpen(false); navigate('/social/settings') }}
+                  >
+                    <Settings size={14} />
+                    <span>Settings</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="ss-account-menu-item is-danger"
+                  onClick={() => { setAccountMenuOpen(false); logout() }}
+                >
+                  <LogOut size={14} />
+                  <span>Log out</span>
+                </button>
               </div>
-            </div>
-            <svg className="ss-account-gear" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.1-1.55 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.55-1.1 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34h.01a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.55 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87v.01a1.7 1.7 0 0 0 1.55 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1z"/></svg>
-          </button>
+            )}
+            <button
+              type="button"
+              className="ss-account-card"
+              title="Account menu"
+              aria-label="Open account menu"
+              aria-haspopup="menu"
+              aria-expanded={accountMenuOpen}
+              onClick={() => setAccountMenuOpen((open) => !open)}
+            >
+              <div className="ss-account-left">
+                <div className="ss-account-avatar">{initialsOf(displayName) || '?'}</div>
+                <div style={{ minWidth: 0 }}>
+                  <div className="ss-account-name">{firstName}</div>
+                  <div className="ss-account-role">Social Panel · Online</div>
+                </div>
+              </div>
+              <svg className="ss-account-gear" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ transform: accountMenuOpen ? 'rotate(180deg)' : 'none', transition: 'transform .15s' }}>
+                <polyline points="6 9 12 15 18 9" />
+              </svg>
+            </button>
+          </div>
         </div>
       </aside>
 
@@ -345,9 +410,21 @@ export default function SocialPanel() {
                 <SocialExtractor />
               </Suspense>
             } />
-            <Route path="settings" element={
+            <Route path="maps-scraper" element={
+              <Suspense fallback={<div style={{ padding: 8, color: 'var(--ink-soft)', fontSize: 13 }}>Loading maps scraper…</div>}>
+                <SocialMapsScraper />
+              </Suspense>
+            } />
+            <Route path="settings" element={canManageAccess === null ? (
+              <div style={{ padding: 8, color: 'var(--ink-soft)', fontSize: 13 }}>Checking access…</div>
+            ) : canManageAccess ? (
               <Suspense fallback={<div style={{ padding: 8, color: 'var(--ink-soft)', fontSize: 13 }}>Loading settings…</div>}>
                 <SocialSettings />
+              </Suspense>
+            ) : <Navigate to="/social/calendar" replace />} />
+            <Route path="access" element={
+              <Suspense fallback={<div style={{ padding: 8, color: 'var(--ink-soft)', fontSize: 13 }}>Loading account access…</div>}>
+                <SocialAccess />
               </Suspense>
             } />
             <Route path="chat" element={<ChatWorkspace />} />

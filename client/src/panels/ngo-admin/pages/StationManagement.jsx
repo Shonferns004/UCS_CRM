@@ -1112,17 +1112,17 @@ function SearchableSelect({ options, value, onChange, placeholder }) {
               style={{ flex: 1, border: 'none', outline: 'none', fontSize: 11, fontFamily: 'inherit', background: 'transparent' }}
               autoFocus />
           </div>
-          <div style={{ maxHeight: 180, overflowY: 'auto' }}>
+          <div style={{ maxHeight: 180, overflowY: 'auto', overflowX: 'hidden' }}>
             <div onClick={() => { onChange(''); setOpen(false); }}
               style={{ padding: '6px 10px', fontSize: 12, cursor: 'pointer', color: '#9ca3af', borderBottom: '1px solid var(--line, #e5e7eb)' }}>
               -- No FRO --
             </div>
             {filtered.map(w => (
               <div key={w.id} onClick={() => { onChange(w.id); setOpen(false); }}
-                style={{ padding: '6px 10px', fontSize: 12, cursor: 'pointer', background: w.id === value ? '#f0fdf4' : 'transparent', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}
+                style={{ padding: '6px 10px', fontSize: 12, cursor: 'pointer', background: w.id === value ? '#f0fdf4' : 'transparent', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, minWidth: 0 }}
                 onMouseEnter={e => e.currentTarget.style.background = '#f3f4f6'}
                 onMouseLeave={e => e.currentTarget.style.background = w.id === value ? '#f0fdf4' : 'transparent'}>
-                <span>{w.name}</span>
+                <span style={{ minWidth: 0, overflowWrap: 'anywhere', whiteSpace: 'normal', lineHeight: 1.3 }}>{w.name}</span>
               </div>
             ))}
             {filtered.length === 0 && (
@@ -1185,43 +1185,45 @@ function RowAssignmentsKebab({ hasStacks, stacksEnabled = false, onTemp, onStack
   }, [open]);
 
   const run = (fn) => () => { setOpen(false); if (fn) fn(); };
-  const itemStyle = { display: 'flex', alignItems: 'center', gap: 8, padding: '7px 12px', fontSize: 12.5, cursor: 'pointer', fontFamily: 'inherit', background: 'transparent', border: 'none', width: '100%', textAlign: 'left', color: 'var(--ink)', whiteSpace: 'nowrap' };
 
   return (
     <div ref={ref} style={{ position: 'relative', flexShrink: 0 }}>
       <button
+        type="button"
+        className="nga-row-kebab"
         onClick={() => setOpen(o => !o)}
-        aria-label="Temporary and stack assignments"
+        aria-label="Station actions"
         aria-haspopup="menu"
         aria-expanded={open}
-        title="Assignments — temporary access and donor stacks"
-        style={{ width: 26, height: 26, padding: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: 16, lineHeight: 1, borderRadius: 6, border: '1px solid var(--line, #e5e7eb)', background: '#fff', color: 'var(--ink-soft)', cursor: 'pointer' }}
+        title="Station actions"
       >
-        ⋮
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <circle cx="12" cy="5" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="12" cy="19" r="1.8" />
+        </svg>
       </button>
       {open && (
-        <div role="menu" style={{ position: 'absolute', top: '100%', right: 0, zIndex: 300, marginTop: 4, background: '#fff', borderRadius: 8, boxShadow: '0 6px 20px rgba(0,0,0,.14)', overflow: 'hidden', minWidth: 200 }}>
-          <button role="menuitem" onClick={run(onTemp)} style={{ ...itemStyle, color: '#1d4ed8', fontWeight: 600 }}>
-            <Clock size={14} /> Temp assignment
+        <div role="menu" className="nga-row-menu" aria-label="Station actions">
+          <button type="button" role="menuitem" className="nga-row-menu-item is-primary" onClick={run(onTemp)}>
+            <Clock size={18} className="nga-row-menu-ico" /> Temp assignment
           </button>
           {onLend && (
-            <button role="menuitem" onClick={run(onLend)} style={{ ...itemStyle, color: '#0f766e', fontWeight: 600 }}>
-              <ArrowRightLeft size={14} /> Lend leads
+            <button type="button" role="menuitem" className="nga-row-menu-item is-primary" onClick={run(onLend)}>
+              <ArrowRightLeft size={18} className="nga-row-menu-ico" /> Lend leads
             </button>
           )}
           {stacksEnabled && (
-            <button role="menuitem" onClick={run(onStacks)} style={{ ...itemStyle, color: '#166534', fontWeight: 600 }}>
-              <Layers size={14} /> Stack assignments
-              {hasStacks && <span style={{ marginLeft: 'auto', fontSize: 9.5, fontWeight: 800, padding: '1px 6px', borderRadius: 999, background: '#16a34a', color: '#fff' }}>Active</span>}
+            <button type="button" role="menuitem" className="nga-row-menu-item is-primary" onClick={run(onStacks)}>
+              <Layers size={18} className="nga-row-menu-ico" /> Stack assignments
+              {hasStacks && <span className="nga-row-menu-active">Active</span>}
             </button>
           )}
-          <div style={{ borderTop: '1px solid var(--line, #e5e7eb)', margin: '4px 0' }} />
-          <button role="menuitem" onClick={run(onSettings)} style={itemStyle}>
-            <Settings size={14} /> Settings
+          <div className="nga-row-menu-divider" />
+          <button type="button" role="menuitem" className="nga-row-menu-item is-settings" onClick={run(onSettings)}>
+            <Settings size={18} className="nga-row-menu-ico" /> Settings
           </button>
           {onDelete && (
-            <button role="menuitem" onClick={run(onDelete)} style={{ ...itemStyle, color: '#b91c1c', fontWeight: 700 }}>
-              <Trash2 size={14} /> Delete station
+            <button type="button" role="menuitem" className="nga-row-menu-item is-danger" onClick={run(onDelete)}>
+              <Trash2 size={18} className="nga-row-menu-ico" /> Delete station
             </button>
           )}
         </div>
@@ -1246,12 +1248,13 @@ function TempGrantChip({ name, title, onRevoke }) {
       aria-label={`${armed ? 'Click again to revoke' : 'Temporary access'}${name ? ` for ${name}` : ''}`}
       style={{
         display: 'inline-flex', alignItems: 'center', gap: 4, minWidth: 0, maxWidth: '100%',
-        fontSize: 10, fontWeight: 700, padding: '1px 7px', borderRadius: 6, fontFamily: 'inherit',
+        fontSize: 11, lineHeight: '16px', fontWeight: 500, letterSpacing: '0.04em',
+        padding: '2px 6px', borderRadius: 8, border: 'none',
+        fontFamily: 'var(--ufs-mono, "DM Mono", monospace)',
         background: armed ? '#fef2f2' : '#eff6ff',
-        color: armed ? '#b91c1c' : '#1d4ed8',
-        border: `1px solid ${armed ? '#fecaca' : '#bfdbfe'}`,
+        color: armed ? '#ba1a1a' : '#1d4ed8',
         cursor: 'pointer', overflow: 'hidden',
-        transition: 'background .12s, color .12s, border-color .12s',
+        transition: 'background .12s, color .12s',
       }}
     >
       {/* Both labels share one grid cell, so swapping the text never changes
@@ -2018,6 +2021,13 @@ const VALUE_CATEGORY_META = {
   below: { label: 'Below Low', range: '₹0–250', color: '#64748b', bg: '#f8fafc', border: '#e2e8f0' },
 };
 const VALUE_CATEGORY_ORDER = ['premium', 'high', 'medium', 'low', 'below'];
+const DONOR_TIER_STYLES = {
+  premium: { label: 'Premium', bg: '#f3e8ff', color: '#6b21a8' },
+  high: { label: 'High Value', bg: '#dbeafe', color: '#1e40af' },
+  medium: { label: 'Medium', bg: '#d1fae5', color: '#065f46' },
+  low: { label: 'Low', bg: '#fef3c7', color: '#92400e' },
+  below: { label: 'Below Low', bg: '#f1f5f9', color: '#334155' },
+};
 
 // Station-number rule requested for BOD/AOD/MOD rows: #1 premium, #2–3 high
 // value, #4–9 medium, #10–11 low, #12+ below low. This is the tag shown on the
@@ -2168,7 +2178,7 @@ function AddDonorModal({ station, ngoList, defaultNgoId, onClose, onAdded }) {
 //     red and offers to run again over the remainder.
 //   - Delete half a duplicate pair. The endpoint is all-or-nothing for the same
 //     reason; the modal never presents a partial success as a complete one.
-function StationDonorsModal({ station, ngoList, defaultNgoId, onClose, onChanged, onDownloadExcel, onAddDonor }) {
+function StationDonorsModal({ station, ngoList, defaultNgoId, onClose, onChanged, onDownloadExcel, onUploadSheet, onAddDonor }) {
   const [loading, setLoading] = useState(true);
   const [donors, setDonors] = useState([]);
   const [search, setSearch] = useState('');
@@ -2377,49 +2387,69 @@ function StationDonorsModal({ station, ngoList, defaultNgoId, onClose, onChanged
   const scopeIsUnion = !activeNgo;
   const activeNgoName = ngoOptions.find(n => n.id === activeNgo)?.name || '';
 
+  const modalBadgeStyle = {
+    display: 'inline-flex', alignItems: 'center', padding: '2px 8px', borderRadius: 999,
+    fontFamily: 'var(--ufs-mono, "DM Mono", monospace)', fontSize: 11, lineHeight: '16px',
+    fontWeight: 500, letterSpacing: '0.04em', whiteSpace: 'nowrap',
+  };
+  const ngoBadgeStyle = { ...modalBadgeStyle, background: '#eff6ff', color: '#1d4ed8' };
+  const unionBadgeStyle = { ...modalBadgeStyle, background: '#fef3c7', color: '#663500' };
+  const countBadgeStyle = {
+    ...modalBadgeStyle, padding: '2px 10px', background: 'var(--ufs-variant, #e9efe4)',
+    color: 'var(--ufs-primary, #3e4f32)', fontVariantNumeric: 'tabular-nums',
+  };
+  const sectionLabelStyle = {
+    fontFamily: 'var(--ufs-mono, "DM Mono", monospace)', fontSize: 11, lineHeight: '16px',
+    fontWeight: 500, letterSpacing: '0.04em', textTransform: 'uppercase',
+    color: 'var(--ufs-soft, #485244)',
+  };
+
   return (
     <div className="modal-overlay" onClick={close}>
-      <div className="modal" onClick={e => e.stopPropagation()} style={{ maxWidth: 640 }}>
-        <div className="modal-head">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+      <div className="modal" onClick={e => e.stopPropagation()} style={{ maxWidth: 672 }}>
+        <div className="modal-head" style={{ padding: '16px 20px', flexShrink: 0 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', minWidth: 0 }}>
             <h3 style={{ margin: 0 }}>Assigned Donors — {station}</h3>
-            {activeNgoName && <span className="pill pill-green">{activeNgoName}</span>}
-            {scopeIsUnion && <span className="pill pill-yellow">All NGOs combined</span>}
-            <span className="pill pill-blue">{donors.length} donor{donors.length === 1 ? '' : 's'}</span>
+            {activeNgoName && <span style={ngoBadgeStyle}>{activeNgoName}</span>}
+            {scopeIsUnion && <span style={unionBadgeStyle}>All NGOs combined</span>}
+            <span style={countBadgeStyle}>{donors.length} donor{donors.length === 1 ? '' : 's'}</span>
           </div>
-          <button className="btn btn-sm btn-outline" onClick={close} aria-label="Close"><X size={14} /></button>
+          <button type="button" className="nga-modal-close" onClick={close} aria-label="Close"><X size={18} /></button>
         </div>
 
-        <div className="modal-body" style={{ fontSize: 13 }}>
-          {/* NGO scope. The count above is scoped to this choice, so it always
-              matches the per-NGO pill on the station row it was opened from. */}
-
-
-          {/* Filters + export */}
-          <div style={{ display: 'flex', gap: 8, marginBottom: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flex: '1 1 220px', minWidth: 180, border: '1px solid var(--line, #e5e7eb)', borderRadius: 8, padding: '4px 10px', background: '#fff' }}>
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--ink-soft)" strokeWidth="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        <div className="modal-body" style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 16, fontSize: 13 }}>
+          {/* Search + export actions */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <label style={{ position: 'relative', display: 'flex', alignItems: 'center', flex: 1, minWidth: 0 }}>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--ufs-soft, #485244)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ position: 'absolute', left: 12, pointerEvents: 'none' }} aria-hidden="true">
+                <circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" />
+              </svg>
               <input
                 type="text"
                 value={search}
                 onChange={e => setSearch(e.target.value)}
                 placeholder="Search name, mobile..."
-                style={{ border: 'none', outline: 'none', flex: 1, fontSize: 12, fontFamily: 'inherit', background: 'transparent' }}
+                aria-label="Search donors"
+                style={{
+                  width: '100%', height: 40, boxSizing: 'border-box', padding: '0 12px 0 36px',
+                  borderRadius: 12, border: '1px solid var(--ufs-line, #dce2d8)',
+                  background: 'var(--ufs-low, #f8faf7)', color: 'var(--ufs-ink, #141912)',
+                  fontFamily: 'var(--ufs-font, inherit)', fontSize: 12, lineHeight: '18px', outline: 'none',
+                }}
               />
-            </div>
+            </label>
 
-            <button className="btn btn-sm btn-outline" onClick={() => onDownloadExcel(activeNgo)} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }} title="Download Excel">
-              <Download size={13} />
+            <button type="button" className="nga-icon-btn" onClick={() => onDownloadExcel(activeNgo)} aria-label="Download donors" title="Download Excel">
+              <Download size={18} />
             </button>
-            <button className="btn btn-sm btn-outline" onClick={() => setUploadStation(station)} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }} title="Upload Sheet">
-              <Upload size={13} />
+            <button type="button" className="nga-icon-btn" onClick={() => onUploadSheet?.()} aria-label="Export donors" title="Upload Sheet">
+              <Upload size={18} />
             </button>
             {onAddDonor && (
-              <button className="btn btn-sm btn-outline" onClick={onAddDonor} style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }} title="Add Donor">
-                <UserPlus size={13} />
+              <button type="button" className="nga-icon-btn" onClick={onAddDonor} aria-label="Add donor" title="Add donor">
+                <UserPlus size={18} />
               </button>
             )}
-
           </div>
 
           {/* Donation-value split for this station (premium / high / medium /
@@ -2427,36 +2457,18 @@ function StationDonorsModal({ station, ngoList, defaultNgoId, onClose, onChanged
               chip narrows the list. This is deliberately NOT donor_profiles
               .data_category, which is the imported data bucket. */}
           {!loading && donors.length > 0 && (
-            <div style={{ marginBottom: 12 }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 6 }}>
-                <div style={{ fontSize: 11, fontWeight: 700, letterSpacing: '.04em', textTransform: 'uppercase', color: 'var(--ink-soft)' }}>
-                  Donation category <span style={{ fontWeight: 500, textTransform: 'none', letterSpacing: 0 }}>(average per donation)</span>
-                </div>
-                {valueFilter && (
-                  <button
-                    type="button"
-                    onClick={() => setValueFilter('')}
-                    style={{ background: 'none', border: 'none', color: 'var(--sage)', fontWeight: 700, fontSize: 11.5, cursor: 'pointer', fontFamily: 'inherit', padding: 0 }}
-                  >
-                    Clear
-                  </button>
-                )}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div style={{ display: 'flex', alignItems: 'baseline', gap: 6, flexWrap: 'wrap' }}>
+                <span style={sectionLabelStyle}>Donation Category</span>
+                <span style={{ fontSize: 12, lineHeight: '18px', color: 'var(--ufs-soft, #485244)' }}>(average per donation)</span>
               </div>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+              <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
                 <button
                   type="button"
                   onClick={() => setValueFilter('')}
-                  style={{
-                    display: 'inline-flex', alignItems: 'center', gap: 6,
-                    padding: '4px 11px', borderRadius: 999, fontFamily: 'inherit',
-                    cursor: 'pointer', fontSize: 12, fontWeight: valueFilter ? 600 : 700,
-                    border: `1px solid ${valueFilter ? 'var(--line, #e5e7eb)' : 'var(--sage)'}`,
-                    background: valueFilter ? '#fff' : '#f0fdf4',
-                    color: valueFilter ? 'var(--ink-soft)' : 'var(--sage)',
-                  }}
+                  className={`nga-cat-pill${valueFilter ? '' : ' is-all'}`}
                 >
-                  All
-                  <span style={{ fontWeight: 700 }}>{donors.length}</span>
+                  <span>All</span><strong>{donors.length}</strong>
                 </button>
                 {VALUE_CATEGORY_ORDER.map(key => {
                   const meta = VALUE_CATEGORY_META[key];
@@ -2468,18 +2480,11 @@ function StationDonorsModal({ station, ngoList, defaultNgoId, onClose, onChanged
                       type="button"
                       onClick={() => setValueFilter(active ? '' : key)}
                       title={`${meta.range} — ${count} donor${count === 1 ? '' : 's'}`}
-                      style={{
-                        display: 'inline-flex', alignItems: 'center', gap: 5,
-                        padding: '4px 11px', borderRadius: 999, fontFamily: 'inherit',
-                        cursor: 'pointer', fontSize: 12, fontWeight: active ? 700 : 600,
-                        border: `1px solid ${active ? meta.color : meta.border}`,
-                        background: active ? meta.bg : '#fff',
-                        color: active ? meta.color : 'var(--ink-soft)',
-                      }}
+                      className={`nga-cat-pill is-${key}${active ? ' is-active' : ''}`}
                     >
-                      {meta.label}
-                      <span style={{ fontWeight: 800, color: active ? meta.color : 'var(--ink)' }}>{count}</span>
-                      <span style={{ fontSize: 10, opacity: .7 }}>{meta.range}</span>
+                      <span>{meta.label}</span>
+                      <strong>{count}</strong>
+                      <span className="nga-cat-range">{meta.range}</span>
                     </button>
                   );
                 })}
@@ -2607,92 +2612,128 @@ function StationDonorsModal({ station, ngoList, defaultNgoId, onClose, onChanged
             </div>
           )}
 
-          {/* Donor table */}
+          {/* Donor list */}
           {loading ? (
-            <div className="loading" style={{ padding: 24 }}>Loading donors…</div>
+            <div style={{ padding: 24, textAlign: 'center', color: 'var(--ufs-soft, #485244)', fontSize: 12 }}>
+              Loading donors…
+            </div>
           ) : donors.length === 0 ? (
-            <div className="empty-state" style={{ padding: 20, textAlign: 'center' }}>
-              <p style={{ color: 'var(--ink-soft)', margin: 0 }}>
-                No donors are assigned to {station}{activeNgoName ? ` for ${activeNgoName}` : ''}.
-              </p>
+            <div style={{ padding: 20, textAlign: 'center', color: 'var(--ufs-soft, #485244)', fontSize: 12 }}>
+              No donors are assigned to {station}{activeNgoName ? ` for ${activeNgoName}` : ''}.
             </div>
           ) : filtered.length === 0 ? (
-            <div className="empty-state" style={{ padding: 20, textAlign: 'center' }}>
-              <p style={{ color: 'var(--ink-soft)', margin: 0 }}>No donors match the current filters.</p>
+            <div style={{ padding: 20, textAlign: 'center', color: 'var(--ufs-soft, #485244)', fontSize: 12 }}>
+              No donors match the current filters.
             </div>
           ) : (
-            <div className="sm-no-scrollbar" style={{ maxHeight: 400, overflowY: 'auto', borderRadius: 8, background: '#fff' }}>
-              <table className="nga-st" style={{ fontSize: 12, tableLayout: 'fixed', width: '100%' }}>
-                <thead>
-                  <tr>
-
-                    {/* NGO column only in the combined view: when scoped to one
-                        NGO every row shares it, and when combined it is the only
-                        thing that tells two same-named stations apart. */}
-                    {scopeIsUnion && <th style={{ width: '10%' }}>NGO</th>}
-                    <th style={{ width: scopeIsUnion ? '48%' : '62%' }}>Donor</th>
-                    <th style={{ width: scopeIsUnion ? '26%' : '30%' }}>Mobile</th>
-                    <th style={{ width: 40 }}></th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {pageRows.map(d => {
-                    const isSel = selectedIds.has(d.id);
-                    const group = dispositionGroupOf(d.status);
-                    return (
-                      <tr key={d.id}>
-                        {scopeIsUnion && (
-                          <td style={{ fontSize: 11 }}>
-                            <span className="pill" style={{ fontSize: 10 }}>{d.ngo_name || '—'}</span>
-                          </td>
-                        )}
-                        {/* The donor name can be a full NGO title; without
-                            ellipsis it pushes the Mobile column out of the
-                            modal, which is why the number looked missing. */}
-                        <td title={d.donor_name || ''} style={{ fontWeight: 600 }}>
-                          <div style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{d.donor_name || '—'}</div>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 2, whiteSpace: 'nowrap', overflow: 'hidden' }}>
-                            {(() => {
-                              const meta = VALUE_CATEGORY_META[d.value_category || 'below'] || VALUE_CATEGORY_META.below;
-                              return (
-                                <span
-                                  style={{
-                                    fontSize: 10, fontWeight: 700, padding: '1px 6px', borderRadius: 999,
-                                    background: meta.bg, color: meta.color, border: `1px solid ${meta.border}`,
-                                  }}
-                                  title={`${meta.label} (${meta.range})`}
-                                >
-                                  {meta.label}
-                                </span>
-                              );
-                            })()}
-                            {Number(d.avg_donation) > 0 && (
-                              <span style={{ fontSize: 10.5, fontWeight: 500, color: 'var(--ink-soft)' }}>
-                                avg ₹{Number(d.avg_donation).toLocaleString('en-IN', { maximumFractionDigits: 0 })}
-                                {d.donation_count ? ` · ${d.donation_count} donation${Number(d.donation_count) === 1 ? '' : 's'}` : ''}
-                              </span>
-                            )}
-                          </div>
-                        </td>
-                        <td style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
-                          {d.donor_mobile || '—'}
-                          {d.donor_mobile_2 ? <div style={{ fontSize: 10.5, opacity: .7 }}>{d.donor_mobile_2}</div> : null}
-                        </td>
-
-                        <td style={{ textAlign: 'right', padding: '6px 8px' }}>
-                          <button className="btn btn-sm btn-outline" title={`Remove ${d.donor_name || 'donor'} from ${station}`}
-                            aria-label={`Delete ${d.donor_name || 'donor'}`}
-                            onClick={() => openConfirm([d.id])}
-                            disabled={deleting}
-                            style={{ color: '#b91c1c', borderColor: '#fca5a5', padding: '2px 6px' }}>
-                            <Trash2 size={13} />
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+            <div style={{ border: '1px solid var(--ufs-line, #dce2d8)', borderRadius: 12, overflow: 'hidden', background: '#fff' }}>
+              <div
+                style={{
+                  display: 'grid', gridTemplateColumns: '7fr 5fr', columnGap: 12,
+                  padding: '10px 16px', background: 'var(--ufs-low, #f8faf7)',
+                  borderBottom: '1px solid var(--ufs-line, #dce2d8)',
+                  fontFamily: 'var(--ufs-mono, "DM Mono", monospace)', fontSize: 11, lineHeight: '16px',
+                  fontWeight: 500, letterSpacing: '0.04em', textTransform: 'uppercase',
+                  color: 'var(--ufs-soft, #485244)',
+                }}
+              >
+                <span>Donor</span>
+                <span>Mobile</span>
+              </div>
+              <div className="sm-no-scrollbar" style={{ maxHeight: 400, overflowY: 'auto' }}>
+                {pageRows.map(d => {
+                  const cat = d.value_category || 'below';
+                  const tierStyle = DONOR_TIER_STYLES[cat] || DONOR_TIER_STYLES.below;
+                  return (
+                    <div
+                      key={d.id}
+                      className="nga-donor-row"
+                      style={{
+                        display: 'grid', gridTemplateColumns: '7fr 5fr', columnGap: 12,
+                        alignItems: 'center', padding: '12px 16px',
+                      }}
+                    >
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 }}>
+                        <span
+                          title={d.donor_name || ''}
+                          style={{
+                            fontSize: 13, lineHeight: '20px', fontWeight: 500,
+                            color: 'var(--ufs-ink, #141912)',
+                            overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
+                          }}
+                        >
+                          {d.donor_name || '—'}
+                        </span>
+                        <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8, minWidth: 0 }}>
+                          <span
+                            title={`${VALUE_CATEGORY_META[cat]?.label || tierStyle.label} (${VALUE_CATEGORY_META[cat]?.range || ''})`}
+                            style={{
+                              display: 'inline-flex', alignItems: 'center', padding: '2px 8px', borderRadius: 999,
+                              fontFamily: 'var(--ufs-mono, "DM Mono", monospace)', fontSize: 11, lineHeight: '16px',
+                              fontWeight: 500, letterSpacing: '0.04em',
+                              background: tierStyle.bg, color: tierStyle.color, whiteSpace: 'nowrap',
+                            }}
+                          >
+                            {VALUE_CATEGORY_META[cat]?.label || tierStyle.label}
+                          </span>
+                          {scopeIsUnion && d.ngo_name && (
+                            <span
+                              style={{
+                                display: 'inline-flex', alignItems: 'center', padding: '2px 8px', borderRadius: 999,
+                                fontFamily: 'var(--ufs-mono, "DM Mono", monospace)', fontSize: 11, lineHeight: '16px',
+                                fontWeight: 500, letterSpacing: '0.04em',
+                                background: '#f1f5f9', color: '#334155', whiteSpace: 'nowrap',
+                              }}
+                            >
+                              {d.ngo_name}
+                            </span>
+                          )}
+                          {Number(d.avg_donation) > 0 && (
+                            <span
+                              style={{
+                                fontSize: 12, lineHeight: '18px', fontWeight: 400,
+                                color: 'var(--ufs-soft, #485244)', fontVariantNumeric: 'tabular-nums',
+                                whiteSpace: 'nowrap',
+                              }}
+                            >
+                              avg ₹{Number(d.avg_donation).toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+                              {d.donation_count ? ` · ${d.donation_count} donation${Number(d.donation_count) === 1 ? '' : 's'}` : ''}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, minWidth: 0 }}>
+                        <div
+                          style={{
+                            display: 'flex', flexDirection: 'column', minWidth: 0,
+                            fontSize: 12, lineHeight: '18px', color: 'var(--ufs-ink, #141912)',
+                            fontVariantNumeric: 'tabular-nums',
+                          }}
+                        >
+                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {d.donor_mobile || '—'}
+                          </span>
+                          {d.donor_mobile_2 ? (
+                            <span style={{ color: 'var(--ufs-soft, #485244)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                              {d.donor_mobile_2}
+                            </span>
+                          ) : null}
+                        </div>
+                        <button
+                          type="button"
+                          className="nga-del-btn"
+                          title={`Remove ${d.donor_name || 'donor'} from ${station}`}
+                          aria-label={`Delete ${d.donor_name || 'donor'}`}
+                          onClick={() => openConfirm([d.id])}
+                          disabled={deleting}
+                        >
+                          <Trash2 size={16} />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           )}
 
@@ -3611,9 +3652,26 @@ export default function StationManagement() {
       if (stationTab === 'old' && isFreshStation(s.station)) return false;
     }
     const term = searchTerm.trim().toLowerCase();
-    if (term && !(String(s.station).toLowerCase().includes(term) || String(s.fro_worker_name || '').toLowerCase().includes(term))) return false;
+    if (term) {
+      const stationMatch = String(s.station || '').toLowerCase().includes(term)
+        || String(s.fro_worker_name || '').toLowerCase().includes(term)
+        || (s.ngos || []).some(n => String(n.fro_worker_name || '').toLowerCase().includes(term));
+      if (!stationMatch) return false;
+    }
     return true;
   });
+
+  const stationsForCohort = stations.filter(s => {
+    if (stationTab === 'other') return isOtherStation(s.station);
+    if (isOtherStation(s.station)) return false;
+    return stationTab === 'new' ? isFreshStation(s.station) : !isFreshStation(s.station);
+  });
+  const hasOtherNgoGroup = stationsForCohort.some(s => (s.ngos || []).some(n => groupOfNameLocal(n.ngo_name || n.name) === 'other'));
+  // Only the Other cohort tab shows the Other NGO column; Old/New stay on
+  // the three real NGO columns (BSCT / AFLF / MANN).
+  const matrixGroups = stationTab === 'other' && hasOtherNgoGroup
+    ? ['bsct', 'aflf', 'mann', 'other']
+    : ['bsct', 'aflf', 'mann'];
 
   // How many stations each FRO is currently assigned to (across all NGOs).
   // Shown as a badge beside the FRO's name so an admin can see at a glance
@@ -3751,6 +3809,90 @@ export default function StationManagement() {
         </td>
 
       </tr>
+    );
+  };
+
+  const renderMatrixRow = (s, groupKey) => {
+    const rowAssign = (s.ngos || []).find(n => groupOfNameLocal(n.ngo_name || n.name) === groupKey) || (s.ngos || [])[0];
+    const ngoId = rowAssign?.ngo_id || null;
+    const rowNgo = allNgos.find(n => String(n.id) === String(ngoId)) || null;
+    const donorCount = Number(s.donor_count?.[ngoId] || 0) + Number(s.high_tier_donor_count?.[ngoId] || 0);
+    const froId = rowAssign?.fro_worker_id || null;
+    const froName = rowAssign?.fro_worker_name || null;
+    const w = froWorkers.find(fw => String(fw.id) === String(froId));
+    const stacksOn = stacksEnabledFor(s, ngoId);
+    const at = activeTransfers.find(t => t.station?.trim() === s.station?.trim()
+      && (!ngoId || !t.ngo_id || String(t.ngo_id) === String(ngoId)));
+    const tierKey = stationValueCategoryTag(s.station) || s.dominant_category?.[ngoId] || s.dominant_category?.[rowNgo?.id];
+    const tierMeta = tierKey ? VALUE_CATEGORY_META[tierKey] : null;
+    const extraGrants = visibleTempGrantsFor(s, ngoId).filter(g => g.scope_type !== 'STATION_HIGH_TIER');
+    const sourceLoans = leadLoans.filter(l => l.source_station === s.station
+      && (l.computed_status === 'ACTIVE' || l.computed_status === 'SCHEDULED')
+      && (!ngoId || !l.ngo_id || String(l.ngo_id) === String(ngoId)));
+    const incomingLoans = leadLoans.filter(l => l.target_station === s.station
+      && (l.computed_status === 'ACTIVE' || l.computed_status === 'SCHEDULED')
+      && (!ngoId || !l.ngo_id || String(l.ngo_id) === String(ngoId)));
+    return (
+      <div className="nga-stf-row" key={`${groupKey}-${s.station}-${ngoId || 'x'}`}>
+        <div className="nga-stf-station">
+          <div className="nga-stf-code-row">
+            <button
+              type="button"
+              className="nga-stf-code"
+              onClick={() => setDonorListTarget({ station: s.station, ngoList: s.ngos || [], defaultNgoId: ngoId })}
+              title="Open donor list"
+            >
+              {s.station}
+            </button>
+            {tierMeta && <span className={`nga-tier is-${tierKey}`}>{tierMeta.label.toUpperCase()}</span>}
+          </div>
+          {extraGrants.length > 0 && (
+            <div className="nga-stf-extras">
+              {extraGrants.map(g => (
+                <TempGrantChip
+                  key={g.id}
+                  name={g.working_fro_name || 'FRO'}
+                  title={`Temporary access${g.working_fro_name ? ` - ${g.working_fro_name}` : ''} until ${fmtIstDateTime(g.expires_at)} IST.${g.instructions ? ` Task: ${g.instructions}` : ''}`}
+                  onRevoke={() => setRevokeGrantTarget({ grant: g, station: s.station })}
+                />
+              ))}
+            </div>
+          )}
+          <span className="nga-stf-donors">{donorCount.toLocaleString('en-IN')} donor{donorCount === 1 ? '' : 's'}</span>
+          {sourceLoans.map(l => <LoanChip key={l.id} loan={l} onRevoke={revokeLoan} />)}
+          {incomingLoans.map(l => <IncomingLoanChip key={`in-${l.id}`} loan={l} onRevoke={revokeLoan} />)}
+          {at && <span className="nga-stf-transfer">→ {at.target_station}</span>}
+        </div>
+        <div className="nga-stf-fro-col">
+          {!stacksOn ? (
+            <SearchableSelect
+              options={froWorkers}
+              value={froId || ''}
+              onChange={(val) => handleFroChange(s.station, val, rowAssign?.assignment_id)}
+              placeholder={froId ? (w?.name || froName || '--') : '+ Assign FRO'}
+            />
+          ) : (
+            <span className="nga-stf-stack-note">FRO assigned per stack</span>
+          )}
+          {froId && froStationCount[String(froId)] >= 1 && (
+            <span
+              className="nga-fro-count"
+              title={`${w?.name || 'This FRO'} is assigned to ${froStationCount[String(froId)]} ${stationTab === 'new' ? 'new' : stationTab === 'other' ? 'other' : 'old'} station${froStationCount[String(froId)] === 1 ? '' : 's'} (this tab).`}
+            >
+              {froStationCount[String(froId)]}
+            </span>
+          )}
+          <RowAssignmentsKebab
+            hasStacks={(allStacks || []).some(st => st.station === s.station)}
+            stacksEnabled={stacksOn}
+            onTemp={() => openAssignments(s, 'temp', ngoId)}
+            onStacks={() => openAssignments(s, 'stacks', ngoId)}
+            onSettings={() => setStackSettingsTarget({ station: s.station, ngoId })}
+            onLend={() => openLeadLoan(s, ngoId)}
+            onDelete={() => handleDeleteStation(s.station, ngoId)}
+          />
+        </div>
+      </div>
     );
   };
 
@@ -4132,227 +4274,163 @@ export default function StationManagement() {
       )}
 
 
-      <div className="card" style={{ margin: 0, borderRadius: 0, boxShadow: 'none', border: 'none', height: '100%', background: stationTab === 'other' ? 'var(--bg)' : undefined }}>
-        <div className="card-head" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 10 }}>
-          {/* Title / count / month */}
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              {hideOldDonors && (
-                <span
-                  title="The field teams can only see the new (FD) stations right now."
-                  style={{ fontSize: 11, fontWeight: 700, padding: '3px 10px', borderRadius: 999, background: '#fef3c7', color: '#92400e', border: '1px solid #fde68a', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                  <EyeOff size={12} /> Old donors hidden — FROs see only new data
-                </span>
-              )}
-            </div>
-          </div>
-
-          {/* NGO tabs */}
-          {false && (
-            <div style={{ display: 'flex', gap: 4, background: 'var(--bg)', borderRadius: 8, padding: 2, flexWrap: 'wrap' }}>
-              {ngoTabs.map(tab => (
-                <button key={tab.key}
-                  onClick={() => {
-                    const list = ngoGroupList.get(tab.key) || [];
-                    if (tab.key === 'other') selectNgo('all', 'other');
-                    else selectNgo(list[0].id, tab.key);
-                  }}
-                  style={{
-                    padding: '5px 14px', border: 'none', borderRadius: 6, fontSize: 12, fontWeight: 600, fontFamily: 'inherit', cursor: 'pointer',
-                    background: ngoGroup === tab.key ? 'var(--sage)' : 'transparent',
-                    color: ngoGroup === tab.key ? '#fff' : 'var(--ink-soft)',
-                    display: 'inline-flex', alignItems: 'center', gap: 6,
-                  }}>
-                  {tab.key !== 'other' && <span style={{ width: 7, height: 7, borderRadius: 99, background: NGO_NAME_COLORS[tab.key], display: 'inline-block' }} />}
-                  {tab.label}
-                </button>
-              ))}
-            </div>
-          )}
-
-          {/* Station tabs */}
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+      <header className="nga-stf-topbar">
+        <div className="nga-stf-topbar-left">
+          <h1>Stations &amp; FROs</h1>
+          <div className="nga-cohort" role="tablist" aria-label="Station cohort">
             {[
-              { key: 'old', label: 'Old', color: '#2563eb' },
-              { key: 'new', label: 'New', color: '#16a34a' },
-              { key: 'other', label: 'Other', color: '#0f766e' },
+              { key: 'old', label: 'Old' },
+              { key: 'new', label: 'New' },
+              { key: 'other', label: 'Other' },
             ].map(tab => (
-              <button key={tab.key} onClick={() => setStationTab(tab.key)}
-                style={{
-                  padding: '8px 20px', border: 'none', borderRadius: 10, fontSize: 13, fontWeight: 700, fontFamily: 'inherit', cursor: 'pointer',
-                  background: stationTab === tab.key ? tab.color : '#f1f5f9',
-                  color: stationTab === tab.key ? '#fff' : 'var(--ink-soft)',
-                  boxShadow: stationTab === tab.key ? `0 4px 12px ${tab.color}44` : 'none',
-                  transition: 'all .15s',
-                }}>
+              <button
+                key={tab.key}
+                type="button"
+                role="tab"
+                aria-selected={stationTab === tab.key}
+                className={`nga-cohort-tab${stationTab === tab.key ? ' is-active' : ''}`}
+                onClick={() => setStationTab(tab.key)}
+              >
                 {tab.label}
               </button>
             ))}
           </div>
-
-          {/* Search + primary actions (station list only) */}
-          {stationTab !== 'high-tier' && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flex: 1, minWidth: 200, border: '1px solid var(--line, #e5e7eb)', borderRadius: 8, padding: '6px 10px', background: '#fff' }}>
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--ink-soft)" strokeWidth="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-              <input type="text" value={searchTerm} onChange={e => setSearchTerm(e.target.value)}
-                placeholder="Search FRO..." style={{ flex: 1, border: 'none', outline: 'none', fontSize: 13, fontFamily: 'inherit', background: 'transparent' }} />
-            </div>
-
-            <div ref={toolsRef} style={{ position: 'relative', flexShrink: 0 }}>
-              <button
-                className="btn btn-sm btn-outline"
-                onClick={() => setToolsOpen(o => !o)}
-                aria-label="Station actions"
-                aria-haspopup="menu"
-                aria-expanded={toolsOpen}
-                title="Station actions"
-                style={{ width: 34, height: 34, padding: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: 18, lineHeight: 1 }}
-              >
-                ⋮
-              </button>
-              {toolsOpen && (
-                <div role="menu" style={{
-                  position: 'absolute', top: '100%', right: 0, marginTop: 4, zIndex: 300,
-                  background: '#fff', border: '1px solid var(--line, #e5e7eb)', borderRadius: 10,
-                  boxShadow: '0 8px 24px rgba(15,23,42,.16)', minWidth: 224, overflow: 'hidden', padding: 4,
-                }}>
-                  <button role="menuitem" onClick={() => { setToolsOpen(false); setAddOpen(true); }} style={PAGE_MENU_ITEM}>
-                    <span style={{ width: 16, textAlign: 'center', fontWeight: 800 }}>+</span> Add station
-                  </button>
-                  <button role="menuitem" onClick={() => { setToolsOpen(false); setBulkLoanOpen(true); }} style={PAGE_MENU_ITEM}>
-                    <ArrowRightLeft size={14} /> Bulk lend
-                  </button>
-                  <button role="menuitem" onClick={() => { setToolsOpen(false); setTransferOpen(true); }} style={PAGE_MENU_ITEM}>
-                    <ArrowRightLeft size={14} /> Transfer leads
-                  </button>
-                  <button role="menuitem" onClick={() => { setToolsOpen(false); setTransferHistoryOpen(true); }} style={PAGE_MENU_ITEM}>
-                    <Clock size={14} /> Transfer history
-                  </button>
-                  <button role="menuitem" onClick={() => { setToolsOpen(false); setUniqueDonorOpen(true); }} style={PAGE_MENU_ITEM}>
-                    <UserPlus size={14} /> Unique donors → BSCT
-                  </button>
-                  <button role="menuitem" onClick={() => { setToolsOpen(false); setUniqueDonorHistoryOpen(true); }} style={PAGE_MENU_ITEM}>
-                    <Clock size={14} /> Unique donor history
-                  </button>
-                  <button role="menuitem" onClick={() => { setToolsOpen(false); setBulkDeleteOpen(true); }} style={PAGE_MENU_ITEM}>
-                    <Trash2 size={14} /> Delete stations
-                  </button>
-                  <button role="menuitem" onClick={() => { setToolsOpen(false); setDownloadNgoOpen(true); }} style={PAGE_MENU_ITEM}>
-                    <Download size={14} /> Download donor list
-                  </button>
-                  <button role="menuitem" onClick={() => { setToolsOpen(false); setAutoScheduleOpen(true); }} style={PAGE_MENU_ITEM}>
-                    <Clock size={14} /> Auto-hide schedule
-                  </button>
-                  <div style={{ height: 1, background: 'var(--line, #e5e7eb)', margin: '4px 0' }} />
-                  <button
-                    role="menuitem"
-                    onClick={() => { setToolsOpen(false); toggleHideOldDonors(); }}
-                    disabled={hidingOldDonors}
-                    style={{ ...PAGE_MENU_ITEM, color: hideOldDonors ? '#15803d' : '#b91c1c', opacity: hidingOldDonors ? 0.6 : 1 }}
-                  >
-                    {hideOldDonors ? <Eye size={14} /> : <EyeOff size={14} />}
-                    {hidingOldDonors ? 'Working…' : hideOldDonors ? 'Show old donors' : 'Hide old donors'}
-                  </button>
-                </div>
-              )}
-            </div>
-          </div>
-          )}
         </div>
-      </div>
+        <div className="nga-stf-topbar-right">
+          {hideOldDonors && (
+            <span
+              className="nga-stf-hidden-note"
+              title="The field teams can only see the new (FD) stations right now."
+            >
+              <EyeOff size={12} /> Old donors hidden
+            </span>
+          )}
+          <div className="nga-stf-search">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" />
+            </svg>
+            <input
+              type="search"
+              value={searchTerm}
+              onChange={e => setSearchTerm(e.target.value)}
+              placeholder="Search FRO..."
+              aria-label="Search FRO"
+            />
+          </div>
+          <div ref={toolsRef} className="nga-stf-tools">
+            <button
+              type="button"
+              className="nga-stf-more"
+              onClick={() => setToolsOpen(o => !o)}
+              aria-label="More station options"
+              aria-haspopup="menu"
+              aria-expanded={toolsOpen}
+              title="Station actions"
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <circle cx="12" cy="5" r="1" /><circle cx="12" cy="12" r="1" /><circle cx="12" cy="19" r="1" />
+              </svg>
+            </button>
+            {toolsOpen && (
+              <div role="menu" className="nga-stf-menu">
+                <button role="menuitem" onClick={() => { setToolsOpen(false); setAddOpen(true); }} style={PAGE_MENU_ITEM}>
+                  <span style={{ width: 16, textAlign: 'center', fontWeight: 800 }}>+</span> Add station
+                </button>
+                <button role="menuitem" onClick={() => { setToolsOpen(false); setBulkLoanOpen(true); }} style={PAGE_MENU_ITEM}>
+                  <ArrowRightLeft size={14} /> Bulk lend
+                </button>
+                <button role="menuitem" onClick={() => { setToolsOpen(false); setTransferOpen(true); }} style={PAGE_MENU_ITEM}>
+                  <ArrowRightLeft size={14} /> Transfer leads
+                </button>
+                <button role="menuitem" onClick={() => { setToolsOpen(false); setTransferHistoryOpen(true); }} style={PAGE_MENU_ITEM}>
+                  <Clock size={14} /> Transfer history
+                </button>
+                <button role="menuitem" onClick={() => { setToolsOpen(false); setUniqueDonorOpen(true); }} style={PAGE_MENU_ITEM}>
+                  <UserPlus size={14} /> Unique donors → BSCT
+                </button>
+                <button role="menuitem" onClick={() => { setToolsOpen(false); setUniqueDonorHistoryOpen(true); }} style={PAGE_MENU_ITEM}>
+                  <Clock size={14} /> Unique donor history
+                </button>
+                <button role="menuitem" onClick={() => { setToolsOpen(false); setBulkDeleteOpen(true); }} style={PAGE_MENU_ITEM}>
+                  <Trash2 size={14} /> Delete stations
+                </button>
+                <button role="menuitem" onClick={() => { setToolsOpen(false); setDownloadNgoOpen(true); }} style={PAGE_MENU_ITEM}>
+                  <Download size={14} /> Download donor list
+                </button>
+                <button role="menuitem" onClick={() => { setToolsOpen(false); setAutoScheduleOpen(true); }} style={PAGE_MENU_ITEM}>
+                  <Clock size={14} /> Auto-hide schedule
+                </button>
+                <div style={{ height: 1, background: 'var(--ufs-line, #dce2d8)', margin: '4px 0' }} />
+                <button
+                  role="menuitem"
+                  onClick={() => { setToolsOpen(false); toggleHideOldDonors(); }}
+                  disabled={hidingOldDonors}
+                  style={{ ...PAGE_MENU_ITEM, color: hideOldDonors ? '#15803d' : '#b91c1c', opacity: hidingOldDonors ? 0.6 : 1 }}
+                >
+                  {hideOldDonors ? <Eye size={14} /> : <EyeOff size={14} />}
+                  {hidingOldDonors ? 'Working…' : hideOldDonors ? 'Show old donors' : 'Hide old donors'}
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      </header>
 
-
-        <div className="card-pad">
-          {loading ? (
-            <div>
-              <style>{`@keyframes skelPulse { 0% { opacity: .45; } 50% { opacity: 1; } 100% { opacity: .45; } } .skel { background: #e2e8f0; border-radius: 6px; animation: skelPulse 1.4s ease-in-out infinite; }`}</style>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 12 }}>
-                {[0,1,2].map(col => (
-                  <div key={col} style={{ border: '1px solid var(--line, #e5e7eb)', borderRadius: 0, overflow: 'hidden', background: '#fff' }}>
-                    <div className="skel" style={{ height: 34, margin: 0, borderRadius: 0 }} />
-                    <div style={{ padding: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
-                      {Array.from({ length: 8 }).map((_, i) => (
-                        <div key={i} style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
-                          <div className="skel" style={{ height: 14, flex: 1 }} />
-                          <div className="skel" style={{ height: 14, width: 90 }} />
-                        </div>
-                      ))}
-                    </div>
+      {loading ? (
+        <section className="nga-stf-grid" aria-label="NGO Stations and FRO assignments">
+          {['bsct', 'aflf', 'mann'].map((g) => (
+            <article className={`nga-stf-col is-${g}`} key={g}>
+              <div className={`nga-stf-col-head is-${g}`}>
+                <strong>{g.toUpperCase()}</strong>
+                <span>Loading…</span>
+              </div>
+              <div className={`nga-stf-col-sub is-${g}`}><span>Station</span><span>FRO Name</span></div>
+              <div className="nga-stf-skel">
+                {Array.from({ length: 8 }).map((_, i) => (
+                  <div className="nga-stf-skel-row" key={i}>
+                    <span className="nga-stf-sk" style={{ height: 34 }} />
+                    <span className="nga-stf-sk" style={{ height: 28 }} />
                   </div>
                 ))}
               </div>
-            </div>
-          ) : (stationTab === 'old' || stationTab === 'new') ? (
-            <>
-
-            <StationNgoColumns
-              stations={filteredStations}
-              froWorkers={froWorkers}
-              allNgos={allNgos}
-              searchTerm={searchTerm}
-              fresh={stationTab === 'new'}
-              renderRow={renderStationRow}
-            />
-            </>
-          ) : filteredStations.length === 0 ? (
-            <div className="empty-state"><p>No {stationTab === 'new' ? 'NEW' : stationTab === 'old' ? 'OLD' : 'OTHER'} stations found{searchTerm ? ` matching "${searchTerm}"` : ''}.</p></div>
-          ) : (
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(230px, 1fr))', gap: 12 }}>
-              {filteredStations.map((s) => {
-                const at = activeTransfers.find(t => t.station?.trim() === s.station?.trim());
-                const rowAssign = (s.ngos || [])[0];
-                const rowNgoId = rowAssign?.ngo_id || null;
-                const stacksOn = stacksEnabledFor(s, rowNgoId);
-                const froId = rowAssign?.fro_worker_id || null;
-                const w = froWorkers.find(fw => fw.id === froId);
-                return (
-                  <div
-                    key={s.station}
-                    onMouseOver={e => { e.currentTarget.style.borderColor = 'var(--sage)'; e.currentTarget.style.boxShadow = '0 6px 18px rgba(15,23,42,.08)'; }}
-                    onMouseOut={e => { e.currentTarget.style.borderColor = 'var(--line, #e5e7eb)'; e.currentTarget.style.boxShadow = '0 1px 2px rgba(16,24,40,.04)'; }}
-                    style={{ background: '#fff', border: '1px solid var(--line, #e5e7eb)', borderRadius: 12, padding: 14, boxShadow: '0 1px 2px rgba(16,24,40,.04)', display: 'flex', flexDirection: 'column', gap: 12, transition: 'border-color .12s, box-shadow .12s' }}
-                  >
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                      <div style={{ minWidth: 0 }}>
-                        <div style={{ fontSize: 9.5, fontWeight: 800, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--ink-soft)' }}>Station</div>
-                        <div style={{ fontSize: 20, fontWeight: 800, letterSpacing: '.3px', color: 'var(--ink)', lineHeight: 1.15 }}>{s.station}</div>
-                      </div>
-                    </div>
-
-                    {!stacksOn && (
-                      <div>
-                        <div style={{ fontSize: 9.5, fontWeight: 800, letterSpacing: '.08em', textTransform: 'uppercase', color: 'var(--ink-soft)', marginBottom: 5 }}>FRO Name</div>
-                        <SearchableSelect
-                          options={froWorkers}
-                          value={froId || ''}
-                          onChange={(val) => handleFroChange(s.station, val, rowAssign?.assignment_id)}
-                          placeholder={froId ? (w?.name || '--') : '+ Assign FRO'}
-                        />
-                      </div>
-                    )}
-
-                    {at && (
-                      <div style={{ fontSize: 11, color: '#b45309', fontWeight: 600 }}>
-                        → {at.target_station}
-                      </div>
-                    )}
-                    {visibleTempGrantsFor(s).map(g => (
-                      <TempGrantChip
-                        key={g.id}
-                        name={g.working_fro_name || 'FRO'}
-                        title={`Temporary access${g.working_fro_name ? ` - ${g.working_fro_name}` : ''} until ${fmtIstDateTime(g.expires_at)} IST.${g.instructions ? ` Task: ${g.instructions}` : ''}`}
-                        onRevoke={() => setRevokeGrantTarget({ grant: g, station: s.station })}
-                      />
-                    ))}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      </div>
+            </article>
+          ))}
+        </section>
+      ) : (
+        <section className="nga-stf-grid" aria-label="NGO Stations and FRO assignments">
+          {matrixGroups.map((g) => {
+            const label = g === 'other' ? 'Other' : g.toUpperCase();
+            const allGroupRows = stationsForCohort.filter(s => (s.ngos || []).some(n => groupOfNameLocal(n.ngo_name || n.name) === g));
+            const rows = filteredStations.filter(s => (s.ngos || []).some(n => groupOfNameLocal(n.ngo_name || n.name) === g));
+            const donors = allGroupRows.reduce((sum, s) => {
+              const assign = (s.ngos || []).find(n => groupOfNameLocal(n.ngo_name || n.name) === g);
+              const id = assign?.ngo_id;
+              return sum + (Number(s.donor_count?.[id]) || 0) + (Number(s.high_tier_donor_count?.[id]) || 0);
+            }, 0);
+            return (
+              <article className={`nga-stf-col is-${g}`} key={g}>
+                <header className={`nga-stf-col-head is-${g}`}>
+                  <strong>{label}</strong>
+                  <span>
+                    {allGroupRows.length} station{allGroupRows.length === 1 ? '' : 's'} · {donors.toLocaleString('en-IN')} donor{donors === 1 ? '' : 's'}
+                  </span>
+                </header>
+                <div className={`nga-stf-col-sub is-${g}`}>
+                  <span>Station</span>
+                  <span>FRO Name</span>
+                </div>
+                <div className="nga-stf-list">
+                  {rows.length === 0 ? (
+                    <div className="nga-stf-empty">No stations found.</div>
+                  ) : (
+                    rows.map(s => renderMatrixRow(s, g))
+                  )}
+                </div>
+              </article>
+            );
+          })}
+        </section>
+      )}
 
       {editTarget && (
         <div className="modal-overlay" onClick={() => setEditTarget(null)}>
@@ -4482,6 +4560,7 @@ export default function StationManagement() {
           // refetch the row underneath while the modal is still open.
           onChanged={() => fetchData()}
           onDownloadExcel={(ngoId) => downloadStationExcel(donorListTarget.station, ngoId)}
+          onUploadSheet={() => { const station = donorListTarget.station; setDonorListTarget(null); setUploadStation(station); }}
           onAddDonor={() => { setDonorListTarget(null); setAddDonorTarget({ station: donorListTarget.station, ngoList: donorListTarget.ngoList, defaultNgoId: donorListTarget.defaultNgoId }); }}
         />
       )}

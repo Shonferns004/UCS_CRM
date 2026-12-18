@@ -24,8 +24,20 @@ const BUCKET_CHIPS = [
 ];
 
 const labelStyle = {
-  display: 'block', fontSize: 11.5, fontWeight: 600, color: 'var(--ink-soft)',
-  marginBottom: 4, textTransform: 'uppercase', letterSpacing: '.03em',
+  display: 'block', margin: 0,
+  fontFamily: 'var(--ufs-mono, "DM Mono", monospace)',
+  fontSize: 11, lineHeight: '16px', fontWeight: 500,
+  letterSpacing: '0.04em', textTransform: 'uppercase',
+  color: 'var(--ufs-soft, #485244)',
+};
+
+const ngoBadgeStyle = {
+  display: 'inline-flex', alignItems: 'center',
+  padding: '2px 8px', borderRadius: 999,
+  background: '#eff6ff', color: '#1d4ed8',
+  fontFamily: 'var(--ufs-mono, "DM Mono", monospace)',
+  fontSize: 11, lineHeight: '16px', fontWeight: 500,
+  whiteSpace: 'nowrap',
 };
 
 function istOffsetMs() {
@@ -236,15 +248,15 @@ export default function FollowUpLoanModal({ source, stations = [], onClose, onCr
     const froName = selectedFro?.name || 'the receiving FRO';
     return (
       <div className="modal-overlay" onClick={onClose}>
-        <div className="modal" onClick={e => e.stopPropagation()} style={{ maxWidth: 520, width: '94%', borderRadius: 16, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
-          <div className="modal-head" style={{ padding: '16px 18px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-              <span style={{ width: 34, height: 34, borderRadius: 10, background: '#ecfdf5', color: '#059669', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+        <div className="modal" onClick={e => e.stopPropagation()} style={{ maxWidth: 520, width: '100%', borderRadius: 16, overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
+          <div className="modal-head" style={{ padding: '16px 20px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
+              <span style={{ width: 36, height: 36, borderRadius: '50%', background: 'var(--ufs-variant, #e9efe4)', color: 'var(--ufs-primary, #3e4f32)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                 <CheckCircle2 size={18} />
               </span>
               <div style={{ minWidth: 0 }}>
                 <h3 style={{ margin: 0 }}>Leads lent</h3>
-                <div style={{ fontSize: 11.5, color: 'var(--ink-soft)', marginTop: 2 }}>
+                <div className="nga-modal-sub">
                   The receiving FRO can work these leads until the window ends.
                 </div>
               </div>
@@ -253,8 +265,8 @@ export default function FollowUpLoanModal({ source, stations = [], onClose, onCr
               type="button"
               onClick={onClose}
               aria-label="Close"
-              style={{ border: 'none', outline: 'none', background: 'transparent', color: 'var(--ink-soft)', width: 30, height: 30, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', borderRadius: 8, cursor: 'pointer', flexShrink: 0 }}
-            ><X size={16} /></button>
+              className="nga-modal-close"
+            ><X size={18} /></button>
           </div>
 
           <div style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -281,7 +293,7 @@ export default function FollowUpLoanModal({ source, stations = [], onClose, onCr
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginTop: 2 }}>
                   <span style={{ fontSize: 13.5, fontWeight: 800 }}>{source.station}</span>
                   {source.ngoName && (
-                    <span style={{ fontSize: 9.5, fontWeight: 800, color: '#4338ca', background: '#e0e7ff', padding: '1px 6px', borderRadius: 5 }}>{source.ngoName}</span>
+                    <span style={ngoBadgeStyle}>{source.ngoName}</span>
                   )}
                 </div>
                 <div style={{ fontSize: 10.5, color: 'var(--ink-soft)', marginTop: 1 }}>Owner: {source.permanentFroName || 'source FRO'}</div>
@@ -300,8 +312,8 @@ export default function FollowUpLoanModal({ source, stations = [], onClose, onCr
             </div>
           </div>
 
-          <div className="modal-foot" style={{ flexShrink: 0, display: 'flex', justifyContent: 'flex-end', gap: 8, padding: '12px 16px', borderTop: '1px solid var(--line, #e5e7eb)', background: '#fff' }}>
-            <button className="btn btn-primary" onClick={onClose}>Done</button>
+          <div className="modal-foot" style={{ flexShrink: 0, display: 'flex', justifyContent: 'flex-end', gap: 8, padding: '14px 20px', borderTop: '1px solid var(--ufs-line, #dce2d8)', background: '#fff' }}>
+            <button type="button" className="nga-btn nga-btn-primary" onClick={onClose}>Done</button>
           </div>
         </div>
       </div>
@@ -310,15 +322,15 @@ export default function FollowUpLoanModal({ source, stations = [], onClose, onCr
 
   return (
     <div className="modal-overlay" onClick={onClose}>
-      <div className="modal" onClick={e => e.stopPropagation()} style={{ maxWidth: 700, width: '94%', height: 'min(780px, calc(100dvh - 40px))', maxHeight: 'calc(100dvh - 40px)', display: 'flex', flexDirection: 'column', overflow: 'hidden', borderRadius: 16 }}>
-        <div className="modal-head" style={{ padding: '16px 18px' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-            <span style={{ width: 34, height: 34, borderRadius: 10, background: '#f0fdfa', color: '#0f766e', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-              <ArrowRightLeft size={17} />
+      <div className="modal" onClick={e => e.stopPropagation()} style={{ maxWidth: 672, width: '100%', maxHeight: 'calc(100dvh - 40px)', display: 'flex', flexDirection: 'column', overflow: 'hidden', borderRadius: 16 }}>
+        <div className="modal-head" style={{ padding: '16px 20px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
+            <span style={{ width: 36, height: 36, borderRadius: '50%', background: 'var(--ufs-variant, #e9efe4)', color: 'var(--ufs-primary, #3e4f32)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+              <ArrowRightLeft size={18} />
             </span>
             <div style={{ minWidth: 0 }}>
               <h3 style={{ margin: 0 }}>Lend Followups</h3>
-              <div style={{ fontSize: 11.5, color: 'var(--ink-soft)', marginTop: 2 }}>
+              <div className="nga-modal-sub">
                 Move the work window to another FRO — ownership never changes.
               </div>
             </div>
@@ -327,41 +339,43 @@ export default function FollowUpLoanModal({ source, stations = [], onClose, onCr
             type="button"
             onClick={onClose}
             aria-label="Close"
-            style={{ border: 'none', background: 'transparent', color: 'var(--ink-soft)', width: 30, height: 30, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', borderRadius: 8, cursor: 'pointer', flexShrink: 0 }}
-          ><X size={16} /></button>
+            className="nga-modal-close"
+          ><X size={18} /></button>
         </div>
 
         {/* Source banner — a slim strip under the header so the admin always
             sees which station's follow-ups are being lent out. */}
         <div style={{
-          display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', flexShrink: 0,
-          padding: '8px 16px', background: '#f8fafc', borderBottom: '1px solid var(--line, #e5e7eb)',
-          fontSize: 12,
+          display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', flexShrink: 0,
+          padding: '10px 20px', background: 'var(--ufs-low, #f8faf7)', borderBottom: '1px solid var(--ufs-line, #dce2d8)',
+          fontSize: 12, lineHeight: '18px',
         }}>
-          <span style={{ fontSize: 9.5, fontWeight: 800, letterSpacing: '.06em', textTransform: 'uppercase', color: 'var(--ink-soft)' }}>
-            Source station
-          </span>
-          <span style={{ fontSize: 13, fontWeight: 800, color: 'var(--ink)' }}>{source.station}</span>
-          {source.ngoName && (
-            <span style={{ fontSize: 9.5, fontWeight: 800, color: '#4338ca', background: '#e0e7ff', padding: '1px 6px', borderRadius: 5 }}>
-              {source.ngoName}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', minWidth: 0 }}>
+            <span style={{ ...labelStyle }}>
+              Source Station
             </span>
-          )}
+            <span style={{ fontSize: 13, lineHeight: '18px', fontWeight: 600, color: 'var(--ufs-ink, #141912)' }}>{source.station}</span>
+            {source.ngoName && (
+              <span style={ngoBadgeStyle}>
+                {source.ngoName}
+              </span>
+            )}
+          </div>
           {source.permanentFroName && (
-            <span style={{ marginLeft: 'auto', fontSize: 11, color: 'var(--ink-soft)' }}>
-              Owner: <b style={{ color: 'var(--ink)' }}>{source.permanentFroName}</b>
+            <span style={{ fontSize: 12, lineHeight: '18px', color: 'var(--ufs-soft, #485244)' }}>
+              Owner: <strong style={{ color: 'var(--ufs-ink, #141912)', fontWeight: 700 }}>{source.permanentFroName}</strong>
             </span>
           )}
         </div>
 
-        <div style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 8, overflowY: 'auto', flex: 1, minHeight: 0 }}>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-            <div>
+        <div style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 16, overflowY: 'auto', flex: 1, minHeight: 0 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 16 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
               <label style={labelStyle}>
-                What to lend
-                {previewLoading && !preview && <span style={{ fontWeight: 500, textTransform: 'none', letterSpacing: 0 }}> · counting…</span>}
+                What to Lend
+                {previewLoading && !preview && <span style={{ textTransform: 'none', letterSpacing: 0 }}> · counting...</span>}
               </label>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
                 {BUCKET_CHIPS.map(c => {
                   const on = c.key === 'overdue' ? includeOverdue : buckets.includes(c.key);
                   const count = preview ? preview[c.countKey] : null;
@@ -372,115 +386,120 @@ export default function FollowUpLoanModal({ source, stations = [], onClose, onCr
                       onClick={() => toggleChip(c.key)}
                       aria-pressed={on}
                       style={{
-                        display: 'flex', alignItems: 'center', gap: 7, minWidth: 0,
-                        padding: '7px 9px', borderRadius: 8, cursor: 'pointer', fontFamily: 'inherit',
-                        border: `1px solid ${on ? '#93c5fd' : 'var(--line, #e5e7eb)'}`,
-                        background: on ? '#eff6ff' : '#fff',
-                        fontSize: 12, fontWeight: on ? 700 : 500,
-                        color: on ? '#1d4ed8' : 'var(--ink)', textAlign: 'left',
+                        display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, minWidth: 0,
+                        padding: '8px 12px', borderRadius: 12, cursor: 'pointer',
+                        fontFamily: 'var(--ufs-font, "Plus Jakarta Sans", sans-serif)',
+                        border: `1px solid ${on ? 'rgba(62, 79, 50, 0.4)' : 'var(--ufs-line, #dce2d8)'}`,
+                        background: on ? 'rgba(233, 239, 228, 0.6)' : '#ffffff',
+                        color: on ? 'var(--ufs-primary, #3e4f32)' : 'var(--ufs-ink, #141912)', textAlign: 'left',
                       }}
                     >
-                      <span style={{
-                        width: 14, height: 14, borderRadius: 4, flexShrink: 0,
-                        border: `1.5px solid ${on ? '#2563eb' : '#cbd5e1'}`,
-                        background: on ? '#2563eb' : '#fff', color: '#fff',
-                        display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-                      }}>
-                        {on && <Check size={10} strokeWidth={3.5} />}
+                      <span style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                        <span style={{
+                          width: 15, height: 15, borderRadius: 4, flexShrink: 0,
+                          border: `1.5px solid ${on ? '#3e4f32' : '#cbd5e1'}`,
+                          background: on ? '#3e4f32' : '#ffffff', color: '#ffffff',
+                          display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+                        }}>
+                          {on && <Check size={10} strokeWidth={3.5} />}
+                        </span>
+                        <span style={{ fontSize: 13, lineHeight: '18px', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.label}</span>
                       </span>
-                      <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.label}</span>
                       {count !== null && (
-                        <span style={{ fontSize: 11, fontWeight: 800, opacity: 0.7, fontVariantNumeric: 'tabular-nums' }}>{count}</span>
+                        <span style={{
+                          fontFamily: 'var(--ufs-mono, "DM Mono", monospace)', fontSize: 11, lineHeight: '16px', fontWeight: 500,
+                          color: on ? '#3e4f32' : '#485244', fontVariantNumeric: 'tabular-nums', flexShrink: 0,
+                        }}>{count}</span>
                       )}
                     </button>
                   );
                 })}
               </div>
               {nothingPicked && (
-                <div style={{ marginTop: 5, fontSize: 11, color: '#b45309' }}>Pick at least one category.</div>
+                <div style={{ fontSize: 11.5, color: '#b45309' }}>Pick at least one category.</div>
               )}
             </div>
 
-            <div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
               <label style={labelStyle}>Receiving FRO</label>
               <FroSelect
                 options={froOptions}
                 value={froId}
                 onChange={setFroId}
-                placeholder={froOptions.length === 0 ? 'No FRO with a station…' : 'Select an FRO…'}
+                placeholder={froOptions.length === 0 ? 'No FRO with a station...' : 'Select an FRO...'}
                 disabled={froOptions.length === 0}
               />
-              {!froId && froOptions.length > 0 && (
-                <div style={{ marginTop: 6, fontSize: 11, color: 'var(--ink-soft)' }}>
+              {froOptions.length > 0 && (
+                <span style={{ fontSize: 12, lineHeight: '18px', color: 'var(--ufs-soft, #485244)' }}>
                   Target station is taken from the FRO.
-                </div>
+                </span>
               )}
             </div>
           </div>
 
           {froOptions.length === 0 && (
-            <div style={{ fontSize: 12, color: '#991b1b', background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 6, padding: '8px 10px' }}>
+            <div style={{ fontSize: 12, lineHeight: '18px', color: '#991b1b', background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 12, padding: '8px 12px' }}>
               No other FRO with a station exists under <b>{source.ngoName || 'this NGO'}</b>. Assign another FRO to a station first, then lend again.
             </div>
           )}
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <div style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--ink-soft)', textTransform: 'uppercase', letterSpacing: '.06em' }}>
-              Loan window
-            </div>
+            <span style={labelStyle}>Loan Window</span>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 12 }}>
               <Time12Control compact label="Starts" value={startsLocal} onChange={setStartsLocal} />
-              <Time12Control compact label="Expires (required)" value={expiresLocal} onChange={setExpiresLocal} />
+              <Time12Control compact label="Expires (Required)" value={expiresLocal} onChange={setExpiresLocal} />
             </div>
           </div>
 
           {windowError && startsLocal && expiresLocal && (
-            <div style={{ fontSize: 12.5, color: '#991b1b' }}>{windowError}</div>
+            <div style={{ fontSize: 12, lineHeight: '18px', color: '#ba1a1a' }}>{windowError}</div>
           )}
 
           {preview?.already_loaned > 0 && !blockers.length && !warnings.length && (
-            <div style={{ fontSize: 11, color: 'var(--ink-soft)' }}>
+            <div style={{ fontSize: 11.5, color: 'var(--ufs-soft, #485244)' }}>
               {preview.already_loaned} lead(s) from this station are already on loan and are skipped.
             </div>
           )}
 
           {previewError && (
-            <div style={{ fontSize: 12, color: '#991b1b' }}>{previewError}</div>
+            <div style={{ fontSize: 12, lineHeight: '18px', color: '#ba1a1a' }}>{previewError}</div>
           )}
 
           {blockers.map((c, i) => (
-            <div key={`b-${i}`} style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 12, color: '#991b1b' }}>
+            <div key={`b-${i}`} style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 12, lineHeight: '18px', color: '#ba1a1a' }}>
               <AlertTriangle size={13} /> {c.message}
             </div>
           ))}
           {warnings.map((c, i) => (
-            <div key={`w-${i}`} style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 12, color: '#92400e' }}>
+            <div key={`w-${i}`} style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: 12, lineHeight: '18px', color: '#92400e' }}>
               <AlertTriangle size={13} /> {c.message}
             </div>
           ))}
 
           {error && (
-            <div style={{ fontSize: 12, color: '#991b1b', background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 6, padding: '8px 10px' }}>
+            <div style={{ fontSize: 12, lineHeight: '18px', color: '#991b1b', background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 12, padding: '8px 12px' }}>
               {error}
             </div>
           )}
         </div>
 
-        <div className="modal-foot" style={{ flexShrink: 0, display: 'flex', justifyContent: 'flex-end', gap: 8, padding: '12px 16px', borderTop: '1px solid var(--line, #e5e7eb)', background: '#fff' }}>
+        <div className="modal-foot" style={{ flexShrink: 0, display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8, padding: '14px 20px', borderTop: '1px solid var(--ufs-line, #dce2d8)', background: '#fff' }}>
           <button
             type="button"
-            className="btn"
+            className="nga-btn"
             onClick={downloadExcel}
             disabled={exporting || nothingPicked}
             title="Download the donors, mobile numbers and stations that will be lent"
-            style={{ marginRight: 'auto', display: 'inline-flex', alignItems: 'center', gap: 6 }}
+            style={{ padding: '0 14px' }}
           >
-            <Download size={14} /> {exporting ? 'Preparing…' : 'Download Excel'}
+            <Download size={16} /> {exporting ? 'Preparing...' : 'Download Excel'}
           </button>
-          <button className="btn" onClick={onClose} disabled={submitting}>Cancel</button>
-          <button className="btn btn-primary" onClick={submit} disabled={!canSubmit}>
-            {submitting ? 'Lending…' : (selectedCount ? `Lend ${selectedCount} lead${selectedCount === 1 ? '' : 's'}` : 'Lend')}
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginLeft: 'auto' }}>
+            <button type="button" className="nga-btn" onClick={onClose} disabled={submitting}>Cancel</button>
+            <button type="button" className="nga-btn nga-btn-primary" onClick={submit} disabled={!canSubmit}>
+              {submitting ? 'Lending...' : (selectedCount ? `Lend ${selectedCount} lead${selectedCount === 1 ? '' : 's'}` : 'Lend')}
+            </button>
+          </div>
         </div>
       </div>
     </div>

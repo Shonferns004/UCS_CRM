@@ -25,6 +25,9 @@ export default function EmailBuilder({ templateId, onSaved, onCancel }) {
   const [editingId, setEditingId] = useState(null);
   const [name, setName] = useState('');
   const [subject, setSubject] = useState('');
+  const [companyId, setCompanyId] = useState('');
+  const [companies, setCompanies] = useState([]);
+  const [ngos, setNgos] = useState([]);
   const [design, setDesign] = useState(() => createDefaultDesign());
   const [selectedId, setSelectedId] = useState(null);
   const [device, setDevice] = useState('desktop');
@@ -39,6 +42,17 @@ export default function EmailBuilder({ templateId, onSaved, onCancel }) {
 
   useEffect(() => {
     let cancelled = false;
+    apiGet('/social-settings/companies')
+      .then((data) => { if (!cancelled) setCompanies(Array.isArray(data?.companies) ? data.companies : []); })
+      .catch(() => {});
+    apiGet('/social-settings/ngos')
+      .then((data) => { if (!cancelled) setNgos(Array.isArray(data?.ngos) ? data.ngos : []); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
     async function load() {
       if (!templateId) {
         const fresh = createDefaultDesign();
@@ -47,6 +61,7 @@ export default function EmailBuilder({ templateId, onSaved, onCancel }) {
         setSelectedId(fresh.blocks[0]?.id || null);
         setName('');
         setSubject('');
+        setCompanyId('');
         return;
       }
       setLoadingTemplate(true);
@@ -60,6 +75,7 @@ export default function EmailBuilder({ templateId, onSaved, onCancel }) {
         setEditingId(String(template.id));
         setName(template.name || '');
         setSubject(template.subject || '');
+        setCompanyId(template.company_id ? String(template.company_id) : '');
         setDesign(nextDesign);
         setSelectedId(nextDesign.blocks[0]?.id || null);
       } catch (err) {
@@ -170,7 +186,7 @@ export default function EmailBuilder({ templateId, onSaved, onCancel }) {
     setSaving(true);
     setError(null);
     try {
-      const payload = { name: name.trim(), subject: subject.trim(), design };
+      const payload = { name: name.trim(), subject: subject.trim(), design, company_id: companyId || null };
       const saved = editingId
         ? await apiPut(`/accounts/bulk-email/templates/${editingId}`, payload)
         : await apiPost('/accounts/bulk-email/templates', payload);
@@ -193,6 +209,22 @@ export default function EmailBuilder({ templateId, onSaved, onCancel }) {
         <label className="be-field eb-grow" style={{ marginBottom: 0 }}>
           <span>Subject</span>
           <input className="be-input" value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="Email subject line" />
+        </label>
+        <label className="be-field eb-company-field" style={{ marginBottom: 0 }}>
+          <span>Company / NGO</span>
+          <select className="be-select" value={companyId} onChange={(e) => setCompanyId(e.target.value)}>
+            <option value="">Which company&apos;s template?</option>
+            {companies.length > 0 && (
+              <optgroup label="Companies">
+                {companies.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </optgroup>
+            )}
+            {ngos.length > 0 && (
+              <optgroup label="NGOs">
+                {ngos.map((n) => <option key={n.id} value={n.id}>{n.name}{n.code ? ` (${n.code})` : ''}</option>)}
+              </optgroup>
+            )}
+          </select>
         </label>
         <div className="eb-actions">
           {onCancel ? <button type="button" className="be-link-btn" onClick={onCancel}>Cancel</button> : null}

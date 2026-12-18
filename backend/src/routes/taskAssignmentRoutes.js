@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { authenticateRole } from '../middleware/authMiddleware.js';
-import { isTaskHead } from '../utils/taskAssignmentAccess.js';
+import { hasTaskHeadAccess } from '../utils/taskAssignmentAccess.js';
 import {
   getAssignees,
   listMyAssignments,
@@ -19,8 +19,8 @@ const team = authenticateRole('super_admin', 'admin', 'social', 'digital');
 
 // Only the named head may assign. Everyone else on the team can read their own
 // Daily Report block but never sees the assignee picker or the write endpoints.
-const headOnly = (req, res, next) => {
-  if (!isTaskHead(req.user)) {
+const headOnly = async (req, res, next) => {
+  if (!(await hasTaskHeadAccess(req.user))) {
     return res.status(403).json({ message: 'Only the Social Media head can assign tasks.' });
   }
   return next();

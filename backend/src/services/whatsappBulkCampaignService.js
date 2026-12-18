@@ -265,6 +265,7 @@ export async function createWhatsAppCampaign({
   headerImageUrl,
   headerFormat,
   parameterNames,
+  allowResend = false,
   recipients,
   createdBy,
 } = {}) {
@@ -273,10 +274,12 @@ export async function createWhatsAppCampaign({
   if (!accountId) throw badRequest('WhatsApp account is required');
   if (!templateName) throw badRequest('Template name is required');
 
-  // Numbers that already received a bulk message are skipped, no matter which
-  // source they came from. This is the server-side half of the used/unused rule.
+  // Numbers that already received a bulk message are skipped by default (the
+  // server-side half of the extractor used/unused rule). Manual sheet/station
+  // sends explicitly pass allowResend so an operator can deliberately send
+  // again; failed-recipient retries are always allowed per recipient.
   const alreadyUsed = await usedPhoneSet(queue.map((item) => item.phone));
-  const fresh = queue.filter((item) => item.retryFailed || !alreadyUsed.has(item.phone));
+  const fresh = queue.filter((item) => allowResend || item.retryFailed || !alreadyUsed.has(item.phone));
   const skippedUsed = queue.length - fresh.length;
   if (!fresh.length) {
     throw badRequest('All selected numbers have already been messaged.');

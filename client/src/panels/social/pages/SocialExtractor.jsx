@@ -432,7 +432,7 @@ export default function SocialExtractor() {
             <div className="ex-folder-row">
               <select className="ex-input ex-select ex-folder-select" value={folderId} onChange={(e) => setFolderId(e.target.value)}>
                 {folders.length === 0 && <option value="">Create a folder first</option>}
-                {folders.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+                {folders.map((f) => <option key={f.id} value={f.id}>{f.name}{f.ownerName ? ` — ${f.ownerName}` : ''}</option>)}
               </select>
               <button type="button" className="ex-btn ex-btn-soft" onClick={createFolder}>+ New folder</button>
             </div>

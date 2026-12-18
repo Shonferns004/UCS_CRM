@@ -1142,13 +1142,14 @@ export const manualVerifyEntry = async (req, res) => {
       if (!receipt) return res.status(404).json({ message: 'Suspense receipt not found' });
 
       // Resolve or create donor
+      const isBsctSuspense = BankAudit.canonicalProject(receipt.project_id || 'bsct') === 'bsct';
       const { data: existingDonor } = await db
         .from('donor_profiles').select('*').eq('mobile_number', mobile).maybeSingle();
       let donorId = existingDonor?.id || null;
       const donorName = (donor_name || existingDonor?.name || 'Unknown').trim();
-      const donorAddress = donor_address || existingDonor?.address_1 || null;
-      const donorPan = donor_pan || existingDonor?.pan_number || null;
-      const donorEmail = donor_email || existingDonor?.email || null;
+      const donorAddress = donor_address || (isBsctSuspense ? existingDonor?.address_1 : null) || null;
+      const donorPan = donor_pan || (isBsctSuspense ? existingDonor?.pan_number : null) || null;
+      const donorEmail = donor_email || (isBsctSuspense ? existingDonor?.email : null) || null;
 
       // Explicit name edit on the MV form renames the master donor profile
       // (same rule as the verify action) instead of being silently ignored.
@@ -1332,6 +1333,7 @@ export const manualVerifyEntry = async (req, res) => {
     if (!project) {
       return res.status(400).json({ message: 'Receipt NGO is unknown. Please set the NGO for this entry before verifying.' });
     }
+    const isBsctProject = project === 'bsct';
     const entryAddress = [entry.donor_address_1, entry.donor_address_2].filter(Boolean).join(', ') || null;
     const ngoId = await BankAudit.ngoIdFromProjectId(project);
 
@@ -1349,10 +1351,10 @@ export const manualVerifyEntry = async (req, res) => {
         const { data: created, error: dErr } = await from('donor_profiles').insert({
           name: (donor_name || entry.payer_name || 'Unknown').trim(),
           mobile_number: mobile,
-          address_1: donor_address || entryAddress || null,
+          address_1: donor_address || (isBsctProject ? entryAddress : null) || null,
           address_2: donor_address_2 || null,
-          pan_number: donor_pan || entry.donor_pan || null,
-          email: donor_email || entry.donor_email || null,
+          pan_number: donor_pan || (isBsctProject ? entry.donor_pan : null) || null,
+          email: donor_email || (isBsctProject ? entry.donor_email : null) || null,
           city: donor_city || null,
           pin_code: donor_pin_code || null,
           project_supported: project,
@@ -1363,13 +1365,13 @@ export const manualVerifyEntry = async (req, res) => {
         // Fill blanks on an existing donor (only where currently empty).
         const patch = {};
         if (donor_address && !donor.address_1) patch.address_1 = donor_address;
-        else if (entryAddress && !donor.address_1) patch.address_1 = entryAddress;
+        else if (isBsctProject && entryAddress && !donor.address_1) patch.address_1 = entryAddress;
         if (donor_address_2 && !donor.address_2) patch.address_2 = donor_address_2;
         if (donor_pan && !donor.pan_number) patch.pan_number = donor_pan;
-        else if (entry.donor_pan && !donor.pan_number) patch.pan_number = entry.donor_pan;
+        else if (isBsctProject && entry.donor_pan && !donor.pan_number) patch.pan_number = entry.donor_pan;
         if (donor_name && donor.name !== donor_name.trim()) patch.name = donor_name.trim();
         if (donor_email && !donor.email) patch.email = donor_email;
-        else if (entry.donor_email && !donor.email) patch.email = entry.donor_email;
+        else if (isBsctProject && entry.donor_email && !donor.email) patch.email = entry.donor_email;
         if (donor_city && !donor.city) patch.city = donor_city;
         if (donor_pin_code && !donor.pin_code) patch.pin_code = donor_pin_code;
         if (Object.keys(patch).length > 0) {
@@ -1390,9 +1392,9 @@ export const manualVerifyEntry = async (req, res) => {
           donor_name: (donor_name || entry.payer_name || donor.name || 'Unknown').trim(),
           donor_mobile: mobile,
           amount,
-          pan_number: donor_pan || entry.donor_pan || donor.pan_number || null,
-          address: donor_address || entryAddress || donor.address_1 || null,
-          email: donor_email || entry.donor_email || donor.email || null,
+          pan_number: donor_pan || (isBsctProject ? (entry.donor_pan || donor.pan_number) : null) || null,
+          address: donor_address || (isBsctProject ? (entryAddress || donor.address_1) : null) || null,
+          email: donor_email || (isBsctProject ? (entry.donor_email || donor.email) : null) || null,
           bank_name: entry.bank_name || donor.donors_bank_name || null,
           mode: entry.mode || null,
           payment_id: entry.payment_id || null,
@@ -1411,10 +1413,10 @@ export const manualVerifyEntry = async (req, res) => {
           donor_id: donorId,
           payer_name: entry.payer_name || donor.name || null,
           donor_mobile: mobile,
-          donor_email: donor_email || entry.donor_email || donor.email || null,
-          donor_pan: donor_pan || entry.donor_pan || donor.pan_number || null,
-          donor_address_1: donor_address || entryAddress || donor.address_1 || null,
-          donor_address_2: donor_address_2 || donor.address_2 || null,
+          donor_email: donor_email || (isBsctProject ? (entry.donor_email || donor.email) : null) || null,
+          donor_pan: donor_pan || (isBsctProject ? (entry.donor_pan || donor.pan_number) : null) || null,
+          donor_address_1: donor_address || (isBsctProject ? (entryAddress || donor.address_1) : null) || null,
+          donor_address_2: donor_address_2 || (isBsctProject ? donor.address_2 : null) || null,
           updated_at: now,
         }).eq('id', entry.id);
 
@@ -1535,10 +1537,10 @@ export const manualVerifyEntry = async (req, res) => {
         updated_at: now,
         payer_name: entry.payer_name || donor.name || null,
         donor_mobile: mobile,
-        donor_email: donor_email || entry.donor_email || donor.email || null,
-        donor_pan: donor_pan || entry.donor_pan || donor.pan_number || null,
-        donor_address_1: donor_address || entryAddress || donor.address_1 || null,
-        donor_address_2: donor_address_2 || donor.address_2 || null,
+        donor_email: donor_email || (isBsctProject ? (entry.donor_email || donor.email) : null) || null,
+        donor_pan: donor_pan || (isBsctProject ? (entry.donor_pan || donor.pan_number) : null) || null,
+        donor_address_1: donor_address || (isBsctProject ? (entryAddress || donor.address_1) : null) || null,
+        donor_address_2: donor_address_2 || (isBsctProject ? donor.address_2 : null) || null,
         donor_city: donor_city || donor.city || null,
         donor_pin_code: donor_pin_code || donor.pin_code || null,
       };
@@ -1567,9 +1569,9 @@ export const manualVerifyEntry = async (req, res) => {
             donor_name: (donor_name || entry.payer_name || donor.name || 'Unknown').trim(),
             donor_mobile: mobile,
             amount,
-            pan_number: donor_pan || entry.donor_pan || donor.pan_number || null,
-            address: donor_address || entryAddress || null,
-            email: donor_email || entry.donor_email || donor.email || null,
+            pan_number: donor_pan || (isBsctProject ? (entry.donor_pan || donor.pan_number) : null) || null,
+            address: donor_address || (isBsctProject ? (entryAddress || donor.address_1) : null) || null,
+            email: donor_email || (isBsctProject ? (entry.donor_email || donor.email) : null) || null,
             bank_name: entry.bank_name || donor.donors_bank_name || null,
             mode: entry.mode || null,
             payment_id: entry.payment_id || null,
@@ -1591,9 +1593,9 @@ export const manualVerifyEntry = async (req, res) => {
           donor_name: (donor_name || entry.payer_name || donor.name || 'Unknown').trim(),
           donor_mobile: mobile,
           amount,
-          pan_number: donor_pan || entry.donor_pan || donor.pan_number || null,
-          address: donor_address || entryAddress || null,
-          email: donor_email || entry.donor_email || donor.email || null,
+          pan_number: donor_pan || (isBsctProject ? (entry.donor_pan || donor.pan_number) : null) || null,
+          address: donor_address || (isBsctProject ? (entryAddress || donor.address_1) : null) || null,
+          email: donor_email || (isBsctProject ? (entry.donor_email || donor.email) : null) || null,
           bank_name: entry.bank_name || donor.donors_bank_name || null,
           mode: entry.mode || null,
           payment_id: entry.payment_id || null,
