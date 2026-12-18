@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react'
-import { api } from '../../../api/auth'
+import { api, getUser } from '../../../api/auth'
 import { toast } from '../../../components/Toast'
 import { fetchSocialAccess } from '../../../api/socialAccess'
 import EmailBuilder from '../../accounts/components/email-builder/EmailBuilder'
@@ -1104,6 +1104,15 @@ function EmailHistoryPanel() {
 
 /* ------------------------------ Email Templates ------------------------------ */
 function EmailTemplatesPanel({ onUse, onOpenBuilder, refreshKey, canManage = false }) {
+  const me = getUser('ucs') || {}
+  const myNames = [me.name, me.email, me.login_id]
+    .map((value) => String(value ?? '').trim().toLowerCase())
+    .filter(Boolean)
+  const canEditTemplate = (template) => {
+    if (canManage) return true
+    const createdBy = String(template?.created_by ?? '').trim().toLowerCase()
+    return Boolean(createdBy && myNames.includes(createdBy))
+  }
   const [templates, setTemplates] = useState([])
   const [companies, setCompanies] = useState([])
   const [ngos, setNgos] = useState([])
@@ -1189,7 +1198,7 @@ function EmailTemplatesPanel({ onUse, onOpenBuilder, refreshKey, canManage = fal
 
   return (
     <>
-      <section className="bulk-card bulk-templates-card" aria-label="Add Email Template" style={!canManage ? { display: 'none' } : undefined}>
+      <section className="bulk-card bulk-templates-card" aria-label="Add Email Template">
         <div className="bulk-email-section-head">
           <div>
             <h2>Add template</h2>
@@ -1241,7 +1250,7 @@ function EmailTemplatesPanel({ onUse, onOpenBuilder, refreshKey, canManage = fal
         <div className="bulk-email-section-head">
           <div>
             <h2>Saved templates</h2>
-            <p>{visibleTemplates.length} template{visibleTemplates.length === 1 ? '' : 's'} available{filterCompanyId ? ` for ${entityName(filterCompanyId)}` : ''}{!canManage ? ' — managed by the Digital Head, ready to use' : ''}</p>
+            <p>{visibleTemplates.length} template{visibleTemplates.length === 1 ? '' : 's'} available{filterCompanyId ? ` for ${entityName(filterCompanyId)}` : ''} — anyone on the team can create; edit your own</p>
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
             <select className="bulk-input bulk-select" style={{ minWidth: 210 }} value={filterCompanyId} onChange={(e) => setFilterCompanyId(e.target.value)} aria-label="Filter templates by company or NGO">
@@ -1290,7 +1299,7 @@ function EmailTemplatesPanel({ onUse, onOpenBuilder, refreshKey, canManage = fal
                     <td className="right">
                       <div className="bulk-template-actions">
                         <button type="button" className="bulk-mini-btn is-primary" onClick={() => use(t)}>Use</button>
-                        {canManage && (
+                        {canEditTemplate(t) && (
                           <>
                             <button type="button" className="bulk-mini-btn" onClick={() => editTemplate(t)} title="Edit name, subject and body">Edit</button>
                             <button type="button" className="bulk-mini-btn" onClick={() => onOpenBuilder(String(t.id))} title="Edit this template in Email Builder">Builder</button>
