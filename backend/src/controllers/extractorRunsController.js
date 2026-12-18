@@ -339,17 +339,13 @@ export const pollRun = async (req, res) => {
     if (active.rows[0]) {
       claimed = active.rows[0];
     } else if (!busy) {
-      const ownerScope = await extractorOwnerScope(req.user);
-      const claimParams = [deviceId];
-      let ownerClause = '';
-      if (ownerScope) {
-        claimParams.push(ownerScope);
-        ownerClause = 'AND requested_by = $2';
-      }
+      // Any online extension can pick up any queued run so several people's
+      // runs execute in parallel across their browsers instead of waiting on
+      // the person who clicked Start.
       const claim = await client.query(
         `WITH candidate AS (
            SELECT id FROM extractor_capture_runs
-            WHERE status = 'queued' ${ownerClause}
+            WHERE status = 'queued'
             ORDER BY created_at ASC
             FOR UPDATE SKIP LOCKED
             LIMIT 1
@@ -364,7 +360,7 @@ export const pollRun = async (req, res) => {
            FROM candidate c
           WHERE r.id = c.id
           RETURNING r.*`,
-        claimParams,
+        [deviceId],
       );
       claimed = claim.rows[0] || null;
     }
@@ -397,16 +393,6 @@ export const pollRun = async (req, res) => {
  */
 export const releaseRun = async (req, res) => {
   const deviceId = text(req.body?.deviceId, 120);
-  const ownerScope = await extractorOwnerScope(req.user);
-  if (ownerScope) {
-    const foundRun = await db._pool.query(
-      'SELECT requested_by FROM extractor_capture_runs WHERE id = $1',
-      [req.params.id],
-    );
-    if (foundRun.rows[0] && String(foundRun.rows[0].requested_by || '') !== ownerScope) {
-      return res.status(404).json({ message: 'Run not found.' });
-    }
-  }
   const updated = await db._pool.query(
     `UPDATE extractor_capture_runs
         SET status = 'queued', device_id = NULL, claimed_at = NULL, heartbeat_at = NULL,
@@ -427,16 +413,6 @@ export const releaseRun = async (req, res) => {
 
 export const heartbeatRun = async (req, res) => {
   const deviceId = text(req.body?.deviceId, 120);
-  const ownerScope = await extractorOwnerScope(req.user);
-  if (ownerScope) {
-    const foundRun = await db._pool.query(
-      'SELECT requested_by FROM extractor_capture_runs WHERE id = $1',
-      [req.params.id],
-    );
-    if (foundRun.rows[0] && String(foundRun.rows[0].requested_by || '') !== ownerScope) {
-      return res.status(404).json({ message: 'Run not found.' });
-    }
-  }
   const run = await db._pool.query(
     `UPDATE extractor_capture_runs
         SET heartbeat_at = NOW()
@@ -458,10 +434,6 @@ export const updateProgress = async (req, res) => {
   const deviceId = text(req.body?.deviceId, 120);
   const found = await db._pool.query('SELECT * FROM extractor_capture_runs WHERE id = $1', [runId]);
   if (!found.rows[0]) return res.status(404).json({ message: 'Run not found.' });
-  const ownerScope = await extractorOwnerScope(req.user);
-  if (ownerScope && String(found.rows[0].requested_by || '') !== ownerScope) {
-    return res.status(404).json({ message: 'Run not found.' });
-  }
 
   const run = found.rows[0];
   if (deviceId && run.device_id && run.device_id !== deviceId) {
@@ -581,14 +553,10 @@ export const finishRun = async (req, res) => {
   const error = text(req.body?.error, 1000);
 
   const existing = await db._pool.query(
-    'SELECT status, requested_by FROM extractor_capture_runs WHERE id = $1',
+    'SELECT status FROM extractor_capture_runs WHERE id = $1',
     [runId],
   );
   if (!existing.rows[0]) return res.status(404).json({ message: 'Run not found.' });
-  const ownerScope = await extractorOwnerScope(req.user);
-  if (ownerScope && String(existing.rows[0].requested_by || '') !== ownerScope) {
-    return res.status(404).json({ message: 'Run not found.' });
-  }
   if (existing.rows[0].status === 'queued') {
     return res.status(409).json({ message: 'This run has not been claimed yet.' });
   }
@@ -645,5 +613,17 @@ export const finishRun = async (req, res) => {
   );
 
   if (!updated.rows[0]) return res.status(404).json({ message: 'Run not found.' });
-  return res.json({ run: mapRun(updated.rows[0]) });
+
+  // After a run finishes, collapse any duplicate businesses that arrived from
+  // parallel runs while leads were being captured, so the database keeps one
+  // unique lead per phone/business.
+  let deduped = 0;
+  try {
+    const { dedupeExtractorLeads } = await import('../extractor/ingest.js');
+    deduped = await dedupeExtractorLeads();
+  } catch (error) {
+    console.error('extractor dedupe after run finish failed:', error?.message || error);
+  }
+
+  return res.json({ run: mapRun(updated.rows[0]), deduped });
 };

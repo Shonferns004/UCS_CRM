@@ -181,13 +181,51 @@ export async function ingestCaptureBatch({ batch, userId = null }) {
       existingRows.rows.map((row) => [row.row_hash, row.owner_user_id]),
     );
 
+    // Same business captured through a different URL/search still has a
+    // different row_hash. Match on the mobile number too so parallel runs
+    // never store the same business twice.
+    const phoneDigits = (value) => String(value || '').replace(/[^0-9]/g, '');
+    const phoneKeys = [...new Set(inputs.map((input) => phoneDigits(input.lead.phoneE164)).filter(Boolean))];
+    const existingByPhone = new Map();
+    if (phoneKeys.length) {
+      const phoneRows = await client.query(
+        `SELECT regexp_replace(COALESCE(phone_e164, ''), '[^0-9]', '', 'g') AS digits,
+                row_hash, owner_user_id
+           FROM extractor_leads
+          WHERE workspace_id = $1
+            AND regexp_replace(COALESCE(phone_e164, ''), '[^0-9]', '', 'g') = ANY($2::text[])`,
+        [WORKSPACE, phoneKeys],
+      );
+      for (const row of phoneRows.rows) {
+        existingByPhone.set(row.digits, { row_hash: row.row_hash, owner_user_id: row.owner_user_id });
+      }
+    }
+
     // A lead belongs to the first extractor. Capturing the same business again
     // under a different owner skips it instead of handing the lead to them.
+    const seenPhonesInBatch = new Set();
     const processable = inputs.filter((input) => {
       const owner = existingOwner.get(input.rowHash);
       if (owner && ownerUserId && String(owner) !== ownerUserId) {
         result.skipped += 1;
         return false;
+      }
+      const digits = phoneDigits(input.lead.phoneE164);
+      if (digits) {
+        const phoneMatch = existingByPhone.get(digits);
+        if (phoneMatch && phoneMatch.row_hash !== input.rowHash) {
+          if (ownerUserId && phoneMatch.owner_user_id && String(phoneMatch.owner_user_id) !== ownerUserId) {
+            result.skipped += 1;
+          } else {
+            result.duplicatesIgnored += 1;
+          }
+          return false;
+        }
+        if (seenPhonesInBatch.has(digits)) {
+          result.duplicatesIgnored += 1;
+          return false;
+        }
+        seenPhonesInBatch.add(digits);
       }
       return true;
     });
@@ -321,6 +359,40 @@ export async function ingestCaptureBatch({ batch, userId = null }) {
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+/**
+ * Eliminate duplicate leads from the workspace after runs land in the database.
+ * Two leads are the same business when their mobile digits match; the oldest
+ * capture stays (keeping its owner), newer copies are removed along with their
+ * capture-batch membership so run counts stay honest.
+ */
+export async function dedupeExtractorLeads({ workspaceId = WORKSPACE } = {}) {
+  const { rowCount } = await db._pool.query(
+    `WITH ranked AS (
+       SELECT id, row_hash,
+              ROW_NUMBER() OVER (
+                PARTITION BY regexp_replace(COALESCE(phone_e164, ''), '[^0-9]', '', 'g')
+                ORDER BY captured_at ASC NULLS LAST, created_at ASC, id ASC
+              ) AS rn
+         FROM extractor_leads
+        WHERE workspace_id = $1
+          AND regexp_replace(COALESCE(phone_e164, ''), '[^0-9]', '', 'g') <> ''
+     ),
+     dupes AS (
+       SELECT id, row_hash FROM ranked WHERE rn > 1
+     ),
+     del_items AS (
+       DELETE FROM extractor_capture_batch_items bi
+        USING dupes d
+        WHERE bi.row_hash = d.row_hash
+     )
+     DELETE FROM extractor_leads l
+      USING dupes d
+      WHERE l.id = d.id`,
+    [workspaceId],
+  );
+  return rowCount ?? 0;
+}
 
 /** Normalise a validated batch payload object (used by both callers). */
 export function normaliseBatch(body, fallbackName = 'Capture') {
