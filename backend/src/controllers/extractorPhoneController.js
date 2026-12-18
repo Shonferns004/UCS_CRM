@@ -1,8 +1,10 @@
 import { phoneValidationStatus, startPhoneValidation } from '../extractor/phoneValidator.js';
+import { extractorOwnerScope } from '../utils/socialAccess.js';
 
-export const phoneValidationStats = async (_req, res) => {
+export const phoneValidationStats = async (req, res) => {
   try {
-    return res.json({ ok: true, ...(await phoneValidationStatus()) });
+    const ownerScope = await extractorOwnerScope(req.user);
+    return res.json({ ok: true, ...(await phoneValidationStatus(ownerScope)) });
   } catch (err) {
     return res.status(500).json({ message: err?.message || 'Could not load phone validation status.' });
   }

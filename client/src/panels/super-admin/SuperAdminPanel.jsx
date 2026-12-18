@@ -12,9 +12,10 @@ import { api } from '../../api/auth'
 import { requestNotifPermission, showDesktopNotification } from '../../utils/desktopNotif'
 import { CHAT_NOTIFICATION_TYPE } from '../../components/chat/chatNotificationTypes'
 import { useRealtime } from '../../hooks/useRealtime'
-import SidebarFooter from '../../components/admin-sidebar/SidebarFooter'
-import { PanelLeftClose, PanelLeftOpen } from 'lucide-react'
-import { GridFour, Users, Database } from '@phosphor-icons/react'
+import {
+  LayoutDashboard, UsersRound, Database, Building2, CircleDollarSign, Trophy,
+  MessagesSquare, ClipboardList, Code2, Settings, LogOut,
+} from 'lucide-react'
 import Dashboard from './pages/Dashboard'
 import Workers from './pages/Workers'
 import WorkerDetail from './pages/WorkerDetail'
@@ -24,25 +25,25 @@ import SpecialIncentives from './pages/SpecialIncentives'
 import LeadIncentivePage from './pages/LeadIncentivePage'
 import IncentivesPage from './pages/IncentivesPage'
 import IncentiveSetup from '../accounts/pages/IncentiveSetup'
-import { Clipboard, CurrencyCircleDollar, BuildingOffice, Trophy, Bug } from '@phosphor-icons/react'
 import ChatWorkspace from '../../components/chat/ChatWorkspace'
 import ChatNavBadge from '../../components/chat/ChatNavBadge'
-import { ChatIcon } from '../../components/chat/chatIcons'
 import { EMBED_PANELS, injectEmbedCss } from './embedPanels'
 // import HrRecruitmentReport from './pages/HrRecruitmentReport'
 import DailyReportsOverview from './pages/DailyReportsOverview'
+import '../social/socialSidebar.css'
+import './superAdminSidebar.css'
 
 const NAV = [
-  { id: 'dashboard', path: '/sa/dashboard', label: 'Dashboard', eyebrow: 'Super Admin', icon: GridFour },
+  { id: 'dashboard', path: '/sa/dashboard', label: 'Dashboard', eyebrow: 'Super Admin', icon: LayoutDashboard },
   { id: 'data-management', path: '/sa/data-management', label: 'Data Management', eyebrow: 'Data', icon: Database },
-  { id: 'employees', path: '/sa/employees', label: 'Volunteers', eyebrow: 'People', icon: Users },
-  { id: 'ngo-admin', path: '/sa/ngo-admin', label: 'Admin', eyebrow: 'Admin', icon: BuildingOffice },
-  { id: 'accounts', path: '/sa/accounts', label: 'Accounts', eyebrow: 'Finance', icon: CurrencyCircleDollar },
-  { id: 'hr', path: '/sa/hr', label: 'HR', eyebrow: 'People', icon: Users },
+  { id: 'employees', path: '/sa/employees', label: 'Volunteers', eyebrow: 'People', icon: UsersRound },
+  { id: 'ngo-admin', path: '/sa/ngo-admin', label: 'Admin', eyebrow: 'Admin', icon: Building2 },
+  { id: 'accounts', path: '/sa/accounts', label: 'Accounts', eyebrow: 'Finance', icon: CircleDollarSign },
+  { id: 'hr', path: '/sa/hr', label: 'HR', eyebrow: 'People', icon: UsersRound },
   { id: 'incentives', path: '/sa/incentives', label: 'Incentives', eyebrow: 'Finance', icon: Trophy },
-  { id: 'chat', path: '/sa/chat', label: 'UCS Chat', eyebrow: 'Team', icon: ChatIcon },
-  { id: 'daily-reports', path: '/sa/daily-reports', label: 'Reports', eyebrow: 'Reports', icon: Clipboard },
-  { id: 'developers', path: '/sa/developers', label: 'Developers', eyebrow: 'Team', icon: Bug },
+  { id: 'chat', path: '/sa/chat', label: 'UCS Chat', eyebrow: 'Team', icon: MessagesSquare },
+  { id: 'daily-reports', path: '/sa/daily-reports', label: 'Reports', eyebrow: 'Reports', icon: ClipboardList },
+  { id: 'developers', path: '/sa/developers', label: 'Developers', eyebrow: 'Team', icon: Code2 },
 ]
 
 const navMap = {}
@@ -59,11 +60,57 @@ const SIDEBAR_ITEMS = [
   'developers',
 ]
 
-function Sidebar({ mobileOpen, collapsed, onToggleCollapse, onOpenSettings }) {
+const initialsOf = (name) => String(name || '')
+  .trim()
+  .split(/\s+/)
+  .filter(Boolean)
+  .slice(0, 2)
+  .map((part) => part[0])
+  .join('')
+  .toUpperCase()
+
+function Sidebar({ mobileOpen, onOpenSettings }) {
   const location = useLocation()
+  const { user, logout } = useUcs()
+  const [filter, setFilter] = useState('')
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false)
+  const searchRef = useRef(null)
+  const accountRef = useRef(null)
+
+  useEffect(() => {
+    const onKeyDown = (event) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault()
+        searchRef.current?.focus()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
+
+  useEffect(() => {
+    if (!accountMenuOpen) return undefined
+    const onDown = (event) => {
+      if (accountRef.current && !accountRef.current.contains(event.target)) setAccountMenuOpen(false)
+    }
+    const onKey = (event) => { if (event.key === 'Escape') setAccountMenuOpen(false) }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [accountMenuOpen])
 
   // Segment-aware, so /sa/fro-idle does not light up /sa/fro.
   const isActive = (path) => location.pathname === path || location.pathname.startsWith(path + '/')
+
+  const q = filter.trim().toLowerCase()
+  const visibleItems = SIDEBAR_ITEMS.filter((id) => {
+    const n = navMap[id]
+    if (!n) return false
+    return !q || n.label.toLowerCase().includes(q)
+  })
 
   // A single link straight to the page — or, for an embedded panel, straight
   // to that panel's dashboard.
@@ -80,42 +127,108 @@ function Sidebar({ mobileOpen, collapsed, onToggleCollapse, onOpenSettings }) {
         key={n.id}
         to={to}
         end={n.id === 'dashboard'}
-        className={`snav-item sa-nav-item${active ? ' active' : ''}`}
-        title={collapsed ? n.label : undefined}
-        aria-label={collapsed ? n.label : undefined}
+        className={`ss-nav-item${active ? ' is-active' : ''}`}
+        title={n.label}
       >
-        <span className="ico sa-nav-icon"><Icon size={18} /></span>
-        <span className="sb-item-body">
-          <span className="sb-item-label sa-nav-label">{n.label}</span>
+        <span className="ss-nav-item-left">
+          <span className="ss-nav-icon"><Icon size={17} strokeWidth={1.8} /></span>
+          <span className="ss-nav-item-label">{n.label}</span>
         </span>
-        {n.id === 'chat' && <ChatNavBadge />}
+        {n.id === 'chat' && <ChatNavBadge quiet />}
       </NavLink>
     )
   }
 
+  const displayName = String(user?.name || 'Super Admin').trim()
+  const firstName = displayName.split(/\s+/)[0]
+
   return (
-    <aside className={`sa-sidebar rail-pinned${mobileOpen ? ' open' : ''}`}>
-      <div className="sb-header">
-        <div className="sb-mark" aria-hidden="true">SA</div>
-        <div className="sb-brand">
-          <h1>UFS</h1>
-          <span>Super Admin</span>
+    <aside className={`social-sidebar-shell sa-social-sidebar${mobileOpen ? ' open' : ''}`} aria-label="Super Admin Navigation">
+      <div className="social-sidebar">
+        <div className="ss-brand-row">
+          <div className="ss-brand-left">
+            <div className="ss-brand-mark">SA</div>
+            <div>
+              <div className="ss-brand-title">UFS</div>
+              <div className="ss-brand-sub">Super Admin</div>
+            </div>
+          </div>
         </div>
-        <button
-          type="button"
-          className="sb-collapse"
-          onClick={onToggleCollapse}
-          aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-          aria-expanded={!collapsed}
-          title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-        >
-          {collapsed ? <PanelLeftOpen size={15} /> : <PanelLeftClose size={15} />}
-        </button>
+
+        <div className="ss-search-box">
+          <svg className="ss-search-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" />
+          </svg>
+          <input
+            ref={searchRef}
+            className="ss-search-input"
+            type="text"
+            placeholder="Filter tools..."
+            aria-label="Filter Super Admin tools"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+          />
+          <span className="ss-kbd-pill">⌘K</span>
+        </div>
+
+        <div className="ss-nav-scroll">
+          {visibleItems.length > 0 ? (
+            <nav className="ss-nav-section" aria-label="Super Admin">
+              <div className="ss-section-label">Admin &amp; Operations</div>
+              {visibleItems.map(renderItem)}
+            </nav>
+          ) : (
+            <div className="ss-empty">No tools match “{filter.trim()}”.</div>
+          )}
+        </div>
+
+        <div className="ss-divider" />
+
+        <div className="ss-account-wrap" ref={accountRef}>
+          {accountMenuOpen && (
+            <div className="ss-account-menu" role="menu" aria-label="Account menu">
+              <button
+                type="button"
+                role="menuitem"
+                className="ss-account-menu-item"
+                onClick={() => { setAccountMenuOpen(false); onOpenSettings?.() }}
+              >
+                <Settings size={14} />
+                <span>Settings</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="ss-account-menu-item is-danger"
+                onClick={() => { setAccountMenuOpen(false); logout() }}
+              >
+                <LogOut size={14} />
+                <span>Log out</span>
+              </button>
+            </div>
+          )}
+          <button
+            type="button"
+            className="ss-account-card"
+            title="Account menu"
+            aria-label="Open account menu"
+            aria-haspopup="menu"
+            aria-expanded={accountMenuOpen}
+            onClick={() => setAccountMenuOpen((open) => !open)}
+          >
+            <div className="ss-account-left">
+              <div className="ss-account-avatar">{initialsOf(displayName) || '?'}</div>
+              <div style={{ minWidth: 0 }}>
+                <div className="ss-account-name">{firstName}</div>
+                <div className="ss-account-role">Super Admin · Online</div>
+              </div>
+            </div>
+            <svg className="ss-account-gear" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ transform: accountMenuOpen ? 'rotate(180deg)' : 'none', transition: 'transform .15s' }}>
+              <polyline points="6 9 12 15 18 9" />
+            </svg>
+          </button>
+        </div>
       </div>
-      <nav className="sa-nav sidebar-nav" aria-label="Super admin navigation">
-        {SIDEBAR_ITEMS.map(renderItem)}
-      </nav>
-      <SidebarFooter onSettings={onOpenSettings} />
     </aside>
   )
 }

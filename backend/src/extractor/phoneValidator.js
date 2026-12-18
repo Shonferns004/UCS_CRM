@@ -96,7 +96,10 @@ async function checkOneNumber(sessionId, number) {
   throw lastError || new Error(`WhatsApp check failed for ${number}`);
 }
 
-export async function readPhoneValidationStats() {
+export async function readPhoneValidationStats(ownerScope = null) {
+  const params = [WORKSPACE];
+  let ownerClause = '';
+  if (ownerScope) { params.push(ownerScope); ownerClause = ' AND owner_user_id = $2'; }
   const { rows } = await db._pool.query(
     `SELECT
         COUNT(*) FILTER (WHERE phone_e164 IS NOT NULL AND phone_e164 <> '')::int AS total,
@@ -105,8 +108,8 @@ export async function readPhoneValidationStats() {
         COUNT(*) FILTER (WHERE phone_e164 IS NOT NULL AND phone_e164 <> '' AND whatsapp_valid IS NULL)::int AS unchecked,
         MAX(whatsapp_checked_at) AS last_checked_at
       FROM extractor_leads
-      WHERE workspace_id = $1`,
-    [WORKSPACE],
+      WHERE workspace_id = $1${ownerClause}`,
+    params,
   );
   const r = rows[0] || {};
   return {
@@ -223,7 +226,7 @@ export function scheduleWhatsAppValidation({ delayMs = 9000, limit = 5000 } = {}
   if (typeof autoTimer.unref === 'function') autoTimer.unref();
 }
 
-export async function phoneValidationStatus() {
-  const stats = await readPhoneValidationStats();
+export async function phoneValidationStatus(ownerScope = null) {
+  const stats = await readPhoneValidationStats(ownerScope);
   return { ...stats, running, lastRun };
 }

@@ -4,6 +4,7 @@ import { fileURLToPath } from 'url';
 import JSZip from 'jszip';
 import jwt from 'jsonwebtoken';
 import db from '../config/db.js';
+import { extractorOwnerScope, ownerIdOf } from '../utils/socialAccess.js';
 import { ingestCaptureBatch, normaliseBatch, MAX_ROWS_PER_BATCH } from '../extractor/ingest.js';
 import { isAiConfigured, aiModelName } from '../extractor/gemini.js';
 import { kickExtractorAiWorkerNow } from '../extractor/aiWorker.js';
@@ -74,6 +75,7 @@ function mapLead(row) {
     sourceNames: row.source_names || [],
     sourceUrl: row.source_url,
     folderId: row.folder_id || null,
+    ownerUserId: row.owner_user_id || null,
     firstBatchId: row.first_batch_id,
     lastBatchId: row.last_batch_id,
     capturedAt: row.captured_at,
@@ -133,9 +135,13 @@ function parseDateBoundary(value, endOfDay) {
   return Number.isNaN(date.getTime()) ? null : date.toISOString();
 }
 
-function buildLeadWhere(query = {}) {
+function buildLeadWhere(query = {}, ownerScope = null) {
   const clauses = [];
   const params = [];
+  if (ownerScope) {
+    params.push(ownerScope);
+    clauses.push(`l.owner_user_id = $${params.length}`);
+  }
 
   const q = text(query.q, 200);
   if (q) {
@@ -297,7 +303,21 @@ export const collectCaptures = async (req, res) => {
     return res.status(400).json({ message: 'The capture batch is not valid.', errors });
   }
 
-  const result = await ingestCaptureBatch({ batch, userId: req.user?.id ?? null });
+  const ownerScope = await extractorOwnerScope(req.user);
+  if (batch.folderId) {
+    const folder = await db._pool.query(
+      'SELECT id, owner_user_id FROM extractor_folders WHERE id = $1 AND workspace_id = $2',
+      [batch.folderId, WORKSPACE],
+    );
+    const row = folder.rows[0];
+    const visible = row && (!ownerScope || row.owner_user_id === ownerScope);
+    if (!visible) {
+      if (ownerScope) return res.status(403).json({ message: 'That folder is not yours.' });
+      batch.folderId = null;
+    }
+  }
+
+  const result = await ingestCaptureBatch({ batch, userId: ownerIdOf(req.user) });
   return res.json(result);
 };
 
@@ -309,13 +329,16 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const AI_KEYWORD_MAX = 15;
 const AI_KEYWORD_LEN = { min: 2, max: 80 };
 
-async function aiCounts() {
+async function aiCounts(ownerScope = null) {
+  const params = [WORKSPACE];
+  let ownerClause = '';
+  if (ownerScope) { params.push(ownerScope); ownerClause = `AND owner_user_id = $2`; }
   const result = await db._pool.query(
     `SELECT ai_status, COUNT(*)::int AS n
        FROM extractor_leads
-      WHERE workspace_id = $1
+      WHERE workspace_id = $1 ${ownerClause}
       GROUP BY ai_status`,
-    [WORKSPACE],
+    params,
   );
   const counts = { pending: 0, running: 0, done: 0, error: 0, total: 0 };
   for (const row of result.rows) {
@@ -347,19 +370,28 @@ function normaliseKeyword(value) {
 }
 
 export const getAiSettings = async (req, res) => {
+  const ownerScope = await extractorOwnerScope(req.user);
+  const params = [WORKSPACE];
+  let ownerClause = '';
+  if (ownerScope) {
+    params.push(ownerScope);
+    ownerClause = `AND l.owner_user_id = $${params.length}`;
+  }
   const [keywords, counts, last, used] = await Promise.all([
     listAiKeywords(),
-    aiCounts(),
+    aiCounts(ownerScope),
     db._pool.query(
-      `SELECT MAX(ai_processed_at) AS last_processed_at FROM extractor_leads`,
+      `SELECT MAX(ai_processed_at) AS last_processed_at FROM extractor_leads
+        WHERE workspace_id = $1 ${ownerScope ? 'AND owner_user_id = $2' : ''}`,
+      ownerScope ? [WORKSPACE, ownerScope] : [WORKSPACE],
     ),
     db._pool.query(
       `SELECT tag, COUNT(*)::int AS n
          FROM extractor_leads l, unnest(l.ai_tags) AS tag
-        WHERE l.workspace_id = $1
+        WHERE l.workspace_id = $1 ${ownerClause}
         GROUP BY tag
         ORDER BY n DESC, tag`,
-      [WORKSPACE],
+      params,
     ),
   ]);
 
@@ -452,6 +484,9 @@ export const deleteAiKeyword = async (req, res) => {
 
 export const runAiTagging = async (req, res) => {
   const scope = String(req.body?.scope || 'pending').toLowerCase();
+  const ownerScope = await extractorOwnerScope(req.user);
+  const ownerParams = ownerScope ? [WORKSPACE, ownerScope] : [WORKSPACE];
+  const ownerSql = ownerScope ? ' AND owner_user_id = $2' : '';
   let queued = 0;
 
   if (scope === 'all') {
@@ -459,23 +494,23 @@ export const runAiTagging = async (req, res) => {
       `UPDATE extractor_leads
           SET ai_status = 'pending', ai_tags = '{}', ai_score = NULL,
               ai_reason = NULL, ai_processed_at = NULL
-        WHERE workspace_id = $1`,
-      [WORKSPACE],
+        WHERE workspace_id = $1${ownerSql}`,
+      ownerParams,
     );
     queued = result.rowCount ?? 0;
   } else if (scope === 'failed' || scope === 'error') {
     const result = await db._pool.query(
       `UPDATE extractor_leads
           SET ai_status = 'pending', ai_reason = NULL
-        WHERE workspace_id = $1 AND ai_status = 'error'`,
-      [WORKSPACE],
+        WHERE workspace_id = $1${ownerSql} AND ai_status = 'error'`,
+      ownerParams,
     );
     queued = result.rowCount ?? 0;
   } else {
     const result = await db._pool.query(
       `SELECT COUNT(*)::int AS n FROM extractor_leads
-        WHERE workspace_id = $1 AND ai_status = 'pending'`,
-      [WORKSPACE],
+        WHERE workspace_id = $1${ownerSql} AND ai_status = 'pending'`,
+      ownerParams,
     );
     queued = result.rows[0]?.n ?? 0;
   }
@@ -489,7 +524,7 @@ export const runAiTagging = async (req, res) => {
     queued,
     configured,
     keywords: keywords.length,
-    counts: await aiCounts(),
+    counts: await aiCounts(ownerScope),
   });
 };
 
@@ -502,7 +537,8 @@ export const listLeads = async (req, res) => {
   const pageSize = clampInt(req.query.pageSize, 25, 1, 100);
   const sort = SORT_COLUMNS[req.query.sort] || SORT_COLUMNS.createdAt;
   const order = String(req.query.order || 'desc').toLowerCase() === 'asc' ? 'ASC' : 'DESC';
-  const { sql: whereSql, params } = buildLeadWhere(req.query);
+  const ownerScope = await extractorOwnerScope(req.user);
+  const { sql: whereSql, params } = buildLeadWhere(req.query, ownerScope);
 
   const countResult = await db._pool.query(
     `SELECT COUNT(*)::int AS total FROM extractor_leads l ${whereSql}`,
@@ -529,6 +565,11 @@ export const listLeads = async (req, res) => {
 };
 
 export const leadStats = async (req, res) => {
+  const ownerScope = await extractorOwnerScope(req.user);
+  const leadParams = ownerScope ? [WORKSPACE, ownerScope] : [WORKSPACE];
+  const ownerClause = ownerScope ? ' AND owner_user_id = $2' : '';
+  const batchParams = ownerScope ? [WORKSPACE, ownerScope] : [WORKSPACE];
+  const batchWhere = ownerScope ? 'WHERE workspace_id = $1 AND user_id = $2' : 'WHERE workspace_id = $1';
   const [totals, batches, statuses] = await Promise.all([
     db._pool.query(`
       SELECT
@@ -540,19 +581,19 @@ export const leadStats = async (req, res) => {
         COUNT(*) FILTER (WHERE captured_at >= NOW() - INTERVAL '7 days')::int AS captured_7d,
         MAX(captured_at) AS last_captured_at
       FROM extractor_leads
-      WHERE workspace_id = $1
-    `, [WORKSPACE]),
+      WHERE workspace_id = $1${ownerClause}
+    `, leadParams),
     db._pool.query(`
       SELECT COUNT(*)::int AS batch_count, MAX(captured_at) AS last_batch_at
         FROM extractor_capture_batches
-       WHERE workspace_id = $1
-    `, [WORKSPACE]),
+       ${batchWhere}
+    `, batchParams),
     db._pool.query(`
       SELECT lead_status, COUNT(*)::int AS n
         FROM extractor_leads
-       WHERE workspace_id = $1
+       WHERE workspace_id = $1${ownerClause}
        GROUP BY lead_status
-    `, [WORKSPACE]),
+    `, leadParams),
   ]);
 
   const t = totals.rows[0] || {};
@@ -581,13 +622,17 @@ export const leadStats = async (req, res) => {
  * category that only appears on page 2+.
  */
 export const listCategories = async (req, res) => {
+  const ownerScope = await extractorOwnerScope(req.user);
+  const params = [];
+  let ownerClause = '';
+  if (ownerScope) { params.push(ownerScope); ownerClause = `AND owner_user_id = $1`; }
   const result = await db._pool.query(`
     SELECT category, MAX(category_label) AS category_label, COUNT(*)::int AS n
       FROM extractor_leads
-     WHERE category IS NOT NULL
+     WHERE category IS NOT NULL ${ownerClause}
      GROUP BY category
      ORDER BY n DESC, category
-  `);
+  `, params);
   return res.json({
     categories: result.rows.map((row) => ({
       id: row.category,
@@ -598,15 +643,20 @@ export const listCategories = async (req, res) => {
 };
 
 export const listBatches = async (req, res) => {  const limit = clampInt(req.query.limit, 100, 1, 500);
+  const ownerScope = await extractorOwnerScope(req.user);
+  const params = [limit];
+  let ownerClause = '';
+  if (ownerScope) { params.push(ownerScope); ownerClause = 'WHERE b.user_id = $2'; }
   const result = await db._pool.query(
     `SELECT b.*,
             (SELECT COUNT(*)::int
                FROM extractor_capture_batch_items bi
               WHERE bi.batch_id = b.batch_id AND bi.workspace_id = b.workspace_id) AS lead_count
        FROM extractor_capture_batches b
+       ${ownerClause}
       ORDER BY b.captured_at DESC NULLS LAST, b.created_at DESC
       LIMIT $1`,
-    [limit],
+    params,
   );
   return res.json({ batches: result.rows.map(mapBatch) });
 };
@@ -638,10 +688,17 @@ export const updateLead = async (req, res) => {
 
   if (sets.length === 0) return res.status(400).json({ message: 'Nothing to update.' });
 
+  const ownerScope = await extractorOwnerScope(req.user);
   params.push(id);
+  const idParam = params.length;
+  let ownerClause = '';
+  if (ownerScope) {
+    params.push(ownerScope);
+    ownerClause = ` AND owner_user_id = $${params.length}`;
+  }
   const updated = await db._pool.query(
     `UPDATE extractor_leads SET ${sets.join(', ')}, updated_at = NOW()
-      WHERE id = $${params.length} RETURNING *`,
+      WHERE id = $${idParam}${ownerClause} RETURNING *`,
     params,
   );
   if (updated.rows.length === 0) return res.status(404).json({ message: 'Lead not found.' });
@@ -653,11 +710,15 @@ export const deleteLead = async (req, res) => {
   if (!UUID_RE.test(String(id || ''))) {
     return res.status(404).json({ message: 'Lead not found.' });
   }
+  const ownerScope = await extractorOwnerScope(req.user);
   const client = await db._pool.connect();
   try {
     await client.query('BEGIN');
-    const found = await client.query('SELECT id, row_hash FROM extractor_leads WHERE id = $1 FOR UPDATE', [id]);
-    if (found.rows.length === 0) {
+    const found = await client.query(
+      'SELECT id, row_hash, owner_user_id FROM extractor_leads WHERE id = $1 FOR UPDATE',
+      [id],
+    );
+    if (found.rows.length === 0 || (ownerScope && found.rows[0].owner_user_id !== ownerScope)) {
       await client.query('ROLLBACK');
       return res.status(404).json({ message: 'Lead not found.' });
     }
@@ -676,9 +737,20 @@ export const deleteLead = async (req, res) => {
 
 export const deleteBatch = async (req, res) => {
   const batchId = text(req.params.batchId, 120);
+  const ownerScope = await extractorOwnerScope(req.user);
   const client = await db._pool.connect();
   try {
     await client.query('BEGIN');
+    if (ownerScope) {
+      const own = await client.query(
+        'SELECT user_id FROM extractor_capture_batches WHERE batch_id = $1 FOR UPDATE',
+        [batchId],
+      );
+      if (!own.rows[0] || String(own.rows[0].user_id || '') !== ownerScope) {
+        await client.query('ROLLBACK');
+        return res.status(404).json({ message: 'Batch not found.' });
+      }
+    }
     await client.query('DELETE FROM extractor_capture_batch_items WHERE batch_id = $1', [batchId]);
     const deleted = await client.query(
       'DELETE FROM extractor_capture_batches WHERE batch_id = $1 RETURNING batch_id',
@@ -740,7 +812,8 @@ function exportRow(lead) {
 export const exportLeads = async (req, res) => {
   const format = String(req.query.format || 'whatsapp').toLowerCase() === 'full' ? 'full' : 'whatsapp';
   const columns = EXPORT_COLUMNS[format];
-  const { sql: whereSql, params } = buildLeadWhere(req.query);
+  const ownerScope = await extractorOwnerScope(req.user);
+  const { sql: whereSql, params } = buildLeadWhere(req.query, ownerScope);
 
   params.push(MAX_EXPORT_ROWS);
   const result = await db._pool.query(
@@ -781,14 +854,18 @@ export const targetProgress = async (req, res) => {
     const parsed = sinceRaw && !Number.isNaN(Date.parse(sinceRaw))
       ? new Date(sinceRaw).toISOString()
       : new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+    const ownerScope = await extractorOwnerScope(req.user);
+    const params = [WORKSPACE, parsed];
+    let ownerClause = '';
+    if (ownerScope) { params.push(ownerScope); ownerClause = ' AND owner_user_id = $3'; }
     const { rows } = await db._pool.query(
       `SELECT
           COUNT(*) FILTER (WHERE email_valid IS TRUE)::int AS valid_emails,
           COUNT(*) FILTER (WHERE whatsapp_valid IS TRUE)::int AS valid_phones,
           COUNT(*)::int AS total
          FROM extractor_leads
-        WHERE workspace_id = $1 AND created_at >= $2`,
-      [WORKSPACE, parsed],
+        WHERE workspace_id = $1 AND created_at >= $2${ownerClause}`,
+      params,
     );
     const r = rows[0] || {};
     return res.json({
@@ -925,11 +1002,14 @@ export const status = async (req, res) => {
       });
     }
 
+    const ownerScope = await extractorOwnerScope(req.user);
+    const leadParams = ownerScope ? [WORKSPACE, ownerScope] : [WORKSPACE];
+    const ownerClause = ownerScope ? ' AND owner_user_id = $2' : '';
     const counts = await db._pool.query(`
-      SELECT (SELECT COUNT(*)::int FROM extractor_leads) AS leads,
-             (SELECT COUNT(*)::int FROM extractor_capture_batches) AS batches,
-             (SELECT MAX(captured_at) FROM extractor_capture_batches) AS last_capture
-    `);
+      SELECT (SELECT COUNT(*)::int FROM extractor_leads WHERE workspace_id = $1${ownerClause}) AS leads,
+             (SELECT COUNT(*)::int FROM extractor_capture_batches WHERE workspace_id = $1${ownerScope ? ' AND user_id = $2' : ''}) AS batches,
+             (SELECT MAX(captured_at) FROM extractor_capture_batches WHERE workspace_id = $1${ownerScope ? ' AND user_id = $2' : ''}) AS last_capture
+    `, leadParams);
     const c = counts.rows[0] || {};
 
     return res.json({

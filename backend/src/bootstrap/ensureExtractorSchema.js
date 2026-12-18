@@ -241,6 +241,8 @@ async function ensureColumns() {
   await db._pool.query(
     `ALTER TABLE extractor_leads ADD COLUMN IF NOT EXISTS folder_id UUID REFERENCES extractor_folders(id) ON DELETE SET NULL`,
   );
+  await db._pool.query('ALTER TABLE extractor_leads ADD COLUMN IF NOT EXISTS owner_user_id TEXT');
+  await db._pool.query('ALTER TABLE extractor_folders ADD COLUMN IF NOT EXISTS owner_user_id TEXT');
   await db._pool.query(
     `ALTER TABLE extractor_capture_runs ADD COLUMN IF NOT EXISTS folder_id UUID REFERENCES extractor_folders(id) ON DELETE SET NULL`,
   );
@@ -353,9 +355,10 @@ async function ensureIndexes() {
       ON extractor_capture_runs (created_at DESC)
   `);
 
+  await db._pool.query(`DROP INDEX IF EXISTS extractor_folders_unique_name_idx`);
   await db._pool.query(`
-    CREATE UNIQUE INDEX IF NOT EXISTS extractor_folders_unique_name_idx
-      ON extractor_folders (workspace_id, lower(name))
+    CREATE UNIQUE INDEX IF NOT EXISTS extractor_folders_owner_unique_idx
+      ON extractor_folders (workspace_id, COALESCE(owner_user_id, ''), lower(name))
   `);
   await db._pool.query(`
     CREATE INDEX IF NOT EXISTS extractor_leads_folder_idx

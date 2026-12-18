@@ -10,7 +10,7 @@ import {
 import { reopenReviewForReporter, openReviewForReporter } from '../models/dailyReportModel.js';
 import { istDateString } from '../utils/ist.js';
 import { rosterForPanel } from './dailyReportController.js';
-import { isTaskHead } from '../utils/taskAssignmentAccess.js';
+import { hasTaskHeadAccess } from '../utils/taskAssignmentAccess.js';
 
 // Task assignments, the data side. A Social Media manager assigns a task to one
 // member of the Social team for a date; the member sees it read-only in their
@@ -36,7 +36,7 @@ const clampText = (value, max) => (value == null ? '' : String(value).slice(0, m
 // Indicates to the frontend whether the signed-in user may assign tasks, so the
 // Monthly Planner can show the assign UI only for the head.
 export async function getAccess(req, res) {
-  return res.json({ panel: PANEL, can_assign: isTaskHead(req.user) });
+  return res.json({ panel: PANEL, can_assign: await hasTaskHeadAccess(req.user) });
 }
 
 // The assignee picker: the same eligible Social team the daily-report roster
@@ -156,7 +156,7 @@ export async function updateAssignment(req, res) {
     const role = String(req.user?.role || '');
     const privileged = ['super_admin', 'admin'].includes(role);
     const isAssignee = String(existing.assignee_id) === me;
-    const isHead = isTaskHead(req.user);
+    const isHead = await hasTaskHeadAccess(req.user);
     if (!privileged && !isAssignee && !isHead) {
       return res.status(403).json({ message: 'Only the assignee or the head can update this task.' });
     }

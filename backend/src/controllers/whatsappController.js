@@ -19,6 +19,46 @@ import {
   sendBulkTemplateToRecipient,
 } from '../services/whatsappBulkCampaignService.js';
 import db from '../config/db.js';
+import { assignedWhatsAppIdsFor, resolveSocialAccess } from '../utils/socialAccess.js';
+
+// ---------------------------------------------------------------------------
+// Social/Digital team scoping helpers.
+// Restricted members only see/use WhatsApp accounts assigned to them.
+// ---------------------------------------------------------------------------
+async function whatsappScope(req) {
+  const access = await resolveSocialAccess(req.user);
+  if (!access.restricted) return { restricted: false, ids: null, idSet: null };
+  const ids = await assignedWhatsAppIdsFor(req.user);
+  return { restricted: true, ids, idSet: new Set(ids.map(String)) };
+}
+
+async function canUseWaAccount(req, accountId) {
+  const scope = await whatsappScope(req);
+  if (!scope.restricted) return { ok: true, scope };
+  const ok = accountId != null && String(accountId) !== '' && scope.idSet.has(String(accountId));
+  return { ok, scope };
+}
+
+async function scopedFallbackAccount(req, scope) {
+  const activeIds = scope?.ids || [];
+  for (const id of activeIds) {
+    const acc = await getAccountById(id).catch(() => null);
+    if (acc && acc.is_active !== false) return acc;
+  }
+  for (const id of activeIds) {
+    const acc = await getAccountById(id).catch(() => null);
+    if (acc) return acc;
+  }
+  return null;
+}
+
+async function assertCampaignAllowed(req, campaignId) {
+  const scope = await whatsappScope(req);
+  if (!scope.restricted) return { ok: true, scope };
+  const row = await getWhatsAppCampaignRow(campaignId).catch(() => null);
+  if (!row) return { ok: false, missing: true, scope };
+  return { ok: scope.idSet.has(String(row.account_id || '')), scope, row };
+}
 
 const TEMPLATE_PROJECT_MAP = {
   bsct_receipt_2: 'bsct',
@@ -229,10 +269,16 @@ export async function test(req, res) {
     const { to, accountId } = req.body;
     if (!to) return res.status(400).json({ message: 'Phone number is required' });
 
+    const { ok, scope } = await canUseWaAccount(req, accountId);
+    if (accountId && !ok) return res.status(403).json({ message: 'This WhatsApp account is not assigned to you.' });
+
     let account = null;
     if (accountId) {
       account = await getAccountById(accountId);
       if (!account) return res.status(404).json({ message: 'Account not found' });
+    } else if (scope.restricted) {
+      account = await scopedFallbackAccount(req, scope);
+      if (!account) return res.status(403).json({ message: 'No WhatsApp account is assigned to you.' });
     }
 
     const result = await sendTextMessage(to, 'WhatsApp API is working! - UFS CRM', account);
@@ -297,6 +343,10 @@ export async function sendReceipt(req, res) {
 
     const account = await resolveAccount(donorProject);
     if (!account) return res.status(400).json({ message: `No WhatsApp account configured for project "${donorProject}"` });
+    const waCheck = await canUseWaAccount(req, account.id);
+    if (waCheck.scope.restricted && (!account.id || !waCheck.ok)) {
+      return res.status(403).json({ message: 'This WhatsApp account is not assigned to you.' });
+    }
 
     const safeDonorName = String(donorName || 'Donor').replace(/[<>:"/\\|?*]/g, '_').trim();
     const displayName = `Receipt_${safeDonorName}_${receiptNo || 'receipt'}.pdf`;
@@ -345,6 +395,10 @@ export async function sendNgoInfo(req, res) {
     if (!to) return res.status(400).json({ message: 'Phone number is required' });
 
     const account = await resolveAccount(project);
+    const waCheck = await canUseWaAccount(req, account?.id);
+    if (waCheck.scope.restricted && (!account?.id || !waCheck.ok)) {
+      return res.status(403).json({ message: 'This WhatsApp account is not assigned to you.' });
+    }
     const result = await sendNgoInfoTemplate(to, name || 'Donor', account);
     return res.json({ success: true, message: 'NGO info sent', data: result });
   } catch (error) {
@@ -360,6 +414,10 @@ export async function sendCustomTemplate(req, res) {
     }
 
     const account = await resolveAccount(project);
+    const waCheck = await canUseWaAccount(req, account?.id);
+    if (waCheck.scope.restricted && (!account?.id || !waCheck.ok)) {
+      return res.status(403).json({ message: 'This WhatsApp account is not assigned to you.' });
+    }
     const result = await sendTemplateMessage(to, templateName, parameters, undefined, account);
     return res.json({ success: true, message: 'Template message sent', data: result });
   } catch (error) {
@@ -370,15 +428,20 @@ export async function sendCustomTemplate(req, res) {
 export async function status(req, res) {
   try {
     const { accountId } = req.query;
+    const scope = await whatsappScope(req);
 
     if (accountId) {
+      if (scope.restricted && !scope.idSet.has(String(accountId))) {
+        return res.status(403).json({ success: false, message: 'This WhatsApp account is not assigned to you.' });
+      }
       const account = await getAccountById(accountId);
       if (!account) return res.status(404).json({ success: false, message: 'Account not found' });
       const result = await testConnection(account);
       return res.json({ ...result, account: account.name, accountId: account.id });
     }
 
-    const accounts = await getActiveAccounts();
+    let accounts = await getActiveAccounts();
+    if (scope.restricted) accounts = (accounts || []).filter((acc) => scope.idSet.has(String(acc.id)));
     if (accounts.length > 0) {
       const results = await Promise.allSettled(
         accounts.map(async (acc) => {
@@ -427,6 +490,10 @@ export async function sendDirect(req, res) {
       return res.status(400).json({
         message: `No WhatsApp account configured for project "${donorProject}"`,
       });
+    }
+    const waCheck = await canUseWaAccount(req, account.id);
+    if (waCheck.scope.restricted && (!account.id || !waCheck.ok)) {
+      return res.status(403).json({ message: 'This WhatsApp account is not assigned to you.' });
     }
 
     const ngoMap = {
@@ -654,10 +721,32 @@ export async function listTemplates(req, res) {
     const { accountId } = req.query;
 
     if (accountId) {
+      const waCheck = await canUseWaAccount(req, accountId);
+      if (!waCheck.ok) return res.status(403).json({ message: 'This WhatsApp account is not assigned to you.' });
       const account = await getAccountById(accountId);
       if (!account) return res.status(404).json({ message: 'Account not found' });
       const templates = await listTemplatesForAccount(account);
       return res.json(templates);
+    }
+
+    const scope = await whatsappScope(req);
+    if (scope.restricted) {
+      const ids = scope.ids || [];
+      if (!ids.length) return res.json([]);
+      const out = [];
+      const seen = new Set();
+      for (const id of ids) {
+        const acc = await getAccountById(id).catch(() => null);
+        if (!acc) continue;
+        try {
+          const list = await listTemplatesForAccount(acc);
+          for (const t of list || []) {
+            const key = `${t.name}::${t.language || ''}`;
+            if (!seen.has(key)) { seen.add(key); out.push(t); }
+          }
+        } catch { /* skip unreachable account */ }
+      }
+      return res.json(out);
     }
 
     if (!whatsappConfig.enabled) {
@@ -685,6 +774,8 @@ export async function listTemplates(req, res) {
 
 export async function getAccountHealth(req, res) {
   try {
+    const waCheck = await canUseWaAccount(req, req.params.accountId);
+    if (!waCheck.ok) return res.status(403).json({ message: 'This WhatsApp account is not assigned to you.' });
     const account = await getAccountById(req.params.accountId);
     if (!account) return res.status(404).json({ message: 'Account not found' });
 
@@ -723,6 +814,22 @@ export async function getConversationByPhone(req, res) {
     const phone = normalizePhone(req.params.phone);
     const accountId = req.query.accountId ? String(req.query.accountId) : null;
     if (!phone) return res.status(400).json({ message: 'phone required' });
+    const scope = await whatsappScope(req);
+    if (scope.restricted && accountId && !scope.idSet.has(accountId)) {
+      return res.status(403).json({ message: 'This WhatsApp account is not assigned to you.' });
+    }
+    if (scope.restricted && !accountId && !(scope.ids || []).length) {
+      return res.json({ phone, contactId: null, conversationId: null, messages: [] });
+    }
+    if (scope.restricted && !accountId) {
+      const { data: allowedAccs } = await db
+        .from('whatsapp_accounts')
+        .select('id,project')
+        .in('id', scope.ids);
+      scope.allowedProjects = new Set(
+        (allowedAccs || []).map((a) => String(a.project || '').toLowerCase()).filter(Boolean),
+      );
+    }
     const variants = phoneVariants(phone);
     // One person can be stored twice (10-digit and 91-prefixed contact rows).
     // Match every spelling and merge all their conversations into this thread
@@ -758,6 +865,11 @@ export async function getConversationByPhone(req, res) {
               || (!c.whatsapp_account_id && Boolean(accountProject) && c.project === accountProject)
               || (!c.whatsapp_account_id && !c.project && !accountProject);
             if (!matches) continue;
+          } else if (scope.restricted) {
+            const resolvedAccId = c.whatsapp_account_id ? String(c.whatsapp_account_id) : null;
+            const projectOk = !resolvedAccId
+              && scope.allowedProjects?.has(String(c.project || '').toLowerCase());
+            if (!(resolvedAccId && scope.idSet.has(resolvedAccId)) && !projectOk) continue;
           }
           convIds.push(c.id);
           convProjectMap[c.id] = c.project || '';
@@ -772,6 +884,7 @@ export async function getConversationByPhone(req, res) {
     // Also include bulk-sent template messages (stored in whatsapp_bulk_recipients)
     let bulkQ = db.from('whatsapp_bulk_recipients').select('id,template_name,phone,status,failure_reason,created_at,wa_message_id,status_updated_at,account_id,body_text,header_format,header_url,template_buttons').in('phone', variants);
     if (accountId) bulkQ = bulkQ.eq('account_id', accountId);
+    else if (scope.restricted) bulkQ = bulkQ.in('account_id', scope.ids);
     const { data: bulk } = await bulkQ.order('created_at', { ascending: true }).limit(200);
     // Pre-fetch template bodies for display
     const tplNames = [...new Set((bulk || []).map(b => b.template_name).filter(Boolean))];
@@ -931,6 +1044,8 @@ export async function getConversationByPhone(req, res) {
 export async function validateWhatsAppContacts(req, res) {
   try {
     const { accountId, phones } = req.body || {};
+    const waCheck = await canUseWaAccount(req, accountId);
+    if (!waCheck.ok) return res.status(403).json({ message: 'This WhatsApp account is not assigned to you.' });
     const account = await getAccountById(accountId);
     if (!account) return res.status(404).json({ message: 'Account not found' });
 
@@ -978,6 +1093,16 @@ export async function listBulkRecipientStatuses(req, res) {
   try {
     const accountId = req.query.accountId ? String(req.query.accountId) : null;
     const limit = Math.min(parseInt(req.query.limit, 10) || 25, 100);
+    const scope = await whatsappScope(req);
+    if (scope.restricted && accountId && !scope.idSet.has(accountId)) {
+      return res.status(403).json({ message: 'This WhatsApp account is not assigned to you.' });
+    }
+    if (scope.restricted && !accountId && !(scope.ids || []).length) {
+      if (String(req.query.summary || '') === '1') {
+        return res.json({ accountId: 'all', counts: Object.fromEntries(BULK_STATUS_KEYS.map((s) => [s, 0])) });
+      }
+      return res.json([]);
+    }
 
     // Summary mode powers "Delivery Insights": one exact count per status for
     // the selected WhatsApp account, independent of the 100-row list window.
@@ -988,6 +1113,7 @@ export async function listBulkRecipientStatuses(req, res) {
           .select('*', { count: 'exact', head: true })
           .ilike('status', status);
         if (accountId) query = query.eq('account_id', accountId);
+        else if (scope.restricted) query = query.in('account_id', scope.ids);
         const { count, error } = await query;
         if (error) throw error;
         return [status, count || 0];
@@ -1001,6 +1127,7 @@ export async function listBulkRecipientStatuses(req, res) {
       .order('created_at', { ascending: false })
       .limit(limit);
     if (accountId) query = query.eq('account_id', accountId);
+    else if (scope.restricted) query = query.in('account_id', scope.ids);
     const { data, error } = await query;
     if (error) throw error;
     return res.json(data || []);
@@ -1016,6 +1143,13 @@ export async function listFailedBulkRecipients(req, res) {
   try {
     const accountId = req.query.accountId ? String(req.query.accountId) : null;
     const limit = Math.min(20000, Math.max(1, parseInt(req.query.limit, 10) || 10000));
+    const scope = await whatsappScope(req);
+    if (scope.restricted && accountId && !scope.idSet.has(accountId)) {
+      return res.status(403).json({ message: 'This WhatsApp account is not assigned to you.' });
+    }
+    if (scope.restricted && !accountId && !(scope.ids || []).length) {
+      return res.json({ rows: [], failedRows: 0, unique: 0, limit });
+    }
     let query = db
       .from('whatsapp_bulk_recipients')
       .select('id, account_id, campaign_id, template_name, recipient_name, phone, status, failure_reason, status_updated_at, created_at')
@@ -1023,6 +1157,7 @@ export async function listFailedBulkRecipients(req, res) {
       .order('created_at', { ascending: false })
       .limit(limit);
     if (accountId) query = query.eq('account_id', accountId);
+    else if (scope.restricted) query = query.in('account_id', scope.ids);
     const { data, error } = await query;
     if (error) throw error;
     const rows = [];
@@ -1048,6 +1183,10 @@ export async function createCampaign(req, res) {
   try {
     const body = req.body || {};
     const { name, accountId, templateName } = body;
+    const waCheck = await canUseWaAccount(req, accountId);
+    if (waCheck.scope.restricted && (!accountId || !waCheck.ok)) {
+      return res.status(403).json({ message: 'Select a WhatsApp account assigned to you.' });
+    }
 
     // A body with recipients starts a real background campaign: the queue is
     // stored first and the browser no longer owns the send loop. Refreshing
@@ -1061,6 +1200,7 @@ export async function createCampaign(req, res) {
         headerImageUrl: body.headerImageUrl,
         headerFormat: body.headerFormat,
         parameterNames: body.parameterNames,
+        allowResend: body.allowResend === true || body.allowResend === 'true',
         recipients: body.recipients,
         createdBy: req.user?.name || req.user?.email || req.user?.login_id || null,
       });
@@ -1087,11 +1227,14 @@ export async function createCampaign(req, res) {
 
 export async function listCampaigns(req, res) {
   try {
+    const scope = await whatsappScope(req);
+    if (scope.restricted && !(scope.ids || []).length) return res.json([]);
     let query = db
       .from('campaigns')
       .select('*')
       .order('created_at', { ascending: false })
       .limit(50);
+    if (scope.restricted) query = query.in('account_id', scope.ids);
     if (String(req.query.active || '') === '1') {
       query = query
         .eq('channel', 'whatsapp')
@@ -1120,6 +1263,9 @@ export async function listCampaigns(req, res) {
 
 export async function getCampaign(req, res) {
   try {
+    const scopeCheck = await assertCampaignAllowed(req, req.params.id);
+    if (scopeCheck.missing) return res.status(404).json({ message: 'Campaign not found' });
+    if (!scopeCheck.ok) return res.status(403).json({ message: 'This campaign is not on an account assigned to you.' });
     const { data: campaign, error } = await db
       .from('campaigns')
       .select('*')
@@ -1141,6 +1287,9 @@ export async function getCampaign(req, res) {
 
 export async function getCampaignProgress(req, res) {
   try {
+    const scopeCheck = await assertCampaignAllowed(req, req.params.id);
+    if (scopeCheck.missing) return res.status(404).json({ message: 'Campaign not found' });
+    if (!scopeCheck.ok) return res.status(403).json({ message: 'This campaign is not on an account assigned to you.' });
     const data = await getWhatsAppCampaignProgress(req.params.id);
     if (!data) return res.status(404).json({ message: 'Campaign not found' });
     return res.json(data);
@@ -1151,6 +1300,9 @@ export async function getCampaignProgress(req, res) {
 
 export async function cancelCampaign(req, res) {
   try {
+    const scopeCheck = await assertCampaignAllowed(req, req.params.id);
+    if (scopeCheck.missing) return res.status(404).json({ message: 'Campaign not found' });
+    if (!scopeCheck.ok) return res.status(403).json({ message: 'This campaign is not on an account assigned to you.' });
     const cancelled = await cancelWhatsAppCampaign(req.params.id);
     if (cancelled) return res.json({ message: 'Campaign cancelled', status: 'cancelled' });
     const row = await getWhatsAppCampaignRow(req.params.id);
@@ -1163,6 +1315,9 @@ export async function cancelCampaign(req, res) {
 
 export async function resumeCampaign(req, res) {
   try {
+    const scopeCheck = await assertCampaignAllowed(req, req.params.id);
+    if (scopeCheck.missing) return res.status(404).json({ message: 'Campaign not found' });
+    if (!scopeCheck.ok) return res.status(403).json({ message: 'This campaign is not on an account assigned to you.' });
     const result = await resumeWhatsAppCampaign(req.params.id);
     if (result.notFound) return res.status(404).json({ message: 'Campaign not found' });
     if (result.alreadyProcessing) return res.status(409).json({ message: 'This campaign is already sending.' });
@@ -1176,6 +1331,10 @@ export async function resumeCampaign(req, res) {
 export async function sendBulkTemplate(req, res) {
   try {
     const { accountId, to, templateName, templateLang, parameters, parameterNames, headerImageUrl, headerFormat, recipientName, campaignId } = req.body || {};
+    const waCheck = await canUseWaAccount(req, accountId);
+    if (waCheck.scope.restricted && (!accountId || !waCheck.ok)) {
+      return res.status(403).json({ success: false, message: 'Select a WhatsApp account assigned to you.' });
+    }
     const result = await sendBulkTemplateToRecipient({
       accountId,
       to,
@@ -1206,6 +1365,11 @@ export async function sendBulkTemplate(req, res) {
 export async function listChats(req, res) {
   try {
     const accountId = req.query.accountId ? String(req.query.accountId) : null;
+    const scope = await whatsappScope(req);
+    if (scope.restricted && accountId && !scope.idSet.has(accountId)) {
+      return res.status(403).json({ message: 'This WhatsApp account is not assigned to you.' });
+    }
+    if (scope.restricted && !accountId && !(scope.ids || []).length) return res.json([]);
     let accountProject = null;
     if (accountId) {
       const { data: acc } = await db.from('whatsapp_accounts').select('project,name').eq('id', accountId).limit(1);
@@ -1230,6 +1394,7 @@ export async function listChats(req, res) {
       .order('created_at', { ascending: false })
       .limit(1000);
     if (accountId) bulkQ = bulkQ.eq('account_id', accountId);
+    else if (scope.restricted) bulkQ = bulkQ.in('account_id', scope.ids);
     const { data: bulk } = await bulkQ;
     const bulkPhones = [...new Set(
       (bulk || [])
@@ -1309,6 +1474,8 @@ export async function listChats(req, res) {
           ? String(resolvedAccountId) === accountId
           : Boolean(accountProject && c.project === accountProject);
         if (!matches) continue;
+      } else if (scope.restricted) {
+        if (!resolvedAccountId || !scope.idSet.has(String(resolvedAccountId))) continue;
       }
 
       const accountKey = resolvedAccountId || c.project || 'unknown';
@@ -1406,6 +1573,13 @@ export async function markChatRead(req, res) {
     const phone = normalizePhone(req.params.phone);
     const accountId = req.query.accountId ? String(req.query.accountId) : null;
     if (!phone) return res.status(400).json({ message: 'phone required' });
+    const scope = await whatsappScope(req);
+    if (scope.restricted && accountId && !scope.idSet.has(accountId)) {
+      return res.status(403).json({ message: 'This WhatsApp account is not assigned to you.' });
+    }
+    if (scope.restricted && !accountId && !(scope.ids || []).length) {
+      return res.json({ success: true, cleared: 0 });
+    }
 
     const variants = phoneVariants(phone);
     const contactOr = [
@@ -1426,12 +1600,28 @@ export async function markChatRead(req, res) {
       const acc = await getAccountById(accountId);
       accountProject = acc?.project || null;
     }
+    let allowedProjects = null;
+    if (scope.restricted && !accountId) {
+      const { data: allowedAccs } = await db
+        .from('whatsapp_accounts')
+        .select('id,project')
+        .in('id', scope.ids);
+      allowedProjects = new Set(
+        (allowedAccs || []).map((a) => String(a.project || '').toLowerCase()).filter(Boolean),
+      );
+    }
 
     const ids = (convs || []).filter((c) => {
-      if (!accountId) return true;
-      return (c.whatsapp_account_id && String(c.whatsapp_account_id) === accountId)
-        || (!c.whatsapp_account_id && Boolean(accountProject) && c.project === accountProject)
-        || (!c.whatsapp_account_id && !c.project && !accountProject);
+      if (accountId) {
+        return (c.whatsapp_account_id && String(c.whatsapp_account_id) === accountId)
+          || (!c.whatsapp_account_id && Boolean(accountProject) && c.project === accountProject)
+          || (!c.whatsapp_account_id && !c.project && !accountProject);
+      }
+      if (scope.restricted) {
+        if (c.whatsapp_account_id) return scope.idSet.has(String(c.whatsapp_account_id));
+        return Boolean(c.project && allowedProjects?.has(String(c.project).toLowerCase()));
+      }
+      return true;
     }).map((c) => c.id);
 
     if (ids.length) {
@@ -1450,7 +1640,16 @@ export async function sendText(req, res) {
       return res.status(400).json({ message: 'Phone and text are required' });
     }
     const phone = normalizePhone(to);
-    const account = accountId ? await getAccountById(accountId) : await resolveAccount();
+    const waCheck = await canUseWaAccount(req, accountId);
+    if (accountId && !waCheck.ok) {
+      return res.status(403).json({ message: 'This WhatsApp account is not assigned to you.' });
+    }
+    let account;
+    if (accountId) account = await getAccountById(accountId);
+    else if (waCheck.scope.restricted) {
+      account = await scopedFallbackAccount(req, waCheck.scope);
+      if (!account) return res.status(403).json({ message: 'No WhatsApp account is assigned to you.' });
+    } else account = await resolveAccount();
     if (!account) return res.status(400).json({ message: 'No WhatsApp account configured' });
     const trimmed = String(text).trim();
     const result = await sendTextMessage(phone, trimmed, account);
@@ -1473,7 +1672,16 @@ export async function sendMedia(req, res) {
     const { to, accountId, mediaUrl, mediaType, mediaMimeType, caption } = req.body || {};
     if (!to || !mediaUrl) return res.status(400).json({ message: 'Phone and mediaUrl are required' });
     const phone = normalizePhone(to);
-    const account = accountId ? await getAccountById(accountId) : await resolveAccount();
+    const waCheck = await canUseWaAccount(req, accountId);
+    if (accountId && !waCheck.ok) {
+      return res.status(403).json({ message: 'This WhatsApp account is not assigned to you.' });
+    }
+    let account;
+    if (accountId) account = await getAccountById(accountId);
+    else if (waCheck.scope.restricted) {
+      account = await scopedFallbackAccount(req, waCheck.scope);
+      if (!account) return res.status(403).json({ message: 'No WhatsApp account is assigned to you.' });
+    } else account = await resolveAccount();
     if (!account) return res.status(400).json({ message: 'No WhatsApp account configured' });
     const result = await sendMediaMessage(phone, mediaUrl, mediaType || 'image', caption || '', account);
     await logOutboundMessage({

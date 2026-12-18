@@ -16,7 +16,7 @@ import GroupCreateDialog from './GroupCreateDialog'
 import GroupSettingsDialog from './GroupSettingsDialog'
 import GroupMembersPanel from './GroupMembersPanel'
 import { ChatState, ChatThreadSkeleton } from './ChatState'
-import { ChatIcon, BackIcon, SearchIcon, SettingsIcon, TrashIcon } from './chatIcons'
+import { ChatIcon, BackIcon, SearchIcon, TuneIcon, TrashIcon, PinIcon } from './chatIcons'
 import './chat.css'
 
 /**
@@ -503,8 +503,6 @@ export default function ChatWorkspace() {
             onRetry={loadConversations}
             canDm={me.canDm}
             canCreateGroup={me.canCreateGroup}
-            onNewMessage={() => setPickerOpen(true)}
-            onNewGroup={() => setGroupOpen(true)}
             loadingNode={<ChatThreadSkeleton rows={6} />}
           />
         </aside>
@@ -524,112 +522,101 @@ export default function ChatWorkspace() {
                 </button>
 
                 {active.kind === 'group' ? (
-                  <span
-                    className="avatar"
-                    style={{
-                      width: 36,
-                      height: 36,
-                      borderRadius: 10,
-                      background: 'var(--chat-navy)',
-                      color: '#fff',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      flexShrink: 0,
-                    }}
-                    aria-hidden="true"
-                  >
-                    <ChatIcon size={19} />
+                  <span className="chat-thread-avatar is-group" aria-hidden="true">
+                    <ChatIcon size={20} />
                   </span>
                 ) : (
-                  <Avatar name={active.title} size={36} />
+                  <span className="chat-thread-avatar is-direct">
+                    <Avatar name={active.title} size={40} />
+                  </span>
                 )}
 
                 <div className="chat-thread-head-body">
-                  <h2 className="chat-thread-title">
-                    {active.title || (active.kind === 'group' ? 'Group' : 'Conversation')}
-                  </h2>
+                  <div className="chat-thread-title-row">
+                    <h2 className="chat-thread-title">
+                      {active.title || (active.kind === 'group' ? 'Group' : 'Conversation')}
+                    </h2>
+                    <span className="chat-thread-badge">
+                      {active.kind === 'group'
+                        ? (active.notices_enabled !== false && active.post_policy === 'admins_only'
+                            ? 'Announcement Channel'
+                            : 'Group Channel')
+                        : 'Direct Message'}
+                    </span>
+                  </div>
                   <div className="chat-thread-sub">
                     {active.kind === 'group' ? (
-                      <button
-                        type="button"
-                        onClick={() => setMembersOpen(true)}
-                        style={{
-                          background: 'none',
-                          border: 'none',
-                          padding: 0,
-                          margin: 0,
-                          font: 'inherit',
-                          color: 'inherit',
-                          cursor: 'pointer',
-                          textDecoration: 'underline',
-                          textUnderlineOffset: 2,
-                        }}
-                        title="View members"
-                      >
-                        {active.member_count || 0} members
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          className="chat-thread-members-link"
+                          onClick={() => setMembersOpen(true)}
+                          title="View members"
+                        >
+                          {active.member_count || 0} members
+                        </button>
+                        {active.post_policy === 'admins_only'
+                          ? ' · Admins post only'
+                          : active.write_mode === 'selected' || active.write_mode === 'selected_depts'
+                            ? ' · Selected members only'
+                            : ' · Group channel'}
+                      </>
                     ) : (
                       'Direct message'
                     )}
-                    {active.kind === 'group' &&
-                      active.post_policy === 'admins_only' &&
-                      ' · admins post only'}
-                    {active.kind === 'group' &&
-                      active.post_policy !== 'admins_only' &&
-                      active.write_mode === 'selected' &&
-                      ' · selected members only'}
                   </div>
                 </div>
 
-                <button
-                  type="button"
-                  className="chat-iconbtn"
-                  onClick={() => {
-                    setSearchOpen((v) => !v)
-                    setHighlightId(null)
-                  }}
-                  aria-label="Search messages"
-                  title="Search messages"
-                  aria-expanded={searchOpen}
-                >
-                  <SearchIcon size={18} />
-                </button>
-
-                {/* Gear only appears on groups the caller can actually manage,
-                    so DMs and read-only rooms stay clean. */}
-                {active.kind === 'group' && isChatAdmin(me.role) && (
+                <div className="chat-thread-tools">
                   <button
                     type="button"
                     className="chat-iconbtn"
-                    onClick={() => setSettingsOpen(true)}
-                    aria-label="Group settings"
-                    title="Group settings"
+                    onClick={() => {
+                      setSearchOpen((v) => !v)
+                      setHighlightId(null)
+                    }}
+                    aria-label="Search messages"
+                    title="Search messages"
+                    aria-expanded={searchOpen}
                   >
-                    <SettingsIcon size={18} />
+                    <SearchIcon size={18} />
                   </button>
-                )}
 
-                {/* Personal chats are deletable by chat admins. First press
-                    arms the control, second press deletes. */}
-                {active.kind === 'direct' && isChatAdmin(me.role) && (
-                  <button
-                    type="button"
-                    className="chat-iconbtn"
-                    data-danger="true"
-                    data-armed={deleteArmed ? 'true' : undefined}
-                    onClick={removeDirect}
-                    disabled={deletingChat}
-                    aria-label="Delete this chat"
-                    title={
-                      deleteArmed
-                        ? 'Click again to permanently delete this chat'
-                        : 'Delete chat'
-                    }
-                  >
-                    <TrashIcon size={18} />
-                  </button>
-                )}
+                  {/* Gear only appears on groups the caller can actually manage,
+                      so DMs and read-only rooms stay clean. */}
+                  {active.kind === 'group' && isChatAdmin(me.role) && (
+                    <button
+                      type="button"
+                      className="chat-iconbtn"
+                      onClick={() => setSettingsOpen(true)}
+                      aria-label="Group settings"
+                      title="Group settings"
+                    >
+                      <TuneIcon size={18} />
+                    </button>
+                  )}
+
+                  {/* Personal chats are deletable by chat admins. First press
+                      arms the control, second press deletes. */}
+                  {active.kind === 'direct' && isChatAdmin(me.role) && (
+                    <button
+                      type="button"
+                      className="chat-iconbtn"
+                      data-danger="true"
+                      data-armed={deleteArmed ? 'true' : undefined}
+                      onClick={removeDirect}
+                      disabled={deletingChat}
+                      aria-label="Delete this chat"
+                      title={
+                        deleteArmed
+                          ? 'Click again to permanently delete this chat'
+                          : 'Delete chat'
+                      }
+                    >
+                      <TrashIcon size={18} />
+                    </button>
+                  )}
+                </div>
               </header>
 
               {searchOpen && (
@@ -639,6 +626,21 @@ export default function ChatWorkspace() {
                   onClose={() => setSearchOpen(false)}
                   onJump={(m) => setHighlightId(m.id)}
                 />
+              )}
+
+              {active.kind === 'group' && active.notices_enabled !== false && (
+                <div className="chat-pinned-strip">
+                  <div className="chat-pinned-left">
+                    <span className="chat-pinned-icon" aria-hidden="true"><PinIcon size={16} /></span>
+                    <span className="chat-pinned-text">
+                      <strong>Pinned:</strong>{' '}
+                      {active.post_policy === 'admins_only'
+                        ? `Official announcements in ${active.title || 'this channel'} are broadcast to all members.`
+                        : `Important updates in ${active.title || 'this group'} stay visible here.`}
+                    </span>
+                  </div>
+                  <span className="chat-pinned-by">{active.member_count || 0} members</span>
+                </div>
               )}
 
               <MessageThread

@@ -93,3 +93,88 @@ export function createDefaultDesign() {
 export function blockLabel(type) {
   return BLOCK_MENU.find((item) => item.type === type)?.label || type;
 }
+
+const escapePreview = (value) => String(value ?? '')
+  .replace(/&/g, '&amp;')
+  .replace(/</g, '&lt;')
+  .replace(/>/g, '&gt;')
+  .replace(/"/g, '&quot;');
+
+const richInlinePreview = (line) => String(line)
+  .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+  .replace(/__([^_]+)__/g, '<u>$1</u>')
+  .replace(/~~([^~]+)~~/g, '<s>$1</s>')
+  .replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, '$1<em>$2</em>');
+
+const PREVIEW_TAG_MAP = {
+  b: 'strong', strong: 'strong', i: 'em', em: 'em', u: 'u', s: 's', strike: 's',
+  br: 'br', div: 'div', p: 'p', ul: 'ul', ol: 'ol', li: 'li', a: 'a',
+};
+
+export function sanitizePreviewHtml(value) {
+  let out = String(value || '')
+    .replace(/<(script|style|iframe|object|embed)[^>]*>[\s\S]*?<\/\1>/gi, '')
+    .replace(/<(script|style|iframe|object|embed)[^>]*\/?>/gi, '');
+  out = out.replace(/<[^>]*>/g, (tag) => {
+    const match = tag.match(/^<\s*(\/?)\s*([a-z0-9]+)/i);
+    if (!match) return '';
+    const closing = Boolean(match[1]);
+    const target = PREVIEW_TAG_MAP[match[2].toLowerCase()];
+    if (!target) return '';
+    if (closing) return `</${target}>`;
+    if (target === 'br') return '<br />';
+    if (target === 'a') {
+      const hrefMatch = tag.match(/\bhref\s*=\s*("([^"]*)"|'([^']*)')/i);
+      const href = (hrefMatch && (hrefMatch[2] ?? hrefMatch[3])) || '';
+      if (!/^(https?:\/\/|mailto:|tel:)/i.test(href)) return '';
+      return `<a href="${escapePreview(href)}" target="_blank" rel="noopener noreferrer">`;
+    }
+    return `<${target}>`;
+  });
+  return out;
+}
+
+// Mirrors backend richTextToHtml so canvas preview matches the sent email.
+export function richTextToHtml(value) {
+  const raw = String(value ?? '');
+  if (/<\/?[a-z][^>]*>/i.test(raw)) return sanitizePreviewHtml(raw);
+  const lines = escapePreview(value).split(/\r\n|\r|\n/);
+  const parts = [];
+  let listType = '';
+  let listItems = [];
+  let textBuffer = [];
+  const flushList = () => {
+    if (!listItems.length) return;
+    parts.push(`<${listType}>${listItems.map((item) => `<li>${richInlinePreview(item)}</li>`).join('')}</${listType}>`);
+    listItems = [];
+    listType = '';
+  };
+  const flushText = () => {
+    if (!textBuffer.length) return;
+    parts.push(textBuffer.map((line) => richInlinePreview(line)).join('<br />'));
+    textBuffer = [];
+  };
+  for (const line of lines) {
+    let match = line.match(/^\s*[-•]\s+(.*)$/);
+    if (match) {
+      flushText();
+      if (listType && listType !== 'ul') flushList();
+      listType = 'ul';
+      listItems.push(match[1]);
+      continue;
+    }
+    match = line.match(/^\s*\d+[.)]\s+(.*)$/);
+    if (match) {
+      flushText();
+      if (listType && listType !== 'ol') flushList();
+      listType = 'ol';
+      listItems.push(match[1]);
+      continue;
+    }
+    flushList();
+    textBuffer.push(line);
+  }
+  flushList();
+  flushText();
+  return parts.join('');
+}

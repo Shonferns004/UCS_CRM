@@ -1,6 +1,7 @@
 import db from '../config/db.js';
 import { normalizePhone, DEFAULT_COUNTRY } from '../extractor/phone.js';
 import { ingestCaptureBatch, newBatchId, text, MAX_ROWS_PER_BATCH } from '../extractor/ingest.js';
+import { ownerIdOf } from '../utils/socialAccess.js';
 
 /**
  * Free business discovery via OpenStreetMap.
@@ -426,7 +427,7 @@ export const saveDiscovered = async (req, res) => {
         categoryLabel: row?.categoryLabel,
       })),
     },
-    userId: req.user?.id ?? null,
+    userId: ownerIdOf(req.user),
   });
 
   return res.json({ ...result, keyword, city, state });

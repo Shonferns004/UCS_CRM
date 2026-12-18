@@ -265,6 +265,7 @@ export const getWorkers = async (req, res) => {
         signature_source: w.signature_source ?? null,
         is_active: w.is_active,
         is_test: !!w.is_test,
+        is_digital_head: w.is_digital_head === true,
         employment_status: w.employment_status || 'active',
         ngo_id: w.ngo_id,
         created_at: w.created_at,
@@ -380,6 +381,8 @@ export const getWorker = async (req, res) => {
       signature_signed_at: p.signature_signed_at ?? null,
       signature_source: p.signature_source ?? null,
       is_active: p.is_active,
+      is_test: !!p.is_test,
+      is_digital_head: p.is_digital_head === true,
       employment_status: p.employment_status || 'active',
       onboarding_completed: p.onboarding_completed,
       documents_submitted: p.documents_submitted,
@@ -437,6 +440,7 @@ export const editWorker = async (req, res) => {
       documents_value,
       documents_other,
       late_grace_minutes,
+      is_digital_head,
     } = req.body;
     const updates = {};
     if (name !== undefined) updates.name = name;
@@ -502,6 +506,13 @@ export const editWorker = async (req, res) => {
     if (family !== undefined) updates.family_details = family;
     if (previous_organizations !== undefined) updates.previous_organizations = previous_organizations;
     if (references !== undefined) updates.reference_details = references;
+    if (is_digital_head !== undefined) {
+      const role = String(req.user?.role || '').trim().toLowerCase();
+      if (role !== 'super_admin') {
+        return res.status(403).json({ message: 'Only the Super Admin can change the Digital Head flag.' });
+      }
+      updates.is_digital_head = is_digital_head === true || is_digital_head === 'true' || is_digital_head === 1;
+    }
     if (declaration_date !== undefined) updates.declaration_date = declaration_date || null;
     if (declaration_place !== undefined) updates.declaration_place = declaration_place;
     const worker = await updateWorker(req.params.id, updates);

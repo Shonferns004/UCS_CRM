@@ -214,6 +214,10 @@ export const getLeadList = async (req, res) => {
           })()
         : null;
       const matchMode = match?.mode || ((match?.payment_id || match?.check_id) ? (match.payment_id ? 'UPI' : 'Cheque') : null);
+      const donorProject = (r.fro_assignments?.ngos?.name === 'BSCT' ? 'bsct' : r.fro_assignments?.ngos?.name === 'AFLF' ? 'aflf' : r.fro_assignments?.ngos?.name === 'MANN' ? 'mann' : r.fro_assignments?.donor_profiles?.project_supported) || '';
+      // Only BSCT leads expose saved Email / PAN / Address for auto-fill.
+      // AFLF and MANN leads start blank in Accounts and are typed manually.
+      const allowAutoFill = donorProject === 'bsct';
       return {
       log_id: r.id,
       amount: r.amount_collected,
@@ -232,12 +236,12 @@ export const getLeadList = async (req, res) => {
       audit_name: receiptMap[r.id]?.bank_payer_name || receiptMap[r.id]?.donor_name || entryPayerMap[receiptMap[r.id]?.id] || r.fro_assignments?.donor_profiles?.bank_donor_name || '',
       donor_mobile: r.fro_assignments?.donor_profiles?.mobile_number || receiptMap[r.id]?.donor_mobile || '',
       donor_city: r.fro_assignments?.donor_profiles?.city || '',
-      donor_pan: profile.pan_number || match?.donor_pan || r.pan_number || '',
-      donor_address: profileAddr || matchAddr || '',
-      donor_address_2: profile.address_2 || match?.donor_address_2 || '',
-      donor_email: r.fro_assignments?.donor_profiles?.email || '',
+      donor_pan: allowAutoFill ? (profile.pan_number || match?.donor_pan || r.pan_number || '') : '',
+      donor_address: allowAutoFill ? (profileAddr || matchAddr || '') : '',
+      donor_address_2: allowAutoFill ? (profile.address_2 || match?.donor_address_2 || '') : '',
+      donor_email: allowAutoFill ? (r.fro_assignments?.donor_profiles?.email || '') : '',
       donor_bank_name: r.fro_assignments?.donor_profiles?.donors_bank_name || '',
-      donor_project: (r.fro_assignments?.ngos?.name === 'BSCT' ? 'bsct' : r.fro_assignments?.ngos?.name === 'AFLF' ? 'aflf' : r.fro_assignments?.ngos?.name === 'MANN' ? 'mann' : r.fro_assignments?.donor_profiles?.project_supported) || '',
+      donor_project: donorProject,
       donor_dob: r.fro_assignments?.donor_profiles?.birth_date || '',
       donation_count: r.fro_assignments?.donor_profiles?.donation_count || 0,
       total_donated: r.fro_assignments?.donor_profiles?.total_amount || 0,
@@ -344,6 +348,7 @@ if (!agentStamp) {
     try {
       project = await projectCodeFromNgoId(log.fro_assignments?.ngo_id) || project;
     } catch (err) { console.error('Failed to resolve project from assignment NGO:', err.message); }
+    const isBsctProject = project === 'bsct';
 
     // ── Manual bank-audit link path ─────────────────────────────────────────
     // Accounts can pick an unmatched bank audit entry next to the UPI id. That
@@ -384,9 +389,18 @@ if (!agentStamp) {
         if (donor_name !== undefined) donorUpdate.name = donor_name || null;
         if (donor_mobile !== undefined) donorUpdate.mobile_number = donor_mobile || null;
         if (donor_city !== undefined) donorUpdate.city = donor_city || null;
-        if (donor_email !== undefined) donorUpdate.email = donor_email || null;
-        if (donor_pan !== undefined || pan_number) donorUpdate.pan_number = pan_number || donor_pan || null;
-        if (donor_address !== undefined) donorUpdate.address_1 = donor_address || null;
+        if (donor_email !== undefined) {
+          if (isBsctProject) donorUpdate.email = donor_email || null;
+          else if (donor_email) donorUpdate.email = donor_email;
+        }
+        if (donor_pan !== undefined || pan_number) {
+          if (isBsctProject) donorUpdate.pan_number = pan_number || donor_pan || null;
+          else if (pan_number || donor_pan) donorUpdate.pan_number = pan_number || donor_pan;
+        }
+        if (donor_address !== undefined) {
+          if (isBsctProject) donorUpdate.address_1 = donor_address || null;
+          else if (donor_address) donorUpdate.address_1 = donor_address;
+        }
         if (donor_dob !== undefined) donorUpdate.birth_date = donor_dob || null;
         try { await db.from('donor_profiles').update(donorUpdate).eq('id', donorId); }
         catch (err) { console.error('Failed to update donor profile:', err); }
@@ -449,9 +463,9 @@ if (!agentStamp) {
         donor_name: donorName,
         donor_mobile: donorProfile?.mobile_number || null,
         amount: log.amount_collected || 0,
-        pan_number: pan_number || log.pan_number || donorProfile?.pan_number || null,
-        address: [donor_address || donorProfile?.address_1, donorProfile?.address_2].filter(Boolean).join(', ') || null,
-        email: donorProfile?.email || null,
+        pan_number: pan_number || (isBsctProject ? (log.pan_number || donorProfile?.pan_number) : null) || null,
+        address: [donor_address || (isBsctProject ? donorProfile?.address_1 : null), isBsctProject ? donorProfile?.address_2 : null].filter(Boolean).join(', ') || null,
+        email: (isBsctProject ? (donorProfile?.email || donor_email) : donor_email) || null,
         bank_name: donorProfile?.donors_bank_name || null,
         mode: payment_mode || null,
         agent_name: agentStamp,
@@ -488,7 +502,7 @@ if (!agentStamp) {
         donor_mobile: donorProfile?.mobile_number || existing.donor_mobile || null,
         bank_payer_name: existing.bank_payer_name || oldPayerName || null,
         bank_name: donorProfile?.donors_bank_name || null,
-        address: [donor_address || donorProfile?.address_1, donorProfile?.address_2].filter(Boolean).join(', ') || null,
+        address: [donor_address || (isBsctProject ? donorProfile?.address_1 : null), isBsctProject ? donorProfile?.address_2 : null].filter(Boolean).join(', ') || null,
         agent_name: (!existing.agent_name || existing.agent_name === 'Suspense') ? (agentStamp || existing.agent_name) : existing.agent_name,
       };
       if (!existing.receipt_no) {
@@ -561,9 +575,18 @@ if (!agentStamp) {
       if (donor_name !== undefined) donorUpdate.name = donor_name || null;
       if (donor_mobile !== undefined) donorUpdate.mobile_number = donor_mobile || null;
       if (donor_city !== undefined) donorUpdate.city = donor_city || null;
-      if (donor_email !== undefined) donorUpdate.email = donor_email || null;
-      if (donor_pan !== undefined || pan_number) donorUpdate.pan_number = pan_number || donor_pan || null;
-      if (donor_address !== undefined) donorUpdate.address_1 = donor_address || null;
+      if (donor_email !== undefined) {
+        if (isBsctProject) donorUpdate.email = donor_email || null;
+        else if (donor_email) donorUpdate.email = donor_email;
+      }
+      if (donor_pan !== undefined || pan_number) {
+        if (isBsctProject) donorUpdate.pan_number = pan_number || donor_pan || null;
+        else if (pan_number || donor_pan) donorUpdate.pan_number = pan_number || donor_pan;
+      }
+      if (donor_address !== undefined) {
+        if (isBsctProject) donorUpdate.address_1 = donor_address || null;
+        else if (donor_address) donorUpdate.address_1 = donor_address;
+      }
       if (donor_dob !== undefined) donorUpdate.birth_date = donor_dob || null;
       try {
         const { data: donor } = await db
@@ -749,6 +772,7 @@ export const quickVerifyLead = async (req, res) => {
     const existing = await findReceiptByLogId(logId);
     let receipt = existing || null;
 
+    const isBsctQuick = resolvedProject === 'bsct';
     if (!existing) {
       const receiptNo = await getNextReceiptNo(resolvedProject);
       receipt = await createReceipt({
@@ -758,9 +782,9 @@ export const quickVerifyLead = async (req, res) => {
         donor_name: finalDonorName,
         donor_mobile: donor_mobile || donorProfile?.mobile_number || null,
         amount: log.amount_collected || 0,
-        pan_number: donor_pan || donorProfile?.pan_number || null,
-        address: donor_address || donorProfile?.address_1 || null,
-        email: donor_email || donorProfile?.email || null,
+        pan_number: donor_pan || (isBsctQuick ? donorProfile?.pan_number : null) || null,
+        address: donor_address || (isBsctQuick ? donorProfile?.address_1 : null) || null,
+        email: donor_email || (isBsctQuick ? donorProfile?.email : null) || null,
         bank_name: donorProfile?.donors_bank_name || null,
         mode: log.payment_mode || null,
         purpose: 'General Donation',

@@ -1,0 +1,564 @@
+import ExcelJS from 'exceljs';
+import db from '../config/db.js';
+import { extractorOwnerScope, ownerIdOf } from '../utils/socialAccess.js';
+import { TECH_COLUMNS, SOCIAL_COLUMNS, LEAD_COLUMNS } from '../maps-scraper/constants.js';
+import { csvSafe } from '../maps-scraper/parse.js';
+import { geocodeCity, gridCells, normaliseLatLon } from '../maps-scraper/geocode.js';
+import { maskProxy, parseProxy } from '../maps-scraper/browser.js';
+import { ingestCaptureBatch, newBatchId, normaliseBatch, WORKSPACE } from '../extractor/ingest.js';
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function asInt(v, fallback, lo, hi) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(hi, Math.max(lo, Math.trunc(n)));
+}
+
+function asBool(v, fallback = false) {
+  if (v === undefined || v === null) return fallback;
+  if (typeof v === 'boolean') return v;
+  if (v === 'true' || v === '1' || v === 1) return true;
+  if (v === 'false' || v === '0' || v === 0) return false;
+  return fallback;
+}
+
+function cleanStr(v, max = 200) {
+  return String(v ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+}
+
+function slugify(s) {
+  return String(s || 'maps-leads').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'maps-leads';
+}
+
+function publicParams(params = {}) {
+  const out = {
+    depth: params.depth,
+    grid: params.grid || 1,
+    zoom: params.zoom,
+    email: params.email !== false,
+    socials: params.socials !== false,
+    tech: Boolean(params.tech),
+    deepEmails: params.deepEmails !== false,
+    verifyEmails: Boolean(params.verifyEmails),
+    minRating: params.minRating || 0,
+    minReviews: params.minReviews || 0,
+    hasPhone: Boolean(params.hasPhone),
+    noWebsite: Boolean(params.noWebsite),
+    hasEmail: Boolean(params.hasEmail),
+    lang: params.lang || 'en',
+    country: params.country || '',
+    maxTime: params.maxTime || 300,
+    proxy: params.proxy ? maskProxy(params.proxy) : '',
+  };
+  return out;
+}
+
+function mapJob(row) {
+  if (!row) return null;
+  const params = row.params || {};
+  return {
+    id: row.id,
+    keyword: row.keyword,
+    businessType: row.business_type || '',
+    city: row.city || '',
+    lat: row.lat || '',
+    lon: row.lon || '',
+    status: row.status,
+    stage: row.stage,
+    progress: row.progress || {},
+    error: row.error || null,
+    rowCount: Number(row.row_count) || 0,
+    savedFolderId: row.saved_folder_id || null,
+    savedAt: row.saved_at || null,
+    createdBy: row.user_name || '',
+    createdAt: row.created_at,
+    startedAt: row.started_at || null,
+    finishedAt: row.finished_at || null,
+    params: publicParams(params),
+  };
+}
+
+async function getJobRow(jobId) {
+  if (!UUID_RE.test(String(jobId || ''))) return null;
+  const { rows } = await db._pool.query('SELECT * FROM maps_scrape_jobs WHERE id = $1', [jobId]);
+  return rows[0] || null;
+}
+
+async function getVisibleJobRow(req, jobId) {
+  const job = await getJobRow(jobId);
+  if (!job) return null;
+  const ownerScope = await extractorOwnerScope(req.user);
+  if (ownerScope && String(job.user_id || '') !== ownerScope) return null;
+  return job;
+}
+
+async function getSummary(jobId) {
+  const { rows } = await db._pool.query(
+    `SELECT COUNT(*)::int AS total,
+            COUNT(*) FILTER (WHERE emails IS NOT NULL AND emails <> '')::int AS with_email,
+            COUNT(*) FILTER (WHERE phone IS NOT NULL AND phone <> '')::int AS with_phone,
+            COUNT(*) FILTER (WHERE website IS NOT NULL AND website <> '')::int AS with_website,
+            COUNT(*) FILTER (WHERE website IS NULL OR website = '')::int AS no_website,
+            COUNT(*) FILTER (WHERE instagram <> '' OR facebook <> '' OR linkedin <> ''
+                               OR tiktok <> '' OR youtube <> '' OR x <> '')::int AS with_social,
+            COUNT(*) FILTER (WHERE email_host IS NOT NULL AND email_host <> '')::int AS with_email_host
+       FROM maps_scrape_job_rows
+      WHERE job_id = $1 AND filtered_out = FALSE`,
+    [jobId],
+  );
+  const r = rows[0] || {};
+  return {
+    total: r.total || 0,
+    withEmail: r.with_email || 0,
+    withPhone: r.with_phone || 0,
+    withWebsite: r.with_website || 0,
+    noWebsite: r.no_website || 0,
+    withSocial: r.with_social || 0,
+  };
+}
+
+// ── Creates ────────────────────────────────────────────────────────────────
+export const createJob = async (req, res) => {
+  const body = req.body || {};
+  const businessType = cleanStr(body.businessType, 120);
+  const city = cleanStr(body.city, 120);
+  const keywordInput = cleanStr(body.keyword, 300);
+  if (!businessType && !keywordInput) {
+    return res.status(400).json({ message: 'Enter a business type (what to search for).' });
+  }
+  if (!city && (body.lat === undefined || body.lat === '' || body.lon === undefined || body.lon === '')) {
+    return res.status(400).json({ message: 'Enter a city or area (where to search).' });
+  }
+
+  const depth = asInt(body.depth, 5, 1, 25);
+  const grid = asInt(body.grid, 1, 1, 5);
+  const lang = cleanStr(body.lang, 2).toLowerCase() || 'en';
+  const country = cleanStr(body.country, 2).toLowerCase();
+  if (!/^[a-z]{2}$/.test(lang)) return res.status(400).json({ message: 'Language must be a 2-letter code such as en.' });
+  if (country && !/^[a-z]{2}$/.test(country)) return res.status(400).json({ message: 'Country must be a 2-letter code such as in.' });
+
+  let proxy = '';
+  if (body.proxy && String(body.proxy).trim()) {
+    try {
+      parseProxy(String(body.proxy).trim());
+      proxy = String(body.proxy).trim();
+    } catch (err) {
+      return res.status(400).json({ message: err.message });
+    }
+  }
+
+  let lat = '';
+  let lon = '';
+  let bbox = null;
+  if (city) {
+    let geo = null;
+    try { geo = await geocodeCity(city); } catch (err) {
+      return res.status(502).json({ message: `City lookup failed: ${err?.message || err}. Try again or enter coordinates.` });
+    }
+    if (!geo) {
+      return res.status(400).json({ message: `Could not find the city "${city}". Enter one city or area, for example "Mumbai, Maharashtra".` });
+    }
+    lat = geo.lat;
+    lon = geo.lon;
+    bbox = geo.bbox;
+  } else {
+    const coords = normaliseLatLon(body.lat, body.lon);
+    if (!coords) return res.status(400).json({ message: 'Invalid coordinates. Provide lat (-90..90) and lon (-180..180).' });
+    lat = coords.lat;
+    lon = coords.lon;
+  }
+
+  let cells = [];
+  if (grid > 1) {
+    if (!bbox) {
+      return res.status(400).json({ message: 'Wider coverage needs a city with a resolvable boundary. Try a clearer city name or use grid 1.' });
+    }
+    cells = gridCells(bbox, grid);
+  }
+
+  const keyword = keywordInput || (city ? `${businessType} in ${city}` : businessType);
+  if (!/^[a-z]{2}$/.test(lang)) return res.status(400).json({ message: 'Invalid language.' });
+
+  const hasEmail = asBool(body.hasEmail, false);
+  const email = hasEmail ? true : asBool(body.email, true);
+  const params = {
+    businessType,
+    depth,
+    grid,
+    zoom: asInt(body.zoom, 15, 3, 21),
+    email,
+    socials: asBool(body.socials, true),
+    tech: asBool(body.tech, false),
+    deepEmails: asBool(body.deepEmails, true),
+    verifyEmails: asBool(body.verifyEmails, false),
+    minRating: Math.max(0, Math.min(5, Number(body.minRating) || 0)),
+    minReviews: Math.max(0, Math.trunc(Number(body.minReviews) || 0)),
+    hasPhone: asBool(body.hasPhone, false),
+    noWebsite: asBool(body.noWebsite, false),
+    hasEmail,
+    lang,
+    country,
+    maxTime: asInt(body.maxTime, Math.max(300, depth * 60), 30, 3600),
+    proxy,
+    bbox: grid > 1 ? bbox : null,
+    cells: grid > 1 ? cells : [],
+  };
+
+  const userId = req.user?.id ?? req.user?.userId ?? req.user?.email ?? null;
+  const userName = req.user?.name || req.user?.email || '';
+  const { rows } = await db._pool.query(
+    `INSERT INTO maps_scrape_jobs (user_id, user_name, keyword, business_type, city, lat, lon, params)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb)
+     RETURNING *`,
+    [userId ? String(userId) : null, String(userName).slice(0, 200), keyword, businessType || keyword, city || '', lat, lon, JSON.stringify(params)],
+  );
+  return res.status(201).json({ job: mapJob(rows[0]) });
+};
+
+// ── Reads ──────────────────────────────────────────────────────────────────
+export const listJobs = async (req, res) => {
+  const limit = asInt(req.query.limit, 25, 1, 100);
+  const ownerScope = await extractorOwnerScope(req.user);
+  const { rows } = await db._pool.query(
+    `SELECT * FROM maps_scrape_jobs
+      WHERE ($2::text IS NULL OR user_id = $2)
+      ORDER BY created_at DESC LIMIT $1`,
+    [limit, ownerScope],
+  );
+  return res.json({ jobs: rows.map(mapJob) });
+};
+
+export const getJob = async (req, res) => {
+  const row = await getVisibleJobRow(req, req.params.id);
+  if (!row) return res.status(404).json({ message: 'Job not found.' });
+  const summary = await getSummary(row.id);
+  return res.json({ job: mapJob(row), summary });
+};
+
+export const getSummaryStats = async (req, res) => {
+  const ownerScope = await extractorOwnerScope(req.user);
+  const params = [ownerScope];
+  const [jobsRes, rowsRes] = await Promise.all([
+    db._pool.query(`SELECT COUNT(*)::int AS jobs,
+                           COUNT(*) FILTER (WHERE status IN ('pending','working'))::int AS active,
+                           COUNT(*) FILTER (WHERE saved_at IS NOT NULL)::int AS saved
+                      FROM maps_scrape_jobs
+                     WHERE ($1::text IS NULL OR user_id = $1)`, params),
+    db._pool.query(
+      `SELECT COUNT(*)::int AS total,
+              COUNT(*) FILTER (WHERE r.emails <> '')::int AS with_email,
+              COUNT(*) FILTER (WHERE r.phone <> '')::int AS with_phone,
+              COUNT(*) FILTER (WHERE r.website = '')::int AS no_website,
+              COUNT(*) FILTER (WHERE r.instagram <> '' OR r.facebook <> '' OR r.linkedin <> ''
+                                 OR r.tiktok <> '' OR r.youtube <> '' OR r.x <> '')::int AS with_social
+         FROM maps_scrape_job_rows r
+         JOIN maps_scrape_jobs j ON j.id = r.job_id
+        WHERE r.filtered_out = FALSE
+          AND ($1::text IS NULL OR j.user_id = $1)`, params),
+  ]);
+  const j = jobsRes.rows[0] || {};
+  const r = rowsRes.rows[0] || {};
+  return res.json({
+    jobs: j.jobs || 0,
+    activeJobs: j.active || 0,
+    totalLeads: r.total || 0,
+    withEmail: r.with_email || 0,
+    withPhone: r.with_phone || 0,
+    noWebsite: r.no_website || 0,
+    withSocial: r.with_social || 0,
+    savedJobs: j.saved || 0,
+  });
+};
+
+function buildRowFilters(jobId, query) {
+  const where = [`job_id = $1`, `filtered_out = FALSE`];
+  const params = [jobId];
+  const push = (value) => { params.push(value); return `$${params.length}`; };
+
+  const q = cleanStr(query.q, 120);
+  if (q) {
+    const p = push(`%${q}%`);
+    where.push(`(COALESCE(title,'') ILIKE ${p} OR COALESCE(address,'') ILIKE ${p} OR COALESCE(category,'') ILIKE ${p} OR COALESCE(phone,'') ILIKE ${p} OR COALESCE(emails,'') ILIKE ${p} OR COALESCE(website,'') ILIKE ${p})`);
+  }
+  if (asBool(query.hasEmail, false)) where.push(`emails <> ''`);
+  if (asBool(query.hasPhone, false)) where.push(`phone <> ''`);
+  if (asBool(query.noWebsite, false)) where.push(`website = ''`);
+  if (asBool(query.withWebsite, false)) where.push(`website <> ''`);
+  if (asBool(query.hasSocial, false)) where.push(`(instagram <> '' OR facebook <> '' OR linkedin <> '' OR tiktok <> '' OR youtube <> '' OR x <> '')`);
+  const minRating = Number(query.minRating);
+  if (Number.isFinite(minRating) && minRating > 0) {
+    where.push(`(CASE WHEN review_rating ~ '^[0-9]+(\\.[0-9]+)?$' THEN review_rating::numeric ELSE 0 END) >= ${push(minRating)}`);
+  }
+  const minReviews = Math.trunc(Number(query.minReviews));
+  if (Number.isFinite(minReviews) && minReviews > 0) {
+    where.push(`(CASE WHEN review_count ~ '^[0-9]+$' THEN review_count::int ELSE 0 END) >= ${push(minReviews)}`);
+  }
+  return { whereSql: where.join(' AND '), params };
+}
+
+function orderByFor(query, job) {
+  const sort = String(query.sort || '').toLowerCase();
+  if (sort === 'rating') return `(CASE WHEN review_rating ~ '^[0-9]+(\\.[0-9]+)?$' THEN review_rating::numeric ELSE 0 END) DESC, position ASC`;
+  if (sort === 'reviews') return `(CASE WHEN review_count ~ '^[0-9]+$' THEN review_count::int ELSE 0 END) DESC, position ASC`;
+  if (sort === 'name') return `title ASC`;
+  if (sort === 'intent' || (!sort && job?.params?.tech)) return `COALESCE(intent_score, -1) DESC, position ASC`;
+  return `position ASC`;
+}
+
+const ROW_SELECT = `id, position, title, phone, emails, website, category, address, review_rating,
+  review_count, instagram, facebook, linkedin, tiktok, youtube, x, fb_pixel, google_ads_tag,
+  analytics, bing_ads, linkedin_insight, tiktok_pixel, cms, mobile_friendly, intent_score,
+  email_host, latitude, longitude, place_id, data_id, link, plus_code, categories,
+  complete_address, open_hours, status`;
+
+export const getRows = async (req, res) => {
+  const job = await getVisibleJobRow(req, req.params.id);
+  if (!job) return res.status(404).json({ message: 'Job not found.' });
+  const page = asInt(req.query.page, 1, 1, 100000);
+  const pageSize = asInt(req.query.pageSize, 25, 1, 100);
+  const { whereSql, params } = buildRowFilters(job.id, req.query);
+  const orderBy = orderByFor(req.query, job);
+  const [countRes, rowsRes, summary] = await Promise.all([
+    db._pool.query(`SELECT COUNT(*)::int AS n FROM maps_scrape_job_rows WHERE ${whereSql}`, params),
+    db._pool.query(
+      `SELECT ${ROW_SELECT} FROM maps_scrape_job_rows WHERE ${whereSql} ORDER BY ${orderBy} LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
+      [...params, pageSize, (page - 1) * pageSize],
+    ),
+    getSummary(job.id),
+  ]);
+  return res.json({
+    job: mapJob(job),
+    rows: rowsRes.rows,
+    total: countRes.rows[0]?.n || 0,
+    page,
+    pageSize,
+    summary,
+  });
+};
+
+// ── Export (CSV / Excel) ───────────────────────────────────────────────────
+const EXPORT_HEADERS = {
+  title: 'Business name', phone: 'Phone', emails: 'Emails', website: 'Website', category: 'Category',
+  address: 'Address', review_rating: 'Rating', review_count: 'Reviews',
+  instagram: 'Instagram', facebook: 'Facebook', linkedin: 'LinkedIn', tiktok: 'TikTok',
+  youtube: 'YouTube', x: 'X', fb_pixel: 'Meta Pixel', google_ads_tag: 'Google Ads Tag',
+  analytics: 'Analytics', bing_ads: 'Bing Ads', linkedin_insight: 'LinkedIn Insight',
+  tiktok_pixel: 'TikTok Pixel', cms: 'CMS / Platform', mobile_friendly: 'Mobile Friendly',
+  intent_score: 'Intent Score', email_host: 'Email Host', latitude: 'Latitude',
+  longitude: 'Longitude', place_id: 'Place ID', link: 'Google Maps Link',
+};
+
+function exportColumns(job) {
+  const params = job.params || {};
+  const cols = [...LEAD_COLUMNS, ...SOCIAL_COLUMNS];
+  if (params.tech) cols.push(...TECH_COLUMNS);
+  if (params.verifyEmails) cols.push('email_host');
+  cols.push('latitude', 'longitude', 'place_id', 'link');
+  return cols;
+}
+
+function csvCell(v) {
+  const s = csvSafe(v ?? '');
+  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+export const exportRows = async (req, res) => {
+  const job = await getVisibleJobRow(req, req.params.id);
+  if (!job) return res.status(404).json({ message: 'Job not found.' });
+  const format = String(req.query.format || 'csv').toLowerCase() === 'xlsx' ? 'xlsx' : 'csv';
+  const { whereSql, params } = buildRowFilters(job.id, req.query);
+  const orderBy = orderByFor(req.query, job);
+  const { rows } = await db._pool.query(
+    `SELECT ${ROW_SELECT} FROM maps_scrape_job_rows WHERE ${whereSql} ORDER BY ${orderBy}`,
+    params,
+  );
+  const cols = exportColumns(job);
+  const base = `maps-${slugify(job.keyword)}-${String(job.id).slice(0, 8)}`;
+
+  if (format === 'csv') {
+    const lines = [cols.map((c) => csvCell(EXPORT_HEADERS[c] || c)).join(',')];
+    for (const r of rows) lines.push(cols.map((c) => csvCell(r[c])).join(','));
+    const body = `\uFEFF${lines.join('\r\n')}\r\n`;
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${base}.csv"`);
+    return res.send(body);
+  }
+
+  const workbook = new ExcelJS.Workbook();
+  workbook.creator = 'UCS CRM';
+  workbook.created = new Date();
+  const sheet = workbook.addWorksheet('Maps Leads');
+  const widths = { title: 34, phone: 16, emails: 30, website: 30, category: 20, address: 38, review_rating: 9, review_count: 10, link: 30, place_id: 28 };
+  sheet.columns = cols.map((c) => ({
+    header: EXPORT_HEADERS[c] || c,
+    key: c,
+    width: widths[c] || (c.length > 12 ? 16 : 12),
+  }));
+  for (const r of rows) {
+    const out = {};
+    for (const c of cols) out[c] = csvSafe(r[c] ?? '');
+    sheet.addRow(out);
+  }
+  const headerRow = sheet.getRow(1);
+  headerRow.font = { bold: true };
+  const buffer = await workbook.xlsx.writeBuffer();
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('Content-Disposition', `attachment; filename="${base}.xlsx"`);
+  return res.send(Buffer.from(buffer));
+};
+
+// ── Save to Extractor leads (shared with Bulk WhatsApp / Bulk Email) ────────
+export const saveToExtractor = async (req, res) => {
+  const job = await getVisibleJobRow(req, req.params.id);
+  if (!job) return res.status(404).json({ message: 'Job not found.' });
+  const ownerScope = await extractorOwnerScope(req.user);
+  const ownerId = ownerIdOf(req.user);
+  if (['pending', 'working'].includes(job.status)) {
+    return res.status(409).json({ message: 'This scrape is still running. Save once it finishes.' });
+  }
+  const { rows } = await db._pool.query(
+    `SELECT title, phone, emails, website, category, address
+       FROM maps_scrape_job_rows
+      WHERE job_id = $1 AND filtered_out = FALSE
+      ORDER BY position`,
+    [job.id],
+  );
+  if (!rows.length) return res.status(400).json({ message: 'No rows to save in this scrape.' });
+
+  let folder = null;
+  const folderIdReq = String(req.body?.folderId || '').trim();
+  if (UUID_RE.test(folderIdReq)) {
+    const folderParams = [folderIdReq, WORKSPACE];
+    let folderOwnerClause = '';
+    if (ownerScope) {
+      folderParams.push(ownerScope);
+      folderOwnerClause = ` AND owner_user_id = $${folderParams.length}`;
+    }
+    const found = await db._pool.query(
+      `SELECT id, name FROM extractor_folders WHERE id = $1 AND workspace_id = $2${folderOwnerClause}`,
+      folderParams,
+    );
+    folder = found.rows[0] || null;
+  }
+  if (!folder) {
+    const requested = cleanStr(req.body?.folderName, 80);
+    const fallback = cleanStr(`${job.business_type || 'Google Maps'} ${job.city ? `- ${job.city}` : ''}`, 80);
+    const name = (requested || fallback || `Google Maps - ${job.keyword}`).slice(0, 80);
+    const lookupParams = [WORKSPACE, name];
+    let lookupOwnerClause = '';
+    if (ownerScope) {
+      lookupParams.push(ownerScope);
+      lookupOwnerClause = ` AND owner_user_id = $${lookupParams.length}`;
+    }
+    const existing = await db._pool.query(
+      `SELECT id, name FROM extractor_folders
+        WHERE workspace_id = $1 AND lower(name) = lower($2)${lookupOwnerClause}
+        LIMIT 1`,
+      lookupParams,
+    );
+    if (existing.rows[0]) {
+      folder = existing.rows[0];
+    } else {
+      const created = await db._pool.query(
+        `INSERT INTO extractor_folders (workspace_id, name, created_by, owner_user_id)
+         VALUES ($1, $2, $3, $4)
+         RETURNING id, name`,
+        [WORKSPACE, name, req.user?.email || req.user?.name || null, ownerId],
+      ).catch(async () => {
+        const again = await db._pool.query(
+          `SELECT id, name FROM extractor_folders
+            WHERE workspace_id = $1 AND lower(name) = lower($2)${lookupOwnerClause}
+            LIMIT 1`,
+          lookupParams,
+        );
+        return again;
+      });
+      folder = created.rows[0];
+    }
+  }
+  if (!folder) return res.status(500).json({ message: 'Could not create the Extractor folder.' });
+
+  const startingEmail = (v) => String(v || '').split(',')[0].trim();
+  const mapped = rows.map((r) => ({
+    name: r.title,
+    phone: r.phone,
+    email: startingEmail(r.emails),
+    website: r.website,
+    address: r.address,
+    categoryLabel: r.category,
+    city: job.city || '',
+    state: '',
+  }));
+
+  const totals = { accepted: 0, updated: 0, skipped: 0, duplicatesIgnored: 0, rejected: 0 };
+  const rejectionCounts = new Map();
+  const country = String(job.params?.country || 'IN').toUpperCase().slice(0, 2);
+  const sourceUrl = `https://www.google.com/maps/search/${encodeURIComponent(job.keyword)}`;
+  for (let i = 0; i < mapped.length; i += 200) {
+    const chunk = mapped.slice(i, i + 200);
+    const batch = normaliseBatch({
+      batchId: newBatchId('maps'),
+      sessionId: `maps-${job.id}`,
+      sourceName: 'Google Maps',
+      sourceUrl,
+      folderId: folder.id,
+      capturedAt: new Date().toISOString(),
+      country,
+      rows: chunk,
+    }, 'Google Maps');
+    const result = await ingestCaptureBatch({ batch, userId: ownerId });
+    totals.accepted += result.accepted || 0;
+    totals.updated += result.updated || 0;
+    totals.skipped += result.skipped || 0;
+    totals.duplicatesIgnored += result.duplicatesIgnored || 0;
+    totals.rejected += result.rejected || 0;
+    for (const rej of result.rejections || []) {
+      const reason = String(rej?.reason || 'Rejected').replace(/\s+/g, ' ').slice(0, 120);
+      rejectionCounts.set(reason, (rejectionCounts.get(reason) || 0) + 1);
+    }
+  }
+
+  await db._pool.query(
+    `UPDATE maps_scrape_jobs SET saved_folder_id = $2, saved_at = NOW() WHERE id = $1`,
+    [job.id, folder.id],
+  );
+
+  const rejectedReasons = [...rejectionCounts.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 4)
+    .map(([reason, count]) => ({ reason, count }));
+
+  return res.json({
+    folder: { id: folder.id, name: folder.name },
+    result: totals,
+    rejectedReasons,
+  });
+};
+
+// ── Cancel / Delete ────────────────────────────────────────────────────────
+export const cancelJob = async (req, res) => {
+  const job = await getVisibleJobRow(req, req.params.id);
+  if (!job) return res.status(404).json({ message: 'Job not found.' });
+  if (!['pending', 'working'].includes(job.status)) {
+    return res.json({ job: mapJob(job) });
+  }
+  await db._pool.query(
+    `UPDATE maps_scrape_jobs
+        SET status = 'cancelled', finished_at = NOW()
+      WHERE id = $1 AND status IN ('pending', 'working')`,
+    [job.id],
+  );
+  const updated = await getJobRow(job.id);
+  return res.json({ job: mapJob(updated) });
+};
+
+export const deleteJob = async (req, res) => {
+  const job = await getVisibleJobRow(req, req.params.id);
+  if (!job) return res.status(404).json({ message: 'Job not found.' });
+  if (['pending', 'working'].includes(job.status)) {
+    await db._pool.query(`UPDATE maps_scrape_jobs SET status = 'cancelled' WHERE id = $1`, [job.id]).catch(() => {});
+  }
+  await db._pool.query('DELETE FROM maps_scrape_jobs WHERE id = $1', [job.id]);
+  return res.json({ deleted: true });
+};

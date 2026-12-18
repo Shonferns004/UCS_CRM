@@ -387,7 +387,10 @@ export function scheduleEmailFinder({ delayMs = 6000 } = {}) {
   if (typeof autoTimer.unref === 'function') autoTimer.unref();
 }
 
-export async function emailFinderStatus() {
+export async function emailFinderStatus(ownerScope = null) {
+  const params = [WORKSPACE];
+  let ownerClause = '';
+  if (ownerScope) { params.push(ownerScope); ownerClause = ' AND owner_user_id = $2'; }
   const { rows } = await db._pool.query(
     `SELECT
         COUNT(*)::int AS total,
@@ -397,8 +400,8 @@ export async function emailFinderStatus() {
         COUNT(*) FILTER (WHERE email_status = 'not_found')::int AS not_found,
         COUNT(*) FILTER (WHERE email_status = 'error')::int AS errors
       FROM extractor_leads
-      WHERE workspace_id = $1`,
-    [WORKSPACE],
+      WHERE workspace_id = $1${ownerClause}`,
+    params,
   );
   return {
     running,

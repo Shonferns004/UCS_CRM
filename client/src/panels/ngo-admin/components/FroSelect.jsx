@@ -8,8 +8,12 @@ import { Check } from 'lucide-react';
 // screen, which is what the admin asked to avoid.
 
 const triggerStyle = {
-  width: '100%', padding: '7px 9px', fontSize: 13, border: '1px solid var(--line, #e5e7eb)',
-  borderRadius: 6, fontFamily: 'inherit', background: '#fff',
+  width: '100%', height: 40, padding: '0 32px 0 12px',
+  fontSize: 12, lineHeight: '18px', fontWeight: 400,
+  border: '1px solid var(--ufs-line, #dce2d8)', borderRadius: 12,
+  fontFamily: 'var(--ufs-font, "Plus Jakarta Sans", sans-serif)',
+  background: 'var(--ufs-low, #f8faf7)', outline: 'none',
+  position: 'relative', boxSizing: 'border-box',
 };
 
 export default function FroSelect({ options = [], value, onChange, placeholder, disabled }) {
@@ -46,42 +50,52 @@ export default function FroSelect({ options = [], value, onChange, placeholder, 
         style={{
           ...triggerStyle, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6,
           cursor: disabled ? 'not-allowed' : 'pointer', textAlign: 'left',
-          color: selected ? 'var(--ink)' : '#9ca3af', opacity: disabled ? 0.6 : 1,
+          color: selected ? 'var(--ufs-ink, #141912)' : 'var(--ufs-soft, #485244)', opacity: disabled ? 0.6 : 1,
         }}
       >
         <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-          {selected ? selected.name : (placeholder || 'Select…')}
+          {selected ? selected.name : (placeholder || 'Select...')}
         </span>
-        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
-          style={{ transform: open ? 'rotate(180deg)' : 'none', transition: 'transform .15s', flexShrink: 0 }}>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
+          aria-hidden="true"
+          style={{
+            position: 'absolute', right: 10, top: '50%',
+            transform: `translateY(-50%)${open ? ' rotate(180deg)' : ''}`,
+            transition: 'transform .15s', flexShrink: 0, color: 'var(--ufs-soft, #485244)', pointerEvents: 'none',
+          }}>
           <polyline points="6 9 12 15 18 9" />
         </svg>
       </button>
 
       {open && !disabled && (
         <div style={{
-          position: 'absolute', left: 0, right: 0, background: '#fff', borderRadius: 10,
-          border: '1px solid var(--line, #e5e7eb)', boxShadow: '0 10px 28px rgba(15,23,42,.16)',
+          position: 'absolute', left: 0, right: 0, background: '#ffffff', borderRadius: 12,
+          border: '1px solid var(--ufs-line, #dce2d8)',
+          boxShadow: '0 10px 15px -3px rgba(0,0,0,.1), 0 4px 6px -4px rgba(0,0,0,.1)',
           zIndex: 300, overflow: 'hidden',
           ...(dropUp ? { bottom: '100%', marginBottom: 4 } : { top: '100%', marginTop: 4 }),
         }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '7px 10px', borderBottom: '1px solid var(--line, #e5e7eb)' }}>
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--ink-soft)" strokeWidth="2">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '8px 12px', borderBottom: '1px solid var(--ufs-line, #dce2d8)' }}>
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="var(--ufs-soft, #485244)" strokeWidth="2">
               <circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" />
             </svg>
             <input
               type="text"
               value={search}
               onChange={e => setSearch(e.target.value)}
-              placeholder="Search FRO…"
+              placeholder="Search FRO..."
               autoFocus
-              style={{ flex: 1, border: 'none', outline: 'none', fontSize: 12, fontFamily: 'inherit', background: 'transparent' }}
+              style={{
+                flex: 1, border: 'none', outline: 'none', fontSize: 12, lineHeight: '18px',
+                fontFamily: 'var(--ufs-font, inherit)', background: 'transparent',
+                color: 'var(--ufs-ink, #141912)',
+              }}
             />
           </div>
           <div style={{ maxHeight: 190, overflowY: 'auto', overscrollBehavior: 'contain' }}>
             <div
               onClick={() => { onChange(''); setOpen(false); }}
-              style={{ padding: '7px 11px', fontSize: 12, cursor: 'pointer', color: '#9ca3af', borderBottom: '1px solid var(--line, #e5e7eb)' }}
+              style={{ padding: '8px 12px', fontSize: 12, cursor: 'pointer', color: 'var(--ufs-soft, #485244)', borderBottom: '1px solid var(--ufs-line, #dce2d8)' }}
             >
               — Select an FRO —
             </div>
@@ -92,25 +106,28 @@ export default function FroSelect({ options = [], value, onChange, placeholder, 
                   key={w.id}
                   onClick={() => { onChange(w.id); setOpen(false); }}
                   style={{
-                    padding: '7px 11px', fontSize: 12.5, cursor: 'pointer',
+                    padding: '8px 12px', fontSize: 12, lineHeight: '18px', cursor: 'pointer',
                     display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6,
-                    background: active ? '#eff6ff' : 'transparent',
-                    color: active ? '#1d4ed8' : 'var(--ink)',
-                    fontWeight: active ? 700 : 500,
+                    background: active ? '#e9efe4' : 'transparent',
+                    color: active ? '#3e4f32' : 'var(--ufs-ink, #141912)',
+                    fontWeight: active ? 600 : 500,
                   }}
-                  onMouseEnter={e => { e.currentTarget.style.background = active ? '#eff6ff' : '#f3f4f6'; }}
-                  onMouseLeave={e => { e.currentTarget.style.background = active ? '#eff6ff' : 'transparent'; }}
+                  onMouseEnter={e => { e.currentTarget.style.background = active ? '#e9efe4' : '#f8faf7'; }}
+                  onMouseLeave={e => { e.currentTarget.style.background = active ? '#e9efe4' : 'transparent'; }}
                 >
                   <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{w.name}</span>
-                  {active && <Check size={12} strokeWidth={3} />}
+                  {active && <Check size={13} strokeWidth={3} />}
                 </div>
               );
             })}
             {filtered.length === 0 && (
-              <div style={{ padding: 10, fontSize: 11.5, color: 'var(--ink-soft)', textAlign: 'center' }}>No FROs match</div>
+              <div style={{ padding: 10, fontSize: 12, color: 'var(--ufs-soft, #485244)', textAlign: 'center' }}>No FROs match</div>
             )}
           </div>
-          <div style={{ padding: '5px 10px', borderTop: '1px solid var(--line, #e5e7eb)', fontSize: 10, color: 'var(--ink-soft)', textAlign: 'right' }}>
+          <div style={{
+            padding: '6px 12px', borderTop: '1px solid var(--ufs-line, #dce2d8)',
+            fontFamily: 'var(--ufs-mono, monospace)', fontSize: 10, color: 'var(--ufs-soft, #485244)', textAlign: 'right',
+          }}>
             {filtered.length} of {options.length}
           </div>
         </div>

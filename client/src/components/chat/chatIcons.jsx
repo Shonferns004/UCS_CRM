@@ -182,6 +182,27 @@ export const InboxIcon = (p) => (
   </Svg>
 )
 
+export const PinIcon = (p) => (
+  <Svg {...p}>
+    <path d="M12 17v5" />
+    <path d="M9 10.8V4h6v6.8l2.2 2.7a1 1 0 0 1-.78 1.63H7.58a1 1 0 0 1-.78-1.63Z" />
+  </Svg>
+)
+
+export const TuneIcon = (p) => (
+  <Svg {...p}>
+    <path d="M4 6h10" />
+    <path d="M18 6h2" />
+    <circle cx="16" cy="6" r="2" />
+    <path d="M4 12h2" />
+    <path d="M10 12h10" />
+    <circle cx="8" cy="12" r="2" />
+    <path d="M4 18h10" />
+    <path d="M18 18h2" />
+    <circle cx="16" cy="18" r="2" />
+  </Svg>
+)
+
 export const MegaphoneIcon = (p) => (
   <Svg {...p}>
     <path d="M3 10v4l4 1.5 9 3.5V5L7 8.5 3 10Z" />

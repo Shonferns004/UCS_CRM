@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import db from '../config/db.js';
 import {
   cancelBulkEmailCampaign,
   createBulkEmailCampaign,
@@ -46,6 +47,39 @@ import {
   normalizeSmtpPort,
   verifySenderLogin,
 } from '../services/bulkEmailSenderService.js';
+import { assignedSenderIdsFor, extractorOwnerScope, resolveSocialAccess } from '../utils/socialAccess.js';
+
+async function emailScope(req) {
+  const ids = await assignedSenderIdsFor(req.user);
+  if (ids === null) return { restricted: false, ids: null, idSet: null, emails: null };
+  let emails = new Set();
+  if (ids.length) {
+    try {
+      const { rows } = await db._pool.query(
+        'SELECT lower(email) AS email FROM bulk_email_senders WHERE id = ANY($1::bigint[])',
+        [ids],
+      );
+      emails = new Set(rows.map((r) => String(r.email || '').toLowerCase()).filter(Boolean));
+    } catch { /* ignore */ }
+  }
+  return { restricted: true, ids, idSet: new Set(ids.map(Number)), emails };
+}
+
+function logBelongsToScope(log, scope) {
+  if (!scope.restricted) return true;
+  if (!log) return false;
+  const id = Number(log.sender_id);
+  if (Number.isInteger(id) && id > 0) return scope.idSet.has(id);
+  const email = String(log.sender_email || '').toLowerCase().trim();
+  return Boolean(email && scope.emails?.has(email));
+}
+
+async function rejectRestrictedManager(req, res) {
+  const access = await resolveSocialAccess(req.user);
+  if (!access.restricted) return false;
+  res.status(403).json({ message: 'Only the Digital Head can manage email senders and templates.' });
+  return true;
+}
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const EMAIL_ASSET_DIR = path.resolve(__dirname, '../../uploads/email-assets');
@@ -73,8 +107,9 @@ function publicBaseUrl(req) {
 
 export async function listRecipients(req, res) {
   try {
-    const { source = 'donors', search = '', limit, folderId = '' } = req.query;
-    const data = await listBulkEmailRecipients({ source, search, limit, folderId });
+    const { source = 'donors', search = '', limit, folderId = '', subcategory = '' } = req.query;
+    const ownerUserId = await extractorOwnerScope(req.user);
+    const data = await listBulkEmailRecipients({ source, search, limit, folderId, subcategory, ownerUserId });
     return res.json(data);
   } catch (error) {
     return res.status(400).json({ message: error.message });
@@ -83,6 +118,20 @@ export async function listRecipients(req, res) {
 
 export async function listEmailInsights(req, res) {
   try {
+    const scope = await emailScope(req);
+    if (scope.restricted) {
+      if (!scope.ids.length) {
+        return res.json({ accepted: 0, sent: 0, delivered: 0, read: 0, failed: 0, total: 0 });
+      }
+      const requested = req.query?.senderId !== undefined && req.query?.senderId !== ''
+        ? Number(req.query.senderId)
+        : null;
+      if (requested !== null && !scope.idSet.has(requested)) {
+        return res.status(403).json({ message: 'This email sender is not assigned to you.' });
+      }
+      const insights = await getBulkEmailInsights({ senderIds: requested ? [requested] : scope.ids });
+      return res.json(insights);
+    }
     const insights = await getBulkEmailInsights({ senderId: req.query?.senderId });
     return res.json(insights);
   } catch (error) {
@@ -110,6 +159,14 @@ export async function send(req, res) {
   try {
     const { subject, text, html, source, sender_id } = req.body || {};
     let { recipients } = req.body || {};
+    const scope = await emailScope(req);
+    if (scope.restricted) {
+      const senderNum = Number(sender_id);
+      if (!sender_id || !Number.isInteger(senderNum) || !scope.idSet.has(senderNum)) {
+        return res.status(403).json({ message: 'Select an email sender assigned to you before sending.' });
+      }
+    }
+    const ownerUserId = await extractorOwnerScope(req.user);
     if (typeof recipients === 'string') {
       try {
         recipients = JSON.parse(recipients);
@@ -131,6 +188,7 @@ const campaign = await createBulkEmailCampaign({
   attachments,
   createdBy,
   senderId: sender_id,
+  ownerUserId,
 });
 
     // Send in the background and reply immediately. A 300-400 recipient
@@ -154,6 +212,10 @@ export async function resumeCampaign(req, res) {
   try {
     const log = await getBulkEmailLog(req.params.id);
     if (!log) return res.status(404).json({ message: 'Log not found' });
+    const scope = await emailScope(req);
+    if (!logBelongsToScope(log, scope)) {
+      return res.status(403).json({ message: 'This campaign is not from an email sender assigned to you.' });
+    }
     if (log.status === 'processing') {
       return res.status(409).json({ message: 'This campaign is already sending.' });
     }
@@ -167,6 +229,14 @@ export async function resumeCampaign(req, res) {
 
 export async function cancelCampaign(req, res) {
   try {
+    const scope = await emailScope(req);
+    if (scope.restricted) {
+      const existing = await getBulkEmailLog(req.params.id);
+      if (!existing) return res.status(404).json({ message: 'Log not found' });
+      if (!logBelongsToScope(existing, scope)) {
+        return res.status(403).json({ message: 'This campaign is not from an email sender assigned to you.' });
+      }
+    }
     const cancelled = await cancelBulkEmailCampaign(req.params.id);
     if (!cancelled) return res.status(404).json({ message: 'No active campaign to cancel' });
     return res.json({ message: 'Campaign cancelled' });
@@ -178,7 +248,16 @@ export async function cancelCampaign(req, res) {
 export async function listLogs(req, res) {
   try {
     const { page, limit } = req.query;
-    const data = await listBulkEmailLogs({ page, limit });
+    const scope = await emailScope(req);
+    if (scope.restricted && !scope.ids.length) {
+      return res.json({ logs: [], total: 0, page: Number(page) || 1, limit: Number(limit) || 20 });
+    }
+    const data = await listBulkEmailLogs({
+      page,
+      limit,
+      senderIds: scope.restricted ? scope.ids : undefined,
+      senderEmails: scope.restricted ? [...(scope.emails || [])] : undefined,
+    });
     return res.json(data);
   } catch (error) {
     return res.status(500).json({ message: error.message });
@@ -189,6 +268,10 @@ export async function getLog(req, res) {
   try {
     const log = await getBulkEmailLog(req.params.id);
     if (!log) return res.status(404).json({ message: 'Log not found' });
+    const scope = await emailScope(req);
+    if (!logBelongsToScope(log, scope)) {
+      return res.status(403).json({ message: 'This campaign is not from an email sender assigned to you.' });
+    }
     return res.json(log);
   } catch (error) {
     return res.status(500).json({ message: error.message });
@@ -206,6 +289,7 @@ export async function listTemplates(req, res) {
 
 export async function createTemplate(req, res) {
   try {
+    if (await rejectRestrictedManager(req, res)) return;
     const { name, subject, body: rawBody, design: rawDesign } = req.body || {};
     if (!String(name || '').trim()) return res.status(400).json({ message: 'Template name is required' });
     if (!String(subject || '').trim()) return res.status(400).json({ message: 'Template subject is required' });
@@ -241,6 +325,7 @@ const template = await createBulkEmailTemplate({
 
 export async function updateTemplate(req, res) {
   try {
+    if (await rejectRestrictedManager(req, res)) return;
     const { name, subject, body: rawBody, design: rawDesign } = req.body || {};
     if (!String(name || '').trim()) return res.status(400).json({ message: 'Template name is required' });
     if (!String(subject || '').trim()) return res.status(400).json({ message: 'Template subject is required' });
@@ -300,8 +385,13 @@ export async function previewTemplate(req, res) {
       name: req.body?.name ?? req.body?.sample?.name ?? '',
       email: req.body?.email ?? req.body?.sample?.email ?? '',
     };
+    let previewHtml = applyPersonalization(html, data, { html: true });
+    try {
+      const { inlineLocalEmailAssetsForPreview } = await import('../services/emailImageAssets.js');
+      previewHtml = await inlineLocalEmailAssetsForPreview(previewHtml);
+    } catch { /* preview still renders without inlined assets */ }
     return res.json({
-      html: applyPersonalization(html, data, { html: true }),
+      html: previewHtml,
       text: applyPersonalization(text, data),
     });
   } catch (error) {
@@ -311,6 +401,7 @@ export async function previewTemplate(req, res) {
 
 export async function uploadAsset(req, res) {
   try {
+    if (await rejectRestrictedManager(req, res)) return;
     if (!req.file) return res.status(400).json({ message: 'No file uploaded' });
     if (!EMAIL_IMAGE_TYPES.has(req.file.mimetype)) {
       return res.status(400).json({ message: 'Only PNG, JPG, WEBP or GIF images are allowed' });
@@ -320,9 +411,18 @@ export async function uploadAsset(req, res) {
     await fs.promises.mkdir(EMAIL_ASSET_DIR, { recursive: true });
     await fs.promises.writeFile(path.join(EMAIL_ASSET_DIR, fileName), req.file.buffer);
     const relativePath = `/uploads/email-assets/${fileName}`;
+    const base = publicBaseUrl(req);
+    // A localhost/LAN image URL is unreachable for recipients on other
+    // networks. For local installs return a self-contained data URL instead:
+    // the builder preview works everywhere and outgoing mail converts it to an
+    // inline CID attachment. A configured public origin still gets a normal URL.
+    const isPrivateOrigin = /^https?:\/\/(localhost|127\.|0\.0\.0\.0|\[::1\]|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/i.test(base);
+    const mime = /^image\/jpe?g$/i.test(req.file.mimetype) ? 'image/jpeg' : req.file.mimetype;
+    const dataUrl = `data:${mime};base64,${req.file.buffer.toString('base64')}`;
     return res.status(201).json({
       path: relativePath,
-      url: `${publicBaseUrl(req)}${relativePath}`,
+      url: isPrivateOrigin ? dataUrl : `${base}${relativePath}`,
+      relativeUrl: relativePath,
       name: req.file.originalname,
       type: req.file.mimetype,
       size: req.file.size,
@@ -436,6 +536,7 @@ export async function getTemplateAttachment(req, res) {
 
 export async function deleteTemplate(req, res) {
   try {
+    if (await rejectRestrictedManager(req, res)) return;
     const removed = await deleteBulkEmailTemplate(req.params.id);
     if (!removed) return res.status(404).json({ message: 'Template not found' });
     return res.json({ message: 'Template deleted' });
@@ -455,9 +556,12 @@ export async function pollReplies(req, res) {
 
 export async function listReplies(req, res) {
   try {
+    const scope = await emailScope(req);
+    if (scope.restricted && !scope.ids.length) return res.json([]);
     const replies = await listBulkEmailReplies({
       search: req.query.search,
       limit: req.query.limit,
+      senderIds: scope.restricted ? scope.ids : undefined,
     });
     return res.json(replies);
   } catch (error) {
@@ -472,8 +576,10 @@ export async function listReplies(req, res) {
 
 export async function listSenders(req, res) {
   try {
+    const scope = await emailScope(req);
     const senders = await listPublicSenders();
-    return res.json({ senders });
+    if (!scope.restricted) return res.json({ senders });
+    return res.json({ senders: (senders || []).filter((s) => scope.idSet.has(Number(s.id))) });
   } catch (error) {
     return res.status(500).json({ message: error.message });
   }
@@ -481,6 +587,7 @@ export async function listSenders(req, res) {
 
 export async function createSender(req, res) {
   try {
+    if (await rejectRestrictedManager(req, res)) return;
     const { display_name, email, app_password, smtp_host, smtp_port, company_id } = req.body || {};
     const normalizedEmail = normalizeSenderEmail(email);
     if (!normalizedEmail) return res.status(400).json({ message: 'Email address is required' });
@@ -520,6 +627,7 @@ export async function createSender(req, res) {
 
 export async function updateSender(req, res) {
   try {
+    if (await rejectRestrictedManager(req, res)) return;
     const { display_name, email, app_password, smtp_host, smtp_port, is_active, company_id } = req.body || {};
     if (email !== undefined && !isValidSenderEmail(email)) {
       return res.status(400).json({ message: 'Enter a valid email address' });
@@ -559,6 +667,7 @@ export async function updateSender(req, res) {
 
 export async function deleteSender(req, res) {
   try {
+    if (await rejectRestrictedManager(req, res)) return;
     const removed = await deleteSenderRecord(req.params.id);
     if (!removed) return res.status(404).json({ message: 'Sender not found' });
     return res.json({ message: 'Sender deleted' });
@@ -569,6 +678,7 @@ export async function deleteSender(req, res) {
 
 export async function testSender(req, res) {
   try {
+    if (await rejectRestrictedManager(req, res)) return;
     const sender = await getSenderById(req.params.id);
     if (!sender) return res.status(404).json({ message: 'Sender not found' });
     // Always 200 with an ok flag: a failed login is a result, not a bad request.

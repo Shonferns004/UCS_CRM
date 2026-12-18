@@ -1,11 +1,23 @@
 import { listAccounts, getAccountById, createAccount, updateAccount, deleteAccount } from '../models/whatsappAccountModel.js';
 import { createTemplateForAccount, listTemplatesForAccountAll, deleteTemplateForAccount, uploadTemplateHeaderMedia } from '../services/templateSyncService.js';
 import { testConnection } from '../services/whatsappService.js';
+import { assignedWhatsAppIdsFor, resolveSocialAccess } from '../utils/socialAccess.js';
+
+function sanitizeAccount(account, access) {
+  if (!account) return account;
+  if (!access?.restricted) return account;
+  const { access_token, ...safe } = account;
+  return { ...safe, has_token: Boolean(access_token) };
+}
 
 export async function list(req, res) {
   try {
+    const access = await resolveSocialAccess(req.user);
     const accounts = await listAccounts();
-    return res.json(accounts);
+    if (!access.restricted) return res.json(accounts);
+    const assigned = new Set(await assignedWhatsAppIdsFor(req.user));
+    const visible = (accounts || []).filter((acc) => assigned.has(String(acc.id)));
+    return res.json(visible.map((acc) => sanitizeAccount(acc, access)));
   } catch (error) {
     return res.status(500).json({ message: error.message });
   }
@@ -13,9 +25,16 @@ export async function list(req, res) {
 
 export async function getById(req, res) {
   try {
+    const access = await resolveSocialAccess(req.user);
     const account = await getAccountById(req.params.accountId);
     if (!account) return res.status(404).json({ message: 'Account not found' });
-    return res.json(account);
+    if (access.restricted) {
+      const assigned = new Set(await assignedWhatsAppIdsFor(req.user));
+      if (!assigned.has(String(account.id))) {
+        return res.status(403).json({ message: 'This WhatsApp account is not assigned to you.' });
+      }
+    }
+    return res.json(sanitizeAccount(account, access));
   } catch (error) {
     return res.status(500).json({ message: error.message });
   }

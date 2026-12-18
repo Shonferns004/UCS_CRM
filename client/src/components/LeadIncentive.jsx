@@ -192,47 +192,33 @@ const initialsOf = (name) => String(name || 'F')
 function Avatar({ url, name, size = 28 }) {
   const [err, setErr] = useState(false)
   useEffect(() => { setErr(false) }, [url])
-  const box = {
-    width: size, height: size, borderRadius: '50%', flexShrink: 0,
-    border: '1.5px solid #EAF1FB', background: '#EAF1FB',
-  }
+  const box = { width: size, height: size, fontSize: Math.max(10, size * 0.38) }
   if (url && !err) {
     return (
       <img src={url} alt={name} onError={() => setErr(true)}
-        style={{ ...box, objectFit: 'cover', display: 'block' }} />
+        className="li-avatar" style={box} />
     )
   }
   return (
-    <div style={{ ...box, color: '#4473B8', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: size * 0.42, fontWeight: 700 }}>
+    <span className="li-avatar" style={box}>
       {initialsOf(name)}
-    </div>
+    </span>
   )
 }
 
 // ─── Status pill ──────────────────────────────────────────
 function StatusPill({ status }) {
   const m = STATUS_META[status] || STATUS_META.not_started
-  return (
-    <span style={{
-      display: 'inline-flex', alignItems: 'center', gap: 6, padding: '3px 10px',
-      borderRadius: 999, background: m.bg, color: m.color, fontSize: 11, fontWeight: 600, whiteSpace: 'nowrap',
-    }}>
-      <span style={{ width: 6, height: 6, borderRadius: '50%', background: m.color, display: 'inline-block' }} />
-      {m.label}
-    </span>
-  )
+  const cls = status === 'running' ? 'is-running' : status === 'ended' ? 'is-ended' : 'is-not_started'
+  return <span className={`li-status ${cls}`}>{m.label}</span>
 }
 
 // ─── Tier badge (numbered milestone) ──────────────────────
 function TierBadge({ tierKey, orderIndex, label, size = 11 }) {
-  const m = tierMeta(tierKey, orderIndex)
   const n = tierNumber(tierKey, orderIndex)
   return (
-    <span style={{
-      display: 'inline-flex', alignItems: 'center', gap: 4, padding: '2px 7px', borderRadius: 999,
-      background: m.bg, color: m.color, fontSize: size, fontWeight: 700, whiteSpace: 'nowrap',
-    }}>
-      <span style={{ fontWeight: 800 }}>#{n}</span>{label || `Tier ${n}`}
+    <span className="li-tier-badge" style={{ fontSize: size }}>
+      <span>#{n}</span>{label || `Tier ${n}`}
     </span>
   )
 }
@@ -245,33 +231,32 @@ function TierLeadersStrip({ tiers, leaders, isFinal, onSelectFro }) {
   const leaderByKey = {}
   for (const l of leaders || []) leaderByKey[l.tier_key] = l
   return (
-    <div style={{ padding: '6px 12px 8px', display: 'flex', flexDirection: 'column', gap: 4 }}>
+    <div className="li-tier-leaders">
       {tiers.map(t => {
         const info = leaderByKey[t.tier_key]
         const leader = info?.leader || null
         return (
-          <div key={t.tier_key} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <div key={t.tier_key} className="li-tier-leader-row">
             <TierBadge tierKey={t.tier_key} orderIndex={t.order_index} label={t.label} />
-            <span style={{ fontSize: 11, color: C.muted, whiteSpace: 'nowrap' }}>
-              ₹{fmt(t.target_amount)} → <b style={{ color: C.dark }}>₹{fmt(t.prize_amount)}</b>
+            <span className="li-tier-leader-meta">
+              ₹{fmt(t.target_amount)} → <b>₹{fmt(t.prize_amount)}</b>
             </span>
-            <span style={{ flex: 1, minWidth: 0 }} />
+            <span className="li-spacer" />
             {leader ? (
-              <button type="button" onClick={() => onSelectFro && onSelectFro(leader.fro_id)}
-                title={isFinal ? `${leader.fro_name} won ${t.label}` : `${leader.fro_name} is leading ${t.label}`}
-                style={{ display: 'inline-flex', alignItems: 'center', gap: 5, border: 'none', background: 'none', cursor: 'pointer', fontFamily: 'inherit', maxWidth: '52%', padding: 0 }}>
-                <span style={{ fontSize: 12, fontWeight: isFinal ? 700 : 600, color: isFinal ? '#168A4E' : C.dark, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              <button type="button" className="li-tier-leader-btn" onClick={() => onSelectFro && onSelectFro(leader.fro_id)}
+                title={isFinal ? `${leader.fro_name} won ${t.label}` : `${leader.fro_name} is leading ${t.label}`}>
+                <span className={`li-tier-leader-name${isFinal ? ' is-final' : ''}`}>
                   {leader.fro_name}{isFinal ? ' 🏆' : ''}
                 </span>
-                <span style={{ fontSize: 11, color: C.muted, whiteSpace: 'nowrap' }}>₹{fmt(leader.amount)}</span>
+                <span className="li-tier-leader-amt">₹{fmt(leader.amount)}</span>
               </button>
             ) : (
-              <span style={{ fontSize: 11, color: '#B9C8DC', whiteSpace: 'nowrap' }}>no one yet</span>
+              <span className="li-tier-leader-none">no one yet</span>
             )}
           </div>
         )
       })}
-      <div style={{ fontSize: 10, color: isFinal ? '#168A4E' : C.muted, marginTop: 1 }}>
+      <div className={`li-tier-leaders-foot${isFinal ? ' is-final' : ''}`}>
         {isFinal ? '🏆 Final results — window closed' : '⏳ Live — race runs till the window ends'}
       </div>
     </div>
@@ -301,7 +286,7 @@ function StartCountdown({ startedAt, onDone }) {
   const mm = String(Math.floor(remaining / 60)).padStart(2, '0')
   const ss = String(remaining % 60).padStart(2, '0')
   return (
-    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '3px 9px', borderRadius: 999, background: '#FFF7E8', color: '#B7791F', fontSize: 11, fontWeight: 700, fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+    <span className="li-countdown">
       <Clock size={11} weight="fill" /> {mm}:{ss}
     </span>
   )
@@ -310,8 +295,8 @@ function StartCountdown({ startedAt, onDone }) {
 // ─── Compact horizontal progress bar ──────────────────────
 function MiniBar({ pct, color }) {
   return (
-    <div style={{ height: 8, borderRadius: 999, background: '#EDF2F7', overflow: 'hidden' }}>
-      <div style={{ width: `${Math.max(0, Math.min(100, pct || 0))}%`, height: '100%', borderRadius: 999, background: color || C.primary, transition: 'width .3s ease' }} />
+    <div className="li-minibar">
+      <div style={{ width: `${Math.max(0, Math.min(100, pct || 0))}%`, background: color || 'var(--inc-primary)' }} />
     </div>
   )
 }
@@ -345,34 +330,21 @@ const RANK_META = [
 // ─── Leaderboard member row (top 3) ───────────────────────
 function MemberRow({ f, i, r, onSelect }) {
   const pct = r.winOn > 0 ? Math.min(100, Math.round(((Number(f.total_amount) || 0) / r.winOn) * 100)) : 0
-  const rank = RANK_META[i] || RANK_META[2]
   return (
     <button type="button"
+      className="li-member-row"
       onClick={() => onSelect && onSelect(f.fro_id)}
-      title={f.is_winner ? `${f.fro_name} — winner` : `View ${f.fro_name}'s leads`}
-      style={{
-        display: 'flex', alignItems: 'center', gap: 8, width: '100%', padding: '7px 12px',
-        border: 'none', background: 'none', cursor: 'pointer', textAlign: 'left', fontFamily: 'inherit',
-        transition: 'background .15s ease',
-      }}>
-      <span style={{
-        width: 18, height: 18, borderRadius: '50%', background: rank.bg, color: rank.color,
-        display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontSize: 10, fontWeight: 700, flexShrink: 0,
-      }}>{i + 1}</span>
+      title={f.is_winner ? `${f.fro_name} — winner` : `View ${f.fro_name}'s leads`}>
+      <span className={`li-member-rank is-${i}`}>{i + 1}</span>
       <Avatar url={f.photo_url} name={f.fro_name} size={28} />
-      <span style={{
-        flex: '1 1 0', minWidth: 0, fontSize: 12.5, fontWeight: f.is_winner ? 700 : 600,
-        color: f.is_winner ? '#168A4E' : C.dark, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-      }}>
+      <span className={`li-member-name${f.is_winner ? ' is-winner' : ''}`}>
         {f.fro_name}{f.is_winner ? ' 🏆' : ''}
       </span>
-      <span style={{ flex: '0 1 auto', fontSize: 11, color: C.muted, whiteSpace: 'nowrap' }}>
-        ₹{fmt(f.total_amount)} <span style={{ color: '#B9C8DC' }}>/ ₹{fmt(r.winOn)}</span>
+      <span className="li-member-amount">
+        ₹{fmt(f.total_amount)} <span>/ ₹{fmt(r.winOn)}</span>
       </span>
-      <div style={{ flex: '0 1 58px', minWidth: 40 }}>
-        <MiniBar pct={pct} />
-      </div>
-      <span style={{ flexShrink: 0, width: 34, textAlign: 'right', fontSize: 11, fontWeight: 600, color: C.dark }}>{pct}%</span>
+      <div className="li-member-bar"><MiniBar pct={pct} /></div>
+      <span className="li-member-pct">{pct}%</span>
     </button>
   )
 }
@@ -381,16 +353,12 @@ function MemberRow({ f, i, r, onSelect }) {
 function LeaderboardEmpty({ status }) {
   const isNs = status === 'not_started'
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', textAlign: 'center', padding: '30px 16px' }}>
-      <span style={{ width: 36, height: 36, borderRadius: '50%', background: C.nsBg, color: C.ns, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-        <Users size={18} />
-      </span>
-      <div style={{ fontSize: 12.5, fontWeight: 600, color: C.dark, marginTop: 8 }}>
+    <div className="li-lb-empty">
+      <span className="li-lb-empty-ico"><Users size={18} /></span>
+      <div className="li-lb-empty-title">
         {isNs ? 'Leaderboard will be visible once the range starts' : 'No verified collections yet'}
       </div>
-      <div style={{ fontSize: 11.5, color: C.muted, marginTop: 4, lineHeight: 1.5 }}>
-        Be the first to make verified collections!
-      </div>
+      <div className="li-lb-empty-sub">Be the first to make verified collections!</div>
     </div>
   )
 }
@@ -398,30 +366,28 @@ function LeaderboardEmpty({ status }) {
 // ─── Right panel: per-range compact leaderboard card ──────
 function RangeCard({ r, onViewAll, onSelectFro }) {
   return (
-    <div style={{ border: `1px solid ${C.line}`, borderRadius: 12, background: '#fff', overflow: 'hidden' }}>
-      <div style={{ padding: '10px 12px', borderBottom: '1px solid #F2F6FB' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <span style={{ flex: 1, minWidth: 0, fontSize: 13, fontWeight: 600, color: C.dark, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-            {r.slab_label}
-          </span>
+    <div className="li-live-card">
+      <div className="li-live-card-head">
+        <div className="li-live-card-top">
+          <span className="li-live-card-title">{r.slab_label}</span>
           {r.tierMode && (
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '2px 8px', borderRadius: 999, background: r.tiersFinal ? C.greenBg : '#EEF2F6', color: r.tiersFinal ? C.green : C.muted, fontSize: 10, fontWeight: 700, whiteSpace: 'nowrap' }}>
+            <span className={`li-live-tag${r.tiersFinal ? ' is-final' : ''}`}>
               {r.tiersFinal ? 'FINAL' : 'PROVISIONAL'}
             </span>
           )}
           <StatusPill status={r.status} />
         </div>
         {r.tierMode ? (
-          <div style={{ marginTop: 6, fontSize: 11.5, color: C.muted }}>
+          <div className="li-live-card-meta">
             {r.tiers.length} milestone {r.tiers.length === 1 ? 'tier' : 'tiers'}
-            <span style={{ margin: '0 5px', color: '#B9C8DC' }}>|</span>
+            <span>|</span>
             Race continues till window ends — highest collection wins each tier
           </div>
         ) : (
-          <div style={{ marginTop: 6, fontSize: 11.5, color: C.muted }}>
-            Win On <b style={{ color: C.dark, fontWeight: 600 }}>₹{fmt(r.winOn)}</b>
-            <span style={{ margin: '0 5px', color: '#B9C8DC' }}>|</span>
-            Prize <b style={{ color: C.dark, fontWeight: 600 }}>₹{fmt(r.prize)}</b>
+          <div className="li-live-card-meta">
+            Win On <b>₹{fmt(r.winOn)}</b>
+            <span>|</span>
+            Prize <b>₹{fmt(r.prize)}</b>
           </div>
         )}
       </div>
@@ -430,9 +396,8 @@ function RangeCard({ r, onViewAll, onSelectFro }) {
         <>
           <TierLeadersStrip tiers={r.tiers} leaders={r.tierLeaders} isFinal={r.tiersFinal} onSelectFro={onSelectFro} />
           {r.totalCount > 0 && (
-            <div style={{ padding: '4px 12px 10px', textAlign: 'right', borderTop: '1px solid #F2F6FB' }}>
-              <button type="button" onClick={() => onViewAll && onViewAll(r)}
-                style={{ display: 'inline-flex', alignItems: 'center', gap: 4, border: 'none', background: 'none', padding: 0, color: C.primary, fontSize: 11.5, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' }}>
+            <div className="li-live-card-foot">
+              <button type="button" className="li-link-btn" onClick={() => onViewAll && onViewAll(r)}>
                 View All ({r.totalCount}) <CaretRight size={12} weight="bold" />
               </button>
             </div>
@@ -440,13 +405,12 @@ function RangeCard({ r, onViewAll, onSelectFro }) {
         </>
       ) : r.top3.length > 0 ? (
         <>
-          <div style={{ padding: '6px 0' }}>
+          <div className="li-member-list">
             {r.top3.map((f, i) => <MemberRow key={`${r.slab_id}-${f.fro_id}`} f={f} i={i} r={r} onSelect={onSelectFro} />)}
           </div>
           {r.totalCount > 3 && (
-            <div style={{ padding: '4px 12px 10px', textAlign: 'right' }}>
-              <button type="button" onClick={() => onViewAll && onViewAll(r)}
-                style={{ display: 'inline-flex', alignItems: 'center', gap: 4, border: 'none', background: 'none', padding: 0, color: C.primary, fontSize: 11.5, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' }}>
+            <div className="li-live-card-foot">
+              <button type="button" className="li-link-btn" onClick={() => onViewAll && onViewAll(r)}>
                 View All ({r.totalCount}) <CaretRight size={12} weight="bold" />
               </button>
             </div>
@@ -461,199 +425,159 @@ function RangeCard({ r, onViewAll, onSelectFro }) {
 
 // ─── Left panel: Incentive Ranges ─────────────────────────
 function IncentiveRangesPanel({ ranges, loading, slabFros, onConfigure, onTargetSlabs, onCountdownDone, onStopAll, onStopRange, stopping, stopMsg }) {
-  // Fixed label widths (longest min/max across rows) so every row's arrow
-  // starts and ends at the same distance — nothing looks crooked.
-  const arrowW = useMemo(() => {
-    let minW = 0
-    let maxW = 0
-    for (const r of ranges || []) {
-      minW = Math.max(minW, (`₹${fmt(r.slab.min_amount)}`).length)
-      maxW = Math.max(maxW, (`₹${fmt(r.slab.max_amount)}`).length)
-    }
-    return { minW, maxW }
-  }, [ranges])
   const [viewFros, setViewFros] = useState(null)
   const hasRunning = (ranges || []).some(r => r.status === 'running' && !r.stopped)
+  const maxTiers = (ranges || []).reduce((m, r) => Math.max(m, (r.tiers || []).length), 0)
+  const sub = `${ranges.length} collection bracket${ranges.length === 1 ? '' : 's'}${maxTiers
+    ? ` · ${maxTiers} reward tier${maxTiers === 1 ? '' : 's'} per range`
+    : ' · Win On + prize per range'}`
   return (
-    <div className="li-panel">
-      <div className="li-panel-head" style={{ padding: '10px 14px', borderBottom: '1px solid #EEF2F8', display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-        <span style={{ width: 30, height: 30, borderRadius: 9, background: '#E8F3FF', color: C.primary, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-          <Stack size={16} />
-        </span>
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ fontSize: 15, fontWeight: 700, color: C.dark, lineHeight: 1.2 }}>Incentive Ranges</div>
+    <section className="li-panel">
+      <div className="li-panel-head">
+        <span className="li-head-ico is-sky"><Stack size={18} /></span>
+        <div className="li-head-copy">
+          <h2>Incentive Ranges</h2>
+          <p>{sub}</p>
         </div>
         {(hasRunning || stopping) && (
-          <button type="button" onClick={onStopAll} disabled={stopping}
-            title="End today's race now and announce the winners"
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 7, height: 30, padding: '0 12px', borderRadius: 8, border: 'none', background: stopping ? '#F4B8B8' : '#D92D20', color: '#fff', fontSize: 12, fontWeight: 700, cursor: stopping ? 'default' : 'pointer', fontFamily: 'inherit', whiteSpace: 'nowrap' }}>
+          <button type="button" className="li-btn-stop" onClick={onStopAll} disabled={stopping}
+            title="End today's race now and announce the winners">
             {stopping
-              ? <span className="li-spin" style={{ display: 'inline-flex' }}><ArrowsClockwise size={14} /></span>
+              ? <span className="li-spin"><ArrowsClockwise size={14} /></span>
               : <StopCircle size={14} weight="fill" />}
             {stopping ? 'Stopping…' : 'Stop & Announce'}
           </button>
         )}
-        <button type="button" onClick={onTargetSlabs}
-          style={{ display: 'inline-flex', alignItems: 'center', gap: 7, height: 30, padding: '0 12px', borderRadius: 8, border: `1px solid ${C.line}`, background: '#fff', color: C.dark, fontSize: 12, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit', whiteSpace: 'nowrap' }}>
-          <FileText size={14} /> Target Slabs
+        <button type="button" className="li-btn-outline" onClick={onTargetSlabs}>
+          <FileText size={15} /> <span>Target Slabs</span>
         </button>
       </div>
 
       {stopMsg && (
-        <div style={{ padding: '9px 14px', fontSize: 12.5, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 8, background: stopMsg.type === 'err' ? '#FEF2F2' : C.greenBg, color: stopMsg.type === 'err' ? '#D92D20' : '#0F7A3D', borderBottom: '1px solid #EEF2F8' }}>
+        <div className={`li-stop-msg${stopMsg.type === 'err' ? ' is-err' : ''}`}>
           <span>{stopMsg.type === 'err' ? '⚠' : '✓'}</span>
-          <span style={{ flex: 1 }}>{stopMsg.text}</span>
+          <span>{stopMsg.text}</span>
         </div>
       )}
 
       {loading ? (
-        <div style={{ padding: '10px 16px 14px' }}>
+        <div className="li-ranges-loading">
           {[0, 1, 2, 3, 4].map(i => (
-            <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '12px 2px', borderBottom: '1px solid #F2F6FB' }}>
-              <div className="li-shimmer" style={{ width: 24, height: 12, flexShrink: 0 }} />
-              <div className="li-shimmer" style={{ flex: 1, height: 12 }} />
-              <div className="li-shimmer" style={{ width: 92, height: 20, borderRadius: 999, flexShrink: 0 }} />
-              <div className="li-shimmer" style={{ width: 72, height: 26, borderRadius: 999, flexShrink: 0 }} />
-              <div className="li-shimmer" style={{ width: 76, height: 28, borderRadius: 8, flexShrink: 0 }} />
-            </div>
+            <div key={i} className="li-shimmer" style={{ height: 118, borderRadius: 12 }} />
           ))}
         </div>
       ) : ranges.length === 0 ? (
-        <div style={{ padding: '58px 20px', textAlign: 'center' }}>
-          <div style={{ width: 44, height: 44, margin: '0 auto 12px', borderRadius: '50%', background: C.nsBg, color: C.ns, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-            <Stack size={22} />
-          </div>
-          <div style={{ fontSize: 14, fontWeight: 600, color: C.dark }}>No incentive ranges yet</div>
-          <div style={{ fontSize: 12.5, color: C.muted, marginTop: 4, lineHeight: 1.5 }}>Create your first incentive range to start tracking collections.</div>
-          <button type="button" onClick={onTargetSlabs}
-            style={{ marginTop: 16, display: 'inline-flex', alignItems: 'center', gap: 7, height: 34, padding: '0 14px', borderRadius: 9, border: `1px solid ${C.line}`, background: '#fff', color: C.dark, fontSize: 12.5, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' }}>
-            <FileText size={15} /> Target Slabs
+        <div className="li-empty-state">
+          <span className="li-empty-ico"><Stack size={22} /></span>
+          <div className="li-empty-title">No incentive ranges yet</div>
+          <div className="li-empty-sub">Create your first incentive range to start tracking collections.</div>
+          <button type="button" className="li-btn-outline" onClick={onTargetSlabs}>
+            <FileText size={15} /> <span>Target Slabs</span>
           </button>
         </div>
       ) : (
-        <div className="li-table-scroll">
-          <table className="li-table li-ranges-table">
-            <colgroup>
-              <col style={{ width: 34 }} />
-              <col />
-              <col style={{ width: 70 }} />
-              <col style={{ width: 110 }} />
-              <col style={{ width: 120 }} />
-              <col style={{ width: 100 }} />
-            </colgroup>
-            <thead>
-              <tr>
-                <th style={{ textAlign: 'left' }}>#</th>
-                <th style={{ textAlign: 'left' }}>Range (₹)</th>
-                <th style={{ textAlign: 'center' }}>Starts In</th>
-                <th style={{ textAlign: 'center' }}>Status</th>
-                <th style={{ textAlign: 'left' }}>FROs</th>
-                <th style={{ textAlign: 'center' }}>Action</th>
-              </tr>
-            </thead>
-            <tbody>
-              {ranges.map(r => {
-                const rangeFros = (slabFros || {})[r.slab_id] || []
-                return (
-                  <tr key={r.slab_id}>
-                    <td style={{ color: C.muted, fontWeight: 600 }}>{r.idx}</td>
-                    <td style={{ minWidth: 0 }}>
-                      <RangeArrow min={r.slab.min_amount} max={r.slab.max_amount} minW={arrowW.minW} maxW={arrowW.maxW} />
-                      {r.tierMode && (
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 4, marginTop: 4, flexWrap: 'wrap' }}>
-                          {r.tiers.map(t => (
-                            <TierBadge key={t.tier_key} tierKey={t.tier_key} orderIndex={t.order_index} label={`${t.label} ₹${fmt(t.target_amount)}`} size={10} />
-                          ))}
-                        </div>
-                      )}
-                    </td>
-                    <td style={{ textAlign: 'center' }}>
-                      {r.starts_in
-                        ? <StartCountdown startedAt={r.starts_in} onDone={onCountdownDone} />
-                        : <span style={{ fontSize: 11.5, color: C.muted }}>—</span>}
-                    </td>
-                    <td style={{ textAlign: 'center' }}><StatusPill status={r.status} /></td>
-                    <td>
-                      <FroStack fros={rangeFros} onViewAll={() => setViewFros({ label: r.slab_label, fros: rangeFros })} />
-                    </td>
-                    <td style={{ textAlign: 'center' }}>
-                      {r.status === 'running' && !r.stopped ? (
-                        <button type="button" className="li-configure" disabled={stopping}
-                          title="End this range now and announce its winner"
-                          onClick={() => onStopRange && onStopRange(r.slab)}
-                          style={{ color: '#D92D20', borderColor: '#F6C8C8', background: '#FEF6F6' }}>
-                          <StopCircle size={12} weight="fill" /> Stop
-                        </button>
-                      ) : (
-                        <button type="button" className="li-configure" onClick={() => onConfigure(r.slab)}>
-                          <Play size={12} weight="fill" /> Start
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
+        <div className="li-ranges-body">
+          {ranges.map(r => {
+            const rangeFros = (slabFros || {})[r.slab_id] || []
+            const tiers = r.tierMode ? (r.tiers || []) : []
+            return (
+              <article key={r.slab_id} className="li-range-card">
+                <div className="li-range-top">
+                  <div className="li-range-left">
+                    <span className="li-range-idx">{pad2(r.idx)}</span>
+                    <span className="li-range-label">₹{fmt(r.slab.min_amount)} – ₹{fmt(r.slab.max_amount)}</span>
+                    <StatusPill status={r.status} />
+                    {r.starts_in && <StartCountdown startedAt={r.starts_in} onDone={onCountdownDone} />}
+                  </div>
+                  <div className="li-range-right">
+                    <FroStack fros={rangeFros} onViewAll={() => setViewFros({ label: r.slab_label, fros: rangeFros })} />
+                    {r.status === 'running' && !r.stopped ? (
+                      <button type="button" className="li-start-btn is-stop" disabled={stopping}
+                        title="End this range now and announce its winner"
+                        onClick={() => onStopRange && onStopRange(r.slab)}>
+                        <StopCircle size={15} weight="fill" /> <span>Stop</span>
+                      </button>
+                    ) : (
+                      <button type="button" className="li-start-btn" onClick={() => onConfigure(r.slab)}>
+                        <Play size={15} weight="fill" /> <span>Start</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+                {tiers.length > 0 ? (
+                  <div className={`li-tier-grid${tiers.length === 3 ? ' is-three' : tiers.length <= 2 ? ' is-two' : ''}`}>
+                    {tiers.map((t, i) => (
+                      <div key={t.tier_key || i} className={`li-tier-box${i === 0 ? ' is-first' : i === tiers.length - 1 ? ' is-last' : ''}`}>
+                        <span className="li-tier-name">#{i + 1} {t.label || `Tier ${i + 1}`}</span>
+                        <span className="li-tier-value">₹{fmt(t.prize_amount)}</span>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="li-tier-grid is-two">
+                    <div className="li-tier-box is-first">
+                      <span className="li-tier-name">Win On</span>
+                      <span className="li-tier-value">₹{fmt(r.winOn)}</span>
+                    </div>
+                    <div className="li-tier-box is-last">
+                      <span className="li-tier-name">Prize</span>
+                      <span className="li-tier-value">₹{fmt(r.prize)}</span>
+                    </div>
+                  </div>
+                )}
+              </article>
+            )
+          })}
         </div>
       )}
 
       {viewFros && (
         <RangeFrosModal slabLabel={viewFros.label} fros={viewFros.fros} onClose={() => setViewFros(null)} />
       )}
-    </div>
+    </section>
   )
 }
 
 // ─── Right panel: Live Leaderboard (live/running ranges only) ──
 function LiveLeaderboardPanel({ ranges, totalRanges, loading, error, onRefresh, onViewAll, onSelectFro }) {
   return (
-    <div className="li-panel">
-      <div className="li-panel-head" style={{ padding: 16, borderBottom: '1px solid #EEF2F8', display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-        <span style={{ width: 34, height: 34, borderRadius: 10, background: '#FFF7E8', color: '#B7791F', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-          <Trophy size={18} weight="fill" />
-        </span>
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ fontSize: 17, fontWeight: 700, color: C.dark }}>Live Leaderboard</div>
-          <div style={{ fontSize: 12.5, color: '#6B7C93', marginTop: 1 }}>Top performers based on verified collections</div>
+    <section className="li-panel li-live-panel">
+      <div className="li-panel-head">
+        <span className="li-head-ico is-amber"><Trophy size={18} weight="fill" /></span>
+        <div className="li-head-copy">
+          <h2>Live Leaderboard</h2>
+          <p>Top performers based on verified collections</p>
         </div>
-        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '4px 10px', borderRadius: 999, background: '#FDECEC', color: '#D92D20', fontSize: 11, fontWeight: 700, whiteSpace: 'nowrap' }}>
-          <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#E5484D', display: 'inline-block' }} /> Live
-        </span>
+        <span className="li-live-badge">Live</span>
       </div>
 
       {error ? (
-        <div style={{ padding: '54px 20px', textAlign: 'center' }}>
-          <div style={{ width: 40, height: 40, margin: '0 auto 12px', borderRadius: '50%', background: '#FEF2F2', color: '#E5484D', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 800, fontSize: 18 }}>!</div>
-          <div style={{ fontSize: 14, fontWeight: 600, color: C.dark }}>Unable to load leaderboard</div>
-          <div style={{ fontSize: 12.5, color: C.muted, marginTop: 4 }}>Please refresh and try again.</div>
-          <button type="button" onClick={onRefresh}
-            style={{ marginTop: 16, display: 'inline-flex', alignItems: 'center', gap: 6, height: 32, padding: '0 14px', borderRadius: 8, border: '1px solid #E2EAF5', background: '#fff', color: C.primary, fontSize: 12, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' }}>
-            <ArrowsClockwise size={14} /> Refresh
+        <div className="li-empty-state">
+          <span className="li-empty-ico is-error">!</span>
+          <div className="li-empty-title">Unable to load leaderboard</div>
+          <div className="li-empty-sub">Please refresh and try again.</div>
+          <button type="button" className="li-btn-outline" onClick={onRefresh}>
+            <ArrowsClockwise size={14} /> <span>Refresh</span>
           </button>
         </div>
       ) : loading ? (
-        <div style={{ padding: '14px 16px 16px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <div className="li-live-loading">
           {[0, 1, 2].map(i => (
-            <div key={i} className="li-shimmer" style={{ height: 152, borderRadius: 12 }} />
+            <div key={i} className="li-shimmer" style={{ height: 138, borderRadius: 12 }} />
           ))}
         </div>
       ) : ranges.length === 0 ? (
-        <div style={{ padding: '54px 20px', textAlign: 'center' }}>
-          <div style={{ width: 40, height: 40, margin: '0 auto 12px', borderRadius: '50%', background: C.nsBg, color: C.ns, display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Users size={18} /></div>
-          <div style={{ fontSize: 13.5, fontWeight: 600, color: C.dark }}>
-            {(totalRanges || 0) === 0 ? 'No incentive ranges configured yet' : 'No live ranges right now'}
-          </div>
-          <div style={{ fontSize: 12.5, color: C.muted, marginTop: 4 }}>
-            {(totalRanges || 0) === 0 ? 'Create a range to start the competition.' : 'Start a range to begin the competition.'}
-          </div>
+        <div className="li-live-empty">
+          <span className="li-live-empty-ico"><Users size={20} /></span>
+          <p className="li-live-empty-title">No live ranges right now</p>
+          <p className="li-live-empty-sub">Start a range to begin the competition.</p>
         </div>
       ) : (
-        <div style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <div className="li-live-list">
           {ranges.map(r => <RangeCard key={r.slab_id} r={r} onViewAll={onViewAll} onSelectFro={onSelectFro} />)}
         </div>
       )}
-    </div>
+    </section>
   )
 }
 
@@ -962,24 +886,30 @@ function ViewAllModal({ range, onSelectFro, onClose }) {
 }
 
 // ─── Overlapping FRO avatar stack (3 + view-more) ─────────
+function FroBubble({ fro, index }) {
+  const [err, setErr] = useState(false)
+  useEffect(() => { setErr(false) }, [fro?.photo_url])
+  return (
+    <span title={fro.fro_name} className={`li-fro-bubble is-${index === 0 ? 'a' : 'b'}`}>
+      {(fro.photo_url && !err) ? (
+        <img src={fro.photo_url} alt={fro.fro_name} onError={() => setErr(true)} />
+      ) : initialsOf(fro.fro_name)}
+    </span>
+  )
+}
+
 function FroStack({ fros, onViewAll }) {
   const list = fros || []
   if (list.length === 0) {
-    return <span style={{ fontSize: 12, color: '#B9C8DC' }}>—</span>
+    return <span className="li-fro-empty">—</span>
   }
-  const shown = list.slice(0, 3)
+  const shown = list.slice(0, 2)
   const extra = list.length - shown.length
   return (
-    <span style={{ display: 'inline-flex', alignItems: 'center' }}>
-      {shown.map((f, i) => (
-        <span key={f.fro_id || i} title={f.fro_name}
-          style={{ marginLeft: i === 0 ? 0 : -9, border: '2px solid #fff', borderRadius: '50%', display: 'inline-flex', flexShrink: 0 }}>
-          <Avatar url={f.photo_url} name={f.fro_name} size={26} />
-        </span>
-      ))}
+    <span className="li-fro-stack">
+      {shown.map((f, i) => <FroBubble key={f.fro_id || i} fro={f} index={i} />)}
       {extra > 0 && (
-        <button type="button" onClick={onViewAll} title={`View all ${list.length} FROs`}
-          style={{ marginLeft: -9, width: 30, height: 30, borderRadius: '50%', background: '#E8F3FF', color: C.primary, border: '2px solid #fff', fontSize: 10, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit', flexShrink: 0, padding: 0 }}>
+        <button type="button" onClick={onViewAll} title={`View all ${list.length} FROs`} className="li-fro-more">
           +{extra}
         </button>
       )}
@@ -1395,34 +1325,22 @@ function WinnerComposer({ row, onSent }) {
   }
 
   return (
-    <div style={{ marginTop: 10, padding: 12, borderRadius: 10, border: `1px solid ${C.line}`, background: '#F8FAFD' }}>
-      {error && (
-        <div style={{ padding: '8px 10px', borderRadius: 8, background: '#FEF2F2', color: '#C0392B', fontSize: 11.5, fontWeight: 600, marginBottom: 10 }}>{error}</div>
-      )}
-      <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start' }}>
-        <button type="button" onClick={() => fileRef.current && fileRef.current.click()} disabled={sending}
-          style={{ width: 56, height: 56, borderRadius: 10, border: photo ? 'none' : '1.5px dashed #B9C8DC', background: photo ? 'transparent' : '#fff', color: C.ns, display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', flexShrink: 0, overflow: 'hidden', padding: 0 }}>
-          {photo ? (
-            <img src={photo.dataUrl} alt="Winner" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
-          ) : (
-            <Camera size={20} />
-          )}
+    <div className="inc-composer">
+      {error && <div className="inc-inline-error">{error}</div>}
+      <div className="inc-composer-row">
+        <button type="button" className="inc-photo-btn" onClick={() => fileRef.current && fileRef.current.click()} disabled={sending} aria-label="Attach winner badge image">
+          {photo ? <img src={photo.dataUrl} alt="Winner" /> : <Camera size={20} />}
         </button>
         <input ref={fileRef} type="file" accept="image/jpeg,image/png,image/webp" style={{ display: 'none' }}
           onChange={e => { pickPhoto(e.target.files && e.target.files[0]); e.target.value = '' }} />
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <textarea value={message} onChange={e => setMessage(e.target.value)} disabled={sending} rows={2}
-            placeholder="Write a congratulation… or let AI write it"
-            style={{ width: '100%', minHeight: 56, padding: '8px 10px', border: '1px solid #DCE7F5', borderRadius: 10, background: '#fff', fontSize: 12.5, color: C.dark, fontFamily: 'inherit', outline: 'none', resize: 'vertical', boxSizing: 'border-box' }} />
-        </div>
+        <textarea className="inc-composer-text" value={message} onChange={e => setMessage(e.target.value)} disabled={sending} rows={2}
+          placeholder="Write a congratulation… or let AI write it" />
       </div>
-      <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
-        <button type="button" onClick={aiWrite} disabled={aiBusy || sending}
-          style={{ display: 'inline-flex', alignItems: 'center', gap: 6, height: 32, padding: '0 12px', borderRadius: 8, border: '1px solid #E2EAF5', background: '#fff', color: C.primary, fontSize: 12, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit', whiteSpace: 'nowrap' }}>
+      <div className="inc-composer-actions">
+        <button type="button" className="inc-btn-ai" onClick={aiWrite} disabled={aiBusy || sending}>
           <Sparkle size={14} /> {aiBusy ? 'Writing…' : 'AI Write'}
         </button>
-        <button type="button" onClick={send} disabled={sending}
-          style={{ flex: 1, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6, height: 32, padding: '0 12px', borderRadius: 8, border: 'none', background: C.primary, color: '#fff', fontSize: 12, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit', whiteSpace: 'nowrap' }}>
+        <button type="button" className="inc-btn-send" onClick={send} disabled={sending}>
           <PaperPlaneTilt size={14} /> {sending ? 'Sending…' : 'Send to all panels'}
         </button>
       </div>
@@ -1437,11 +1355,11 @@ function TimeRange({ slab, started_at, ended_at }) {
   const e = ended_at || slab?.ended_at
   if (!s && !e) return null
   return (
-    <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5, marginTop: 3, fontSize: 11, color: C.muted, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+    <div className="li-time-range">
       <Clock size={12} />
-      <span style={{ color: C.dark, fontWeight: 600 }}>{fmtTime(s)}</span>
-      <span style={{ color: '#B9C8DC' }}>→</span>
-      <span style={{ color: C.dark, fontWeight: 600 }}>{fmtTime(e)}</span>
+      <span>{fmtTime(s)}</span>
+      <span className="li-sep">→</span>
+      <span>{fmtTime(e)}</span>
     </div>
   )
 }
@@ -1478,148 +1396,140 @@ function HistoryPanel({ date, onDateChange, champions, announcements, loading, f
   )
 
   return (
-    <div className="li-panel">
-      <div className="li-panel-head" style={{ padding: '10px 14px', borderBottom: '1px solid #EEF2F8', display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-        <span style={{ width: 30, height: 30, borderRadius: 9, background: '#FFF7E8', color: '#B7791F', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-          <ClockCounterClockwise size={16} />
-        </span>
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ fontSize: 15, fontWeight: 700, color: C.dark, lineHeight: 1.2 }}>History</div>
+    <section className="li-panel li-history-panel">
+      <div className="li-panel-head li-history-head">
+        <span className="li-head-ico is-amber-sm"><ClockCounterClockwise size={17} /></span>
+        <div className="li-head-copy">
+          <h2>History</h2>
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, height: 34, padding: '0 10px', border: `1px solid ${C.line}`, borderRadius: 9, background: '#fff', color: '#52698A' }}>
-          <CalendarBlank size={15} />
+        <div className="li-history-tools">
+          {pending.length > 0 && (
+            <button type="button" className="li-btn-primary-sm" onClick={onAnnounce} disabled={announcing}>
+              <Trophy size={14} /> {announcing ? 'Announcing…' : `Announce (${pending.length})`}
+            </button>
+          )}
           <input
             type="date"
+            className="li-date-input"
+            aria-label="Filter lead incentive history by date"
             value={date}
             onChange={e => onDateChange && e.target.value && onDateChange(e.target.value)}
-            style={{ border: 'none', outline: 'none', background: 'transparent', fontSize: 12.5, fontWeight: 600, color: C.dark, fontFamily: 'inherit', boxSizing: 'border-box' }}
           />
         </div>
-        {pending.length > 0 && (
-          <button type="button" onClick={onAnnounce} disabled={announcing}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 6, height: 34, padding: '0 14px', borderRadius: 9, border: 'none', background: C.primary, color: '#fff', fontSize: 12.5, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit', whiteSpace: 'nowrap' }}>
-            <Trophy size={14} /> {announcing ? 'Announcing…' : `Announce (${pending.length})`}
-          </button>
-        )}
       </div>
 
-      <div style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
-        {announceError && (
-          <div style={{ padding: '9px 12px', borderRadius: 8, background: '#FEF2F2', color: '#C0392B', fontSize: 12, fontWeight: 600 }}>{announceError}</div>
-        )}
+      <div className="li-history-body">
+        {announceError && <div className="inc-inline-error">{announceError}</div>}
 
         {loading ? (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div className="li-history-loading">
             {[0, 1, 2].map(i => (
-              <div key={i} className="li-shimmer" style={{ height: 56, borderRadius: 10 }} />
+              <div key={i} className="li-shimmer" style={{ height: 72, borderRadius: 12 }} />
             ))}
           </div>
         ) : fetchError ? (
-          <div style={{ padding: '26px 16px', textAlign: 'center' }}>
-            <div style={{ fontSize: 13, fontWeight: 600, color: C.dark }}>Unable to load history</div>
-            <div style={{ fontSize: 12, color: C.muted, marginTop: 4 }}>{fetchError}</div>
-            <button type="button" onClick={onRetry}
-              style={{ marginTop: 12, display: 'inline-flex', alignItems: 'center', gap: 6, height: 32, padding: '0 14px', borderRadius: 8, border: '1px solid #E2EAF5', background: '#fff', color: C.primary, fontSize: 12, fontWeight: 600, cursor: 'pointer', fontFamily: 'inherit' }}>
-              <ArrowsClockwise size={14} /> Retry
+          <div className="li-empty-state">
+            <span className="li-empty-ico is-error">!</span>
+            <div className="li-empty-title">Unable to load history</div>
+            <div className="li-empty-sub">{fetchError}</div>
+            <button type="button" className="li-btn-outline" onClick={onRetry}>
+              <ArrowsClockwise size={14} /> <span>Retry</span>
             </button>
           </div>
         ) : (
-        <>
-        {pending.length === 0 && dayRows.length === 0 && earlier.length === 0 && (
-          <div style={{ padding: '26px 16px', textAlign: 'center' }}>
-            <div style={{ width: 40, height: 40, margin: '0 auto 10px', borderRadius: '50%', background: C.nsBg, color: C.ns, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              <Trophy size={18} />
-            </div>
-            <div style={{ fontSize: 13, fontWeight: 600, color: C.dark }}>No winners yet for this date</div>
-            <div style={{ fontSize: 12, color: C.muted, marginTop: 4 }}>Winners appear here the moment someone hits a range target.</div>
-          </div>
-        )}
-
-        {pending.map(c => (
-          <div key={`pending-${c.slab_id}-${c.tier_key || 'none'}-${c.fro_id}`} style={{ border: `1px solid ${C.line}`, borderRadius: 12, background: '#fff', padding: '10px 12px', display: 'flex', alignItems: 'center', gap: 10 }}>
-            <Avatar url={c.photo_url} name={c.fro_name} size={32} />
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                <span style={{ fontSize: 13, fontWeight: 700, color: C.dark, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{c.fro_name}</span>
-                {c.tier_key && <TierBadge tierKey={c.tier_key} label={c.tier_label} size={10} />}
+          <>
+            {pending.length === 0 && dayRows.length === 0 && earlier.length === 0 && (
+              <div className="li-empty-state">
+                <span className="li-empty-ico"><Trophy size={18} /></span>
+                <div className="li-empty-title">No winners yet for this date</div>
+                <div className="li-empty-sub">Winners appear here the moment someone hits a range target.</div>
               </div>
-              <div style={{ fontSize: 11.5, color: C.muted, marginTop: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                {c.slab_label} · ₹{fmt(c.total_amount)} collected{c.tier_key ? ` · target ₹${fmt(c.tier_target)}` : ''}
-              </div>
-              <TimeRange started_at={c.started_at} ended_at={c.ended_at} slab={slabById[String(c.slab_id)]} />
-            </div>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '3px 10px', borderRadius: 999, background: '#FFF5DF', color: '#B7791F', fontSize: 11, fontWeight: 600, whiteSpace: 'nowrap' }}>
-              <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#F2A23A', display: 'inline-block' }} /> Won — not announced
-            </span>
-          </div>
-        ))}
-
-        {dayRows.map(a => (
-          <div key={a.id} style={{ border: `1px solid ${C.line}`, borderRadius: 12, background: '#fff', padding: '10px 12px' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              <Avatar url={a.winner_photo_url} name={a.fro_name} size={32} />
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                  <span style={{ fontSize: 13, fontWeight: 700, color: C.dark, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    {a.fro_name}
-                  </span>
-                  {a.tier_key && <TierBadge tierKey={a.tier_key} label={a.tier_label} size={10} />}
-                </div>
-                <div style={{ fontSize: 11.5, color: C.muted, marginTop: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {a.slab_label} · ₹{fmt(a.total_amount)} · Prize ₹{fmt(a.slab_bonus || a.total_incentive)}{a.tier_key ? ` · target ₹${fmt(a.tier_target)}` : ''}
-                </div>
-                <TimeRange started_at={a.started_at} ended_at={a.ended_at} slab={slabById[String(a.slab_id)]} />
-              </div>
-              {a.celebrated_at ? (
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '3px 10px', borderRadius: 999, background: C.greenBg, color: C.green, fontSize: 11, fontWeight: 600, whiteSpace: 'nowrap' }}>
-                  <CheckCircle size={13} /> Sent
-                </span>
-              ) : (
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, padding: '3px 10px', borderRadius: 999, background: C.nsBg, color: C.ns, fontSize: 11, fontWeight: 600, whiteSpace: 'nowrap' }}>
-                  Announced
-                </span>
-              )}
-            </div>
-            {a.celebrated_at ? (
-              <div style={{ marginTop: 10, padding: 12, borderRadius: 10, background: '#F8FAFD', border: '1px solid #EEF2F8', display: 'flex', gap: 10 }}>
-                {a.winner_photo_url && (
-                  <img src={a.winner_photo_url} alt={a.fro_name} style={{ width: 56, height: 56, borderRadius: 10, objectFit: 'cover', flexShrink: 0, display: 'block' }} />
-                )}
-                <div style={{ flex: 1, minWidth: 0, fontSize: 12.5, color: C.dark, lineHeight: 1.55 }}>{a.message || 'Celebration sent to all panels.'}</div>
-              </div>
-            ) : (
-              <WinnerComposer key={a.id} row={a} onSent={onSent} />
             )}
-          </div>
-        ))}
 
-        {earlier.length > 0 && (
-          <div>
-            <div style={{ fontSize: 12, fontWeight: 700, color: C.muted, margin: '2px 0 8px' }}>Earlier</div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              {earlier.map(a => (
-                <div key={a.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 12px', border: '1px solid #EEF2F8', borderRadius: 10, background: '#fff' }}>
-                  <Avatar url={a.winner_photo_url} name={a.fro_name} size={28} />
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                      <span style={{ fontSize: 12.5, fontWeight: 700, color: C.dark, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{a.fro_name}</span>
-                      {a.tier_key && <TierBadge tierKey={a.tier_key} label={a.tier_label} size={9} />}
+            {pending.map(c => (
+              <div key={`pending-${c.slab_id}-${c.tier_key || 'none'}-${c.fro_id}`} className="li-history-row is-pending">
+                <div className="li-history-row-left">
+                  <Avatar url={c.photo_url} name={c.fro_name} size={32} />
+                  <div className="li-history-row-copy">
+                    <div className="li-history-name-line">
+                      <span className="li-history-name">{c.fro_name}</span>
+                      {c.tier_key && <TierBadge tierKey={c.tier_key} label={c.tier_label} size={10} />}
                     </div>
-                    <div style={{ fontSize: 11, color: C.muted, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {a.slab_label} · {String(a.announcement_date).slice(0, 10)}
+                    <div className="li-history-meta">
+                      {c.slab_label} · ₹{fmt(c.total_amount)} collected{c.tier_key ? ` · target ₹${fmt(c.tier_target)}` : ''}
                     </div>
-                    <TimeRange started_at={a.started_at} ended_at={a.ended_at} slab={slabById[String(a.slab_id)]} />
+                    <TimeRange started_at={c.started_at} ended_at={c.ended_at} slab={slabById[String(c.slab_id)]} />
                   </div>
-                  <span style={{ fontSize: 11.5, fontWeight: 700, color: '#B7791F', whiteSpace: 'nowrap' }}>₹{fmt(a.slab_bonus || a.total_incentive)}</span>
                 </div>
-              ))}
-            </div>
-          </div>
-        )}
-        </>
+                <span className="inc-pill is-won">Won — not announced</span>
+              </div>
+            ))}
+
+            {dayRows.map(a => (
+              <div key={a.id} className="li-history-card">
+                <div className="li-history-row">
+                  <div className="li-history-row-left">
+                    <Avatar url={a.winner_photo_url} name={a.fro_name} size={32} />
+                    <div className="li-history-row-copy">
+                      <div className="li-history-name-line">
+                        <span className="li-history-name">{a.fro_name}</span>
+                        {a.tier_key && <TierBadge tierKey={a.tier_key} label={a.tier_label} size={10} />}
+                      </div>
+                      <div className="li-history-meta">
+                        {a.slab_label} · ₹{fmt(a.total_amount)} · Prize ₹{fmt(a.slab_bonus || a.total_incentive)}{a.tier_key ? ` · target ₹${fmt(a.tier_target)}` : ''}
+                      </div>
+                      <TimeRange started_at={a.started_at} ended_at={a.ended_at} slab={slabById[String(a.slab_id)]} />
+                    </div>
+                  </div>
+                  {a.celebrated_at ? (
+                    <span className="inc-pill is-active"><CheckCircle size={13} /> Sent</span>
+                  ) : (
+                    <span className="inc-pill is-ended">Announced</span>
+                  )}
+                </div>
+                {a.celebrated_at ? (
+                  <div className="si-celebrated">
+                    <div className="si-celebrated-body">
+                      {a.winner_photo_url && (
+                        <img src={a.winner_photo_url} alt={a.fro_name} className="si-celebrated-img" />
+                      )}
+                      <div className="si-celebrated-text">{a.message || 'Celebration sent to all panels.'}</div>
+                    </div>
+                  </div>
+                ) : (
+                  <WinnerComposer key={a.id} row={a} onSent={onSent} />
+                )}
+              </div>
+            ))}
+
+            {earlier.length > 0 && (
+              <div className="li-earlier">
+                <span className="li-earlier-label">Earlier</span>
+                <div className="li-earlier-list">
+                  {earlier.map(a => (
+                    <div key={a.id} className="li-earlier-row">
+                      <div className="li-earlier-left">
+                        <Avatar url={a.winner_photo_url} name={a.fro_name} size={32} />
+                        <div className="li-earlier-copy">
+                          <div className="li-history-name-line">
+                            <span className="li-history-name">{a.fro_name}</span>
+                            {a.tier_key && <TierBadge tierKey={a.tier_key} label={a.tier_label} size={10} />}
+                          </div>
+                          <div className="li-earlier-meta">
+                            Range {a.slab_label} · Verified lead payout
+                          </div>
+                        </div>
+                      </div>
+                      <span className="li-earlier-amount">₹{fmt(a.slab_bonus || a.total_incentive)}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </>
         )}
       </div>
-    </div>
+    </section>
   )
 }
 
@@ -1959,7 +1869,7 @@ export default function LeadIncentive() {
 
       {/* Two-column layout */}
       <div className="li-grid">
-        <div className="li-col">
+        <div className="li-col li-left">
           <IncentiveRangesPanel
             ranges={rangeRows}
             loading={slabsLoading}
@@ -1972,7 +1882,6 @@ export default function LeadIncentive() {
             stopping={stopping}
             stopMsg={stopMsg}
           />
-          <div style={{ height: 16 }} />
           <HistoryPanel
             date={histDate}
             onDateChange={setHistDate}
@@ -1988,7 +1897,7 @@ export default function LeadIncentive() {
             onSent={() => { loadHistory() }}
           />
         </div>
-        <div className="li-col">
+        <div className="li-col li-right">
           <LiveLeaderboardPanel
             ranges={rangeRows.filter(r => r.status === 'running' && !r.won && !r.stopped)}
             totalRanges={rangeRows.length}

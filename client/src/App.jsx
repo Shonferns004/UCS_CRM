@@ -1,7 +1,7 @@
 import { Routes, Route, Navigate, useNavigate, useLocation } from 'react-router-dom'
 import { UcsProvider, useUcs } from './store'
 import { SalaryPrivacyProvider } from './context/SalaryPrivacyContext'
-import { lazy, Suspense, Component, useEffect, useLayoutEffect, useRef } from 'react'
+import { lazy, Suspense, Component, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import gsap from 'gsap'
 import { getSocket } from './lib/socket'
 import Login from './pages/Login'
@@ -81,13 +81,168 @@ function ProtectedRoute({ role, children }) {
 }
 
 function PanelFallback() {
+  const [supportOpen, setSupportOpen] = useState(false)
+  const rootRef = useRef(null)
+
+  useEffect(() => {
+    const root = rootRef.current
+    if (!root) return undefined
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return undefined
+
+    const ctx = gsap.context(() => {
+      // Ambient watermark drift
+      gsap.to('.ucs-ld-echo', {
+        scale: 1.06,
+        y: -10,
+        duration: 3.5,
+        repeat: -1,
+        yoyo: true,
+        ease: 'sine.inOut',
+      })
+
+      // Staggered wave on the U C S tiles
+      gsap.utils.toArray('.ucs-ld-char').forEach((el, i) => {
+        gsap.to(el, {
+          y: -10,
+          rotation: i === 0 ? -4 : i === 2 ? 4 : 0,
+          duration: 0.7,
+          delay: i * 0.14,
+          repeat: -1,
+          yoyo: true,
+          ease: 'power2.inOut',
+        })
+      })
+
+      // Pulsing eyebrow dot
+      gsap.to('.ucs-ld-dot', {
+        scale: 1.45,
+        opacity: 0.45,
+        duration: 0.8,
+        repeat: -1,
+        yoyo: true,
+        ease: 'sine.inOut',
+      })
+
+      // Vertical word-slot roller
+      const slot = root.querySelector('.ucs-ld-word-slot')
+      const stepHeight = slot?.clientHeight || 36
+      const wordTl = gsap.timeline({ repeat: -1 })
+      for (let step = 1; step <= 4; step++) {
+        wordTl.to('.ucs-ld-word-track', {
+          y: -step * stepHeight,
+          duration: 0.65,
+          ease: 'back.out(1.4)',
+        })
+        wordTl.to({}, { duration: 1.1 })
+      }
+      wordTl.set('.ucs-ld-word-track', { y: 0 })
+
+      // Progress bar + live counter loop
+      const counter = { val: 8 }
+      const barEl = root.querySelector('.ucs-ld-bar')
+      const counterEl = root.querySelector('.ucs-ld-counter')
+      const phaseEl = root.querySelector('.ucs-ld-phase')
+      const phases = ['Initializing', 'Syncing FROs', 'Connecting Chat', 'Ready']
+      const update = () => {
+        const v = Math.round(counter.val)
+        if (counterEl) counterEl.textContent = `${String(v).padStart(3, '0')}%`
+        if (phaseEl) phaseEl.textContent = phases[v < 30 ? 0 : v < 65 ? 1 : v < 95 ? 2 : 3]
+      }
+      update()
+
+      const barTl = gsap.timeline({ repeat: -1, repeatDelay: 0.6 })
+      barTl.fromTo(
+        barEl,
+        { width: '8%' },
+        { width: '100%', duration: 5.2, ease: 'power2.inOut' },
+        0
+      )
+      barTl.fromTo(
+        counter,
+        { val: 8 },
+        { val: 100, duration: 5.2, ease: 'power2.inOut', onUpdate: update },
+        0
+      )
+    }, root)
+
+    return () => ctx.revert()
+  }, [])
+
   return (
-    <div className="login-page">
-      <div className="login-card" style={{ textAlign: 'center' }}>
-        <div className="login-logo">UCS</div>
-        <p style={{ color: 'var(--ink-soft)', fontSize: '13px' }}>
-          Loading your panel...
-        </p>
+    <div ref={rootRef} className="ucs-ld-page">
+      <div className="ucs-ld-echo" aria-hidden="true">UCS</div>
+
+      <section className="ucs-ld-stage" aria-label="Loading workspace">
+        <div className="ucs-ld-eyebrow">
+          <span className="ucs-ld-dot" aria-hidden="true" />
+          <span>UFS Admin Panel</span>
+        </div>
+
+        <div className="ucs-ld-brand" aria-label="UCS">
+          <span className="ucs-ld-char">U</span>
+          <span className="ucs-ld-char is-soft">C</span>
+          <span className="ucs-ld-char">S</span>
+        </div>
+
+        <div className="ucs-ld-heading-wrap">
+          <h1 className="ucs-ld-heading">
+            <span>Loading your</span>
+            <span className="ucs-ld-word-slot" aria-hidden="true">
+              <span className="ucs-ld-word-track">
+                <span className="ucs-ld-word">panel...</span>
+                <span className="ucs-ld-word">stations...</span>
+                <span className="ucs-ld-word">telemetry...</span>
+                <span className="ucs-ld-word">channels...</span>
+                <span className="ucs-ld-word">panel...</span>
+              </span>
+            </span>
+          </h1>
+          <p className="ucs-ld-sub">
+            Bringing live FRO metrics, tickets, and UCS Chat online.
+          </p>
+        </div>
+
+        <div className="ucs-ld-progress">
+          <div className="ucs-ld-track" role="progressbar" aria-label="Loading progress">
+            <div className="ucs-ld-bar" />
+          </div>
+          <div className="ucs-ld-progress-meta">
+            <span className="ucs-ld-phase">Initializing</span>
+            <span className="ucs-ld-counter">008%</span>
+          </div>
+        </div>
+      </section>
+
+      <div className="ucs-ld-support">
+        {supportOpen && (
+          <div className="ucs-ld-popover" role="dialog" aria-label="Sign-in help">
+            <div className="ucs-ld-popover-head">
+              <span>Need help signing in?</span>
+              <button
+                type="button"
+                className="ucs-ld-pop-close"
+                onClick={() => setSupportOpen(false)}
+                aria-label="Close help"
+              >
+                ×
+              </button>
+            </div>
+            <p>
+              If loading takes longer than 15 seconds, contact Super Admin or check
+              your station network.
+            </p>
+          </div>
+        )}
+        <button
+          type="button"
+          className="ucs-ld-fab"
+          aria-label="Open support chat"
+          onClick={() => setSupportOpen((open) => !open)}
+        >
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />
+          </svg>
+        </button>
       </div>
     </div>
   )

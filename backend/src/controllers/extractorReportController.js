@@ -1,4 +1,5 @@
 import db from '../config/db.js';
+import { extractorOwnerScope, assignedSenderIdsFor } from '../utils/socialAccess.js';
 
 const WORKSPACE = 'default';
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -17,16 +18,21 @@ function number(value) {
 
 export const extractorReport = async (req, res) => {
   const { from, to } = dateRange(req.query.from, req.query.to);
+  const ownerScope = await extractorOwnerScope(req.user);
+  const senderIds = await assignedSenderIdsFor(req.user);
 
+  const runParams = [from, to, WORKSPACE];
+  let runOwnerClause = '';
+  if (ownerScope) { runParams.push(ownerScope); runOwnerClause = ' AND requested_by = $4'; }
   const runsResult = await db._pool.query(
     `SELECT id, status, site, region, raw, total_jobs, done_jobs,
             rows_captured, phones_captured, created_at, started_at, finished_at, message
        FROM extractor_capture_runs
       WHERE workspace_id = $3
-        AND created_at::date BETWEEN $1::date AND $2::date
+        AND created_at::date BETWEEN $1::date AND $2::date${runOwnerClause}
       ORDER BY created_at DESC
       LIMIT 200`,
-    [from, to, WORKSPACE],
+    runParams,
   );
   const runs = runsResult.rows;
 
@@ -50,29 +56,38 @@ export const extractorReport = async (req, res) => {
     jobsByRun.set(job.run_id, list);
   }
 
+  const leadParams = [from, to, WORKSPACE];
+  let leadOwnerClause = '';
+  if (ownerScope) { leadParams.push(ownerScope); leadOwnerClause = ' AND owner_user_id = $4'; }
   const leadTotals = await db._pool.query(
     `SELECT COUNT(*)::int AS leads,
             COUNT(DISTINCT phone_e164)::int AS unique_phones,
             COUNT(DISTINCT lower(email)) FILTER (WHERE email IS NOT NULL AND email <> '')::int AS unique_emails
        FROM extractor_leads
       WHERE workspace_id = $3
-        AND captured_at::date BETWEEN $1::date AND $2::date`,
-    [from, to, WORKSPACE],
+        AND captured_at::date BETWEEN $1::date AND $2::date${leadOwnerClause}`,
+    leadParams,
   );
 
-  const emailTotals = await db._pool.query(
-    `SELECT COUNT(*)::int AS sends,
-            COUNT(DISTINCT lower(rec.value->>'email'))::int AS unique_emails,
-            MAX(l.created_at) AS last_sent_at
-       FROM bulk_email_logs l
-       CROSS JOIN LATERAL jsonb_array_elements(
-         CASE WHEN jsonb_typeof(l.recipients) = 'array' THEN l.recipients ELSE '[]'::jsonb END
-       ) AS rec(value)
-      WHERE l.source = 'extractor'
-        AND COALESCE(rec.value->>'ok', 'false') = 'true'
-        AND l.created_at::date BETWEEN $1::date AND $2::date`,
-    [from, to],
-  );
+  let emailTotals = { rows: [{ sends: 0, unique_emails: 0, last_sent_at: null }] };
+  if (!ownerScope || (senderIds && senderIds.length > 0)) {
+    const emailParams = [from, to];
+    let senderClause = '';
+    if (ownerScope) { emailParams.push(senderIds); senderClause = ' AND l.sender_id = ANY($3::bigint[])'; }
+    emailTotals = await db._pool.query(
+      `SELECT COUNT(*)::int AS sends,
+              COUNT(DISTINCT lower(rec.value->>'email'))::int AS unique_emails,
+              MAX(l.created_at) AS last_sent_at
+         FROM bulk_email_logs l
+         CROSS JOIN LATERAL jsonb_array_elements(
+           CASE WHEN jsonb_typeof(l.recipients) = 'array' THEN l.recipients ELSE '[]'::jsonb END
+         ) AS rec(value)
+        WHERE l.source = 'extractor'
+          AND COALESCE(rec.value->>'ok', 'false') = 'true'
+          AND l.created_at::date BETWEEN $1::date AND $2::date${senderClause}`,
+      emailParams,
+    );
+  }
 
   const keywordRows = await db._pool.query(
     `SELECT label, COUNT(*)::int AS runs,

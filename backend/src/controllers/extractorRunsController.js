@@ -1,4 +1,5 @@
 import db from '../config/db.js';
+import { extractorOwnerScope, ownerIdOf } from '../utils/socialAccess.js';
 import { parseJobLines, isAutoSite, AUTO_MAX_JOBS } from '../extractor/jobUrls.js';
 import { text, WORKSPACE } from '../extractor/ingest.js';
 
@@ -141,12 +142,19 @@ export const createRun = async (req, res) => {
   const settings = normaliseSettings(req.body?.settings);
   const parsed = parseJobLines(raw, site, region);
 
+  const ownerScope = await extractorOwnerScope(req.user);
   const rawFolderId = text(req.body?.folderId, 64);
   let folderId = null;
   if (rawFolderId && UUID_RE.test(rawFolderId)) {
+    const folderParams = [rawFolderId, WORKSPACE];
+    let ownerClause = '';
+    if (ownerScope) {
+      folderParams.push(ownerScope);
+      ownerClause = ` AND owner_user_id = $${folderParams.length}`;
+    }
     const found = await db._pool.query(
-      `SELECT id FROM extractor_folders WHERE id = $1 AND workspace_id = $2`,
-      [rawFolderId, WORKSPACE],
+      `SELECT id FROM extractor_folders WHERE id = $1 AND workspace_id = $2${ownerClause}`,
+      folderParams,
     );
     if (found.rows.length) folderId = rawFolderId;
   }
@@ -170,7 +178,7 @@ export const createRun = async (req, res) => {
       [
         id,
         WORKSPACE,
-        req.user?.id ? String(req.user.id) : null,
+        ownerIdOf(req.user),
         text(req.user?.name || req.user?.email || req.user?.username, 120),
         raw.slice(0, 8000),
         site,
@@ -216,17 +224,21 @@ export const createRun = async (req, res) => {
 
 export const listRuns = async (req, res) => {
   const limit = clampInt(req.query.limit, 30, 1, 100);
+  const ownerScope = await extractorOwnerScope(req.user);
   const runs = await db._pool.query(
-    'SELECT * FROM extractor_capture_runs ORDER BY created_at DESC LIMIT $1',
-    [limit],
+    `SELECT * FROM extractor_capture_runs
+      WHERE ($2::text IS NULL OR requested_by = $2)
+      ORDER BY created_at DESC LIMIT $1`,
+    [limit, ownerScope],
   );
   const devices = await db._pool.query(
     `SELECT device_id, user_id, user_agent, last_seen_at,
             (last_seen_at > NOW() - ($1 || ' seconds')::interval) AS online
        FROM extractor_extension_devices
+      WHERE ($2::text IS NULL OR user_id = $2)
       ORDER BY last_seen_at DESC
       LIMIT 20`,
-    [String(ONLINE_WINDOW_SECONDS)],
+    [String(ONLINE_WINDOW_SECONDS), ownerScope],
   );
 
   return res.json({
@@ -246,12 +258,20 @@ export const listRuns = async (req, res) => {
 export const getRun = async (req, res) => {
   const found = await loadRun(req.params.id);
   if (!found) return res.status(404).json({ message: 'Run not found.' });
+  const ownerScope = await extractorOwnerScope(req.user);
+  if (ownerScope && String(found.run.requested_by || '') !== ownerScope) {
+    return res.status(404).json({ message: 'Run not found.' });
+  }
   return res.json({ run: mapRun(found.run), jobs: found.jobs });
 };
 
 export const cancelRun = async (req, res) => {
   const found = await loadRun(req.params.id);
   if (!found) return res.status(404).json({ message: 'Run not found.' });
+  const ownerScope = await extractorOwnerScope(req.user);
+  if (ownerScope && String(found.run.requested_by || '') !== ownerScope) {
+    return res.status(404).json({ message: 'Run not found.' });
+  }
 
   if (found.run.status === 'queued') {
     await db._pool.query(
@@ -275,9 +295,13 @@ export const cancelRun = async (req, res) => {
 };
 
 export const deleteRun = async (req, res) => {
+  const ownerScope = await extractorOwnerScope(req.user);
+  const params = [req.params.id];
+  let ownerClause = '';
+  if (ownerScope) { params.push(ownerScope); ownerClause = ' AND requested_by = $2'; }
   const removed = await db._pool.query(
-    'DELETE FROM extractor_capture_runs WHERE id = $1 RETURNING id',
-    [req.params.id],
+    `DELETE FROM extractor_capture_runs WHERE id = $1${ownerClause} RETURNING id`,
+    params,
   );
   if (!removed.rows[0]) return res.status(404).json({ message: 'Run not found.' });
   return res.json({ ok: true, id: removed.rows[0].id });
@@ -315,10 +339,17 @@ export const pollRun = async (req, res) => {
     if (active.rows[0]) {
       claimed = active.rows[0];
     } else if (!busy) {
+      const ownerScope = await extractorOwnerScope(req.user);
+      const claimParams = [deviceId];
+      let ownerClause = '';
+      if (ownerScope) {
+        claimParams.push(ownerScope);
+        ownerClause = 'AND requested_by = $2';
+      }
       const claim = await client.query(
         `WITH candidate AS (
            SELECT id FROM extractor_capture_runs
-            WHERE status = 'queued'
+            WHERE status = 'queued' ${ownerClause}
             ORDER BY created_at ASC
             FOR UPDATE SKIP LOCKED
             LIMIT 1
@@ -333,7 +364,7 @@ export const pollRun = async (req, res) => {
            FROM candidate c
           WHERE r.id = c.id
           RETURNING r.*`,
-        [deviceId],
+        claimParams,
       );
       claimed = claim.rows[0] || null;
     }
@@ -366,6 +397,16 @@ export const pollRun = async (req, res) => {
  */
 export const releaseRun = async (req, res) => {
   const deviceId = text(req.body?.deviceId, 120);
+  const ownerScope = await extractorOwnerScope(req.user);
+  if (ownerScope) {
+    const foundRun = await db._pool.query(
+      'SELECT requested_by FROM extractor_capture_runs WHERE id = $1',
+      [req.params.id],
+    );
+    if (foundRun.rows[0] && String(foundRun.rows[0].requested_by || '') !== ownerScope) {
+      return res.status(404).json({ message: 'Run not found.' });
+    }
+  }
   const updated = await db._pool.query(
     `UPDATE extractor_capture_runs
         SET status = 'queued', device_id = NULL, claimed_at = NULL, heartbeat_at = NULL,
@@ -386,6 +427,16 @@ export const releaseRun = async (req, res) => {
 
 export const heartbeatRun = async (req, res) => {
   const deviceId = text(req.body?.deviceId, 120);
+  const ownerScope = await extractorOwnerScope(req.user);
+  if (ownerScope) {
+    const foundRun = await db._pool.query(
+      'SELECT requested_by FROM extractor_capture_runs WHERE id = $1',
+      [req.params.id],
+    );
+    if (foundRun.rows[0] && String(foundRun.rows[0].requested_by || '') !== ownerScope) {
+      return res.status(404).json({ message: 'Run not found.' });
+    }
+  }
   const run = await db._pool.query(
     `UPDATE extractor_capture_runs
         SET heartbeat_at = NOW()
@@ -407,6 +458,10 @@ export const updateProgress = async (req, res) => {
   const deviceId = text(req.body?.deviceId, 120);
   const found = await db._pool.query('SELECT * FROM extractor_capture_runs WHERE id = $1', [runId]);
   if (!found.rows[0]) return res.status(404).json({ message: 'Run not found.' });
+  const ownerScope = await extractorOwnerScope(req.user);
+  if (ownerScope && String(found.rows[0].requested_by || '') !== ownerScope) {
+    return res.status(404).json({ message: 'Run not found.' });
+  }
 
   const run = found.rows[0];
   if (deviceId && run.device_id && run.device_id !== deviceId) {
@@ -526,10 +581,14 @@ export const finishRun = async (req, res) => {
   const error = text(req.body?.error, 1000);
 
   const existing = await db._pool.query(
-    'SELECT status FROM extractor_capture_runs WHERE id = $1',
+    'SELECT status, requested_by FROM extractor_capture_runs WHERE id = $1',
     [runId],
   );
   if (!existing.rows[0]) return res.status(404).json({ message: 'Run not found.' });
+  const ownerScope = await extractorOwnerScope(req.user);
+  if (ownerScope && String(existing.rows[0].requested_by || '') !== ownerScope) {
+    return res.status(404).json({ message: 'Run not found.' });
+  }
   if (existing.rows[0].status === 'queued') {
     return res.status(409).json({ message: 'This run has not been claimed yet.' });
   }

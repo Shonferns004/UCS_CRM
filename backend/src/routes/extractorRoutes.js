@@ -48,6 +48,7 @@ import {
   deleteFolder,
   exportFolderXlsx,
   listFolders,
+  listSubcategories,
 } from '../controllers/extractorFolderController.js';
 import {
   phoneValidationStats,
@@ -87,6 +88,7 @@ router.delete('/runs/:id', guard, safe(deleteRun));
 
 // Lead folders: create/select during capture, filter leads, download Excel.
 router.get('/folders', guard, safe(listFolders));
+router.get('/subcategories', guard, safe(listSubcategories));
 router.post('/folders', guard, safe(createFolder));
 router.get('/folders/:id/export.xlsx', guard, safe(exportFolderXlsx));
 router.delete('/folders/:id', guard, safe(deleteFolder));

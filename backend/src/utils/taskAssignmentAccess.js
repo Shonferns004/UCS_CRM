@@ -30,5 +30,17 @@ export const isTaskHead = (user) => {
   );
 };
 
+// Task head powers also follow the toggleable Digital Head flag (and super_admin).
+export const hasTaskHeadAccess = async (user) => {
+  if (isTaskHead(user)) return true;
+  try {
+    const { resolveSocialAccess } = await import('./socialAccess.js');
+    const access = await resolveSocialAccess(user);
+    return access.canManage === true;
+  } catch {
+    return false;
+  }
+};
+
 export const TASK_ASSIGN_HEADS_LIST = TASK_ASSIGN_HEADS;
 export const TASK_ASSIGN_HEAD_IDS_LIST = TASK_ASSIGN_HEAD_IDS;

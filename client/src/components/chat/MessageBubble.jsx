@@ -63,27 +63,31 @@ export default function MessageBubble({
   if (failed) {
     return (
       <div className="chat-row" data-own={own ? 'true' : 'false'} data-first="true">
-        {isGroup && !own && showAvatar && (
-          <div className="chat-row-avatar">
-            <Avatar name={message.sender_name} size={28} />
+        <div className="chat-row-avatar">
+          {showAvatar ? <Avatar name={message.sender_name} size={36} /> : null}
+        </div>
+        <div className="chat-row-main">
+          <div className="chat-row-meta">
+            <span className="chat-row-sender">{own ? 'You' : message.sender_name}</span>
+            <span className="chat-row-role">{roleLabel(message.sender_role)}</span>
           </div>
-        )}
-        <div className="chat-bubble" data-status="failed" role="alert">
-          {message.attachment && <MessageAttachment attachment={message.attachment} />}
-          {message.body && <p className="chat-bubble-text">{message.body}</p>}
-          <div className="chat-bubble-foot">
-            <AlertIcon size={13} />
-            <span>Not sent</span>
-            <button
-              type="button"
-              className="chat-bubble-action"
-              style={{ position: 'static', opacity: 1, width: 22, height: 22 }}
-              onClick={() => onRetry?.(message)}
-              aria-label="Retry sending this message"
-              title="Retry"
-            >
-              <RetryIcon size={13} />
-            </button>
+          <div className="chat-bubble" data-status="failed" role="alert">
+            {message.attachment && <MessageAttachment attachment={message.attachment} />}
+            {message.body && <p className="chat-bubble-text">{message.body}</p>}
+            <div className="chat-bubble-foot">
+              <AlertIcon size={13} />
+              <span>Not sent</span>
+              <button
+                type="button"
+                className="chat-bubble-action"
+                style={{ position: 'static', opacity: 1, width: 22, height: 22 }}
+                onClick={() => onRetry?.(message)}
+                aria-label="Retry sending this message"
+                title="Retry"
+              >
+                <RetryIcon size={13} />
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -97,20 +101,29 @@ export default function MessageBubble({
       data-first={showSender ? 'true' : 'false'}
       data-notice={isNotice ? 'true' : undefined}
     >
-      {isGroup && !own && (
-        <div className="chat-row-avatar">
-          {/* Rendered only on the first of a run; the wrapper keeps height stable. */}
-          {showAvatar ? <Avatar name={message.sender_name} size={28} /> : null}
-        </div>
-      )}
+      <div className="chat-row-avatar">
+        {/* Rendered only on the first of a run; the wrapper keeps height stable. */}
+        {showAvatar ? <Avatar name={message.sender_name} size={36} /> : null}
+      </div>
 
-      <div
-        className="chat-bubble"
-        data-deleted={deleted ? 'true' : undefined}
-        data-status={pending ? 'pending' : undefined}
-        data-highlight={highlighted ? 'true' : undefined}
-        data-notice={isNotice ? 'true' : undefined}
-      >
+      <div className="chat-row-main">
+        {showSender && !deleted && (
+          <div className="chat-row-meta">
+            <span className="chat-row-sender">{own ? 'You' : message.sender_name}</span>
+            <span className="chat-row-role">{roleLabel(message.sender_role)}</span>
+            <time dateTime={message.created_at} title={fullStamp(message.created_at)}>
+              {pending ? 'sending…' : formatTime(message.created_at)}
+            </time>
+          </div>
+        )}
+
+        <div
+          className="chat-bubble"
+          data-deleted={deleted ? 'true' : undefined}
+          data-status={pending ? 'pending' : undefined}
+          data-highlight={highlighted ? 'true' : undefined}
+          data-notice={isNotice ? 'true' : undefined}
+        >
         {(canEdit || canDelete) && !editing && !confirming && (
           <div className="chat-bubble-actions">
             {canEdit && (
@@ -136,13 +149,6 @@ export default function MessageBubble({
                 <TrashIcon size={14} />
               </button>
             )}
-          </div>
-        )}
-
-        {showSender && !deleted && (
-          <div className="chat-bubble-sender">
-            {message.sender_name}
-            <span className="chat-bubble-role">{roleLabel(message.sender_role)}</span>
           </div>
         )}
 
@@ -212,12 +218,15 @@ export default function MessageBubble({
         {!editing && !confirming && !deleted && (
           <div className="chat-bubble-foot">
             {message.edited_at && <span className="chat-bubble-edited">edited</span>}
-            <time dateTime={message.created_at} title={fullStamp(message.created_at)}>
-              {pending ? 'sending…' : formatTime(message.created_at)}
-            </time>
+            {!showSender && (
+              <time dateTime={message.created_at} title={fullStamp(message.created_at)}>
+                {pending ? 'sending…' : formatTime(message.created_at)}
+              </time>
+            )}
             {own && sent && <CheckIcon size={12} />}
           </div>
         )}
+        </div>
       </div>
     </div>
   )

@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import { api } from '../../../api/auth'
 import { toast } from '../../../components/Toast'
+import { fetchSocialAccess } from '../../../api/socialAccess'
 import EmailBuilder from '../../accounts/components/email-builder/EmailBuilder'
 import '../../accounts/pages/bulkEmail.css'
 import CampaignsDeliveryPanel from './CampaignsDeliveryPanel'
@@ -115,6 +116,8 @@ function BulkEmailComposer({ prefill }) {
   const [templates, setTemplates] = useState([])
   const [folders, setFolders] = useState([])
   const [folderId, setFolderId] = useState('')
+  const [subcategories, setSubcategories] = useState([])
+  const [subcategory, setSubcategory] = useState('')
   const [emailValidationStats, setEmailValidationStats] = useState(null)
   const [selectedTemplateId, setSelectedTemplateId] = useState('')
   const [subject, setSubject] = useState('')
@@ -132,7 +135,16 @@ function BulkEmailComposer({ prefill }) {
   const [senderNotice, setSenderNotice] = useState('')
   const [senderTest, setSenderTest] = useState(null)
   const [showSenderPassword, setShowSenderPassword] = useState(false)
+  const [canManageEmail, setCanManageEmail] = useState(false)
   const fileRef = useRef(null)
+
+  useEffect(() => {
+    let alive = true
+    fetchSocialAccess()
+      .then((res) => { if (alive) setCanManageEmail(Boolean(res?.can_manage)) })
+      .catch(() => { if (alive) setCanManageEmail(false) })
+    return () => { alive = false }
+  }, [])
 
   const loadSenders = useCallback(async (preferId = null) => {
     try {
@@ -168,6 +180,22 @@ function BulkEmailComposer({ prefill }) {
       setFolders([...list].sort((a, b) => (Number(b.leadCount) || 0) - (Number(a.leadCount) || 0)))
     }).catch(() => {})
   }, [])
+
+  useEffect(() => {
+    if (source !== 'extractor') {
+      setSubcategories([])
+      setSubcategory('')
+      return undefined
+    }
+    let cancelled = false
+    const qs = folderId ? `?folderId=${encodeURIComponent(folderId)}` : ''
+    apiGet(`/accounts/extractor/subcategories${qs}`)
+      .then((data) => {
+        if (!cancelled) setSubcategories(Array.isArray(data?.subcategories) ? data.subcategories : [])
+      })
+      .catch(() => { if (!cancelled) setSubcategories([]) })
+    return () => { cancelled = true }
+  }, [source, folderId])
 
   useEffect(() => {
     if (!prefill?.nonce) return
@@ -223,6 +251,7 @@ function BulkEmailComposer({ prefill }) {
         const params = new URLSearchParams({ source, limit: '500' })
         if (search.trim()) params.set('search', search.trim())
         if (source === 'extractor' && folderId) params.set('folderId', folderId)
+        if (source === 'extractor' && subcategory) params.set('subcategory', subcategory)
         const data = await apiGet(`/accounts/bulk-email/recipients?${params.toString()}`)
         if (cancelled) return
         const list = Array.isArray(data?.recipients) ? data.recipients : []
@@ -238,7 +267,7 @@ function BulkEmailComposer({ prefill }) {
       }
     }, 300)
     return () => { cancelled = true; clearTimeout(timer) }
-  }, [source, search, manualRecipients, folderId, recipientsVersion])
+  }, [source, search, manualRecipients, folderId, subcategory, recipientsVersion])
 
   const sentCount = useMemo(() => recipients.filter((r) => r.sent).length, [recipients])
   const unsentCount = recipients.length - sentCount
@@ -473,15 +502,34 @@ function BulkEmailComposer({ prefill }) {
               <textarea className="bulk-input bulk-textarea" rows={3} value={manualText} onChange={(e) => setManualText(e.target.value)} placeholder={'one@example.com\ntwo@example.com'} />
             </label>
           ) : source === 'extractor' ? (
-            <label className="bulk-field">
-              <span>FOLDER</span>
-              <select className="bulk-input bulk-select" value={folderId} onChange={(e) => setFolderId(e.target.value)}>
-                <option value="">All folders</option>
-                {folders.map((f) => (
-                  <option key={f.id} value={f.id}>{f.name}</option>
-                ))}
-              </select>
-            </label>
+            <>
+              <label className="bulk-field">
+                <span>FOLDER</span>
+                <select
+                  className="bulk-input bulk-select"
+                  value={folderId}
+                  onChange={(e) => { setFolderId(e.target.value); setSubcategory('') }}
+                >
+                  <option value="">All folders</option>
+                  {folders.map((f) => (
+                    <option key={f.id} value={f.id}>{f.name}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="bulk-field">
+                <span>SUBCATEGORY</span>
+                <select
+                  className="bulk-input bulk-select"
+                  value={subcategory}
+                  onChange={(e) => setSubcategory(e.target.value)}
+                >
+                  <option value="">All subcategories</option>
+                  {subcategories.map((s) => (
+                    <option key={s.name} value={s.name}>{s.name} ({s.count})</option>
+                  ))}
+                </select>
+              </label>
+            </>
           ) : (
             <label className="bulk-field">
               <span>SEARCH</span>
@@ -505,7 +553,7 @@ function BulkEmailComposer({ prefill }) {
         </div>
         <div className="bulk-email-list-head">
           <span>
-            {loading ? 'Loading recipients…' : `${visibleRecipients.length}${sentFilter === 'all' ? ` of ${recipients.length}` : ''} ${source === 'extractor' ? 'valid ' : ''}recipient${visibleRecipients.length === 1 ? '' : 's'}${selectedFolder ? ` · ${selectedFolder.name}` : ''}`}
+            {loading ? 'Loading recipients…' : `${visibleRecipients.length}${sentFilter === 'all' ? ` of ${recipients.length}` : ''} ${source === 'extractor' ? 'valid ' : ''}recipient${visibleRecipients.length === 1 ? '' : 's'}${selectedFolder ? ` · ${selectedFolder.name}` : ''}${subcategory ? ` / ${subcategory}` : ''}`}
             {!loading && recipients.length > 0 && (
               <> · <strong>{sentCount} sent</strong> · {unsentCount} unsent</>
             )}
@@ -579,36 +627,42 @@ function BulkEmailComposer({ prefill }) {
             )}
           </select>
           {selectedCompanyId && sendersForCompany.length === 0 && (
-            <span className="bulk-sender-hint">No sender added for this company / NGO yet. Use + Add sender to add its email.</span>
+            <span className="bulk-sender-hint">
+              {canManageEmail
+                ? 'No sender added for this company / NGO yet. Use + Add sender to add its email.'
+                : 'No email account assigned to you yet — ask the Digital Head.'}
+            </span>
           )}
         </div>
         <div className="bulk-field">
           <div className="bulk-label-row">
             <span>SEND FROM</span>
             <div className="bulk-sender-links">
-              <button
-                type="button"
-                className="bulk-link-btn"
-                onClick={() => {
-                  if (showSenderForm) resetSenderForm()
-                  else {
-                    setSenderForm({
-                      ...defaultSenderForm(),
-                      company_id: selectedCompanyId || '',
-                      display_name: entityOptions.find((c) => String(c.id) === String(selectedCompanyId))?.name || '',
-                      email: entityOptions.find((c) => String(c.id) === String(selectedCompanyId))?.email || '',
-                    })
-                    setEditingSenderId(null)
-                    setShowSenderForm(true)
-                    setShowSenderList(false)
-                    setSenderError('')
-                    setSenderNotice('')
-                  }
-                }}
-              >
-                {showSenderForm ? 'Close' : '+ Add sender'}
-              </button>
-              {sendersForCompany.length > 0 && (
+              {canManageEmail && (
+                <button
+                  type="button"
+                  className="bulk-link-btn"
+                  onClick={() => {
+                    if (showSenderForm) resetSenderForm()
+                    else {
+                      setSenderForm({
+                        ...defaultSenderForm(),
+                        company_id: selectedCompanyId || '',
+                        display_name: entityOptions.find((c) => String(c.id) === String(selectedCompanyId))?.name || '',
+                        email: entityOptions.find((c) => String(c.id) === String(selectedCompanyId))?.email || '',
+                      })
+                      setEditingSenderId(null)
+                      setShowSenderForm(true)
+                      setShowSenderList(false)
+                      setSenderError('')
+                      setSenderNotice('')
+                    }
+                  }}
+                >
+                  {showSenderForm ? 'Close' : '+ Add sender'}
+                </button>
+              )}
+              {canManageEmail && sendersForCompany.length > 0 && (
                 <button type="button" className="bulk-link-btn" onClick={() => setShowSenderList((v) => !v)}>
                   {showSenderList ? 'Hide list' : `Manage (${sendersForCompany.length})`}
                 </button>
@@ -616,7 +670,7 @@ function BulkEmailComposer({ prefill }) {
             </div>
           </div>
           <select className="bulk-input bulk-select" value={senderId} onChange={(e) => setSenderId(e.target.value)} disabled={!sendersForCompany.length}>
-            {sendersForCompany.length === 0 && <option value="">{selectedCompanyId ? 'No sender for this company' : 'No sender configured'}</option>}
+            {sendersForCompany.length === 0 && <option value="">{selectedCompanyId ? 'No sender for this company' : (canManageEmail ? 'No sender configured' : 'No email account assigned to you')}</option>}
             {sendersForCompany.map((s) => <option key={s.id} value={s.id}>{s.email}{s.display_name ? ` — ${s.display_name}` : ''}</option>)}
           </select>
           {sendersForCompany.length > 0 && <span className="bulk-sender-hint">The campaign is sent from the selected account.</span>}
@@ -625,6 +679,9 @@ function BulkEmailComposer({ prefill }) {
 
           {showSenderList && sendersForCompany.length > 0 && (
             <div className="bulk-sender-list">
+              {!canManageEmail && (
+                <div className="bulk-sender-hint">Your assigned email accounts. Only the Digital Head can change them.</div>
+              )}
               {sendersForCompany.map((sender) => {
                 const test = senderTest?.id === sender.id ? senderTest : null
                 return (
@@ -633,11 +690,13 @@ function BulkEmailComposer({ prefill }) {
                       <strong>{sender.email}</strong>
                       <span>{companyName(sender.company_id) ? `${companyName(sender.company_id)} · ` : ''}{sender.display_name || 'No display name'} · {sender.smtp_host || 'smtp.gmail.com'}:{sender.smtp_port || 465} · Password ••••••••</span>
                     </div>
-                    <div className="bulk-sender-row-actions">
-                      <button type="button" className="bulk-link-btn" onClick={() => startEditSender(sender)}>Edit</button>
-                      <button type="button" className="bulk-link-btn" onClick={() => testSender(sender)} disabled={test?.status === 'testing'}>{test?.status === 'testing' ? 'Testing…' : 'Test'}</button>
-                      <button type="button" className="bulk-link-btn bulk-danger-link" onClick={() => removeSender(sender)}>Delete</button>
-                    </div>
+                    {canManageEmail && (
+                      <div className="bulk-sender-row-actions">
+                        <button type="button" className="bulk-link-btn" onClick={() => startEditSender(sender)}>Edit</button>
+                        <button type="button" className="bulk-link-btn" onClick={() => testSender(sender)} disabled={test?.status === 'testing'}>{test?.status === 'testing' ? 'Testing…' : 'Test'}</button>
+                        <button type="button" className="bulk-link-btn bulk-danger-link" onClick={() => removeSender(sender)}>Delete</button>
+                      </div>
+                    )}
                     {test && test.status !== 'testing' && (
                       <div className={`bulk-sender-test ${test.status === 'ok' ? 'is-ok' : 'is-fail'}`}>{test.message}</div>
                     )}
@@ -647,7 +706,7 @@ function BulkEmailComposer({ prefill }) {
             </div>
           )}
 
-          {showSenderForm && (
+          {canManageEmail && showSenderForm && (
             <div className="bulk-sender-panel">
               {editingSenderId && (
                 <div className="bulk-sender-hint">Editing {senderForm.email}. Leave the password blank to keep the current one.</div>
@@ -767,10 +826,25 @@ function BulkEmailComposer({ prefill }) {
 }
 
 /* ------------------------------ Email History ------------------------------ */
+const LOG_STATUS_LABEL = {
+  queued: 'Queued',
+  processing: 'Sending',
+  completed: 'Completed',
+  partial: 'Partial',
+  failed: 'Failed',
+  cancelled: 'Cancelled',
+  interrupted: 'Interrupted',
+}
+
 function EmailHistoryPanel() {
   const [logs, setLogs] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [selectedLog, setSelectedLog] = useState(null)
+  const [detailFilter, setDetailFilter] = useState('all')
+  const [detailQuery, setDetailQuery] = useState('')
+  const [exporting, setExporting] = useState(false)
+
   const load = useCallback(async () => {
     setLoading(true); setError('')
     try {
@@ -780,53 +854,256 @@ function EmailHistoryPanel() {
   }, [])
   useEffect(() => { load() }, [load])
 
+  const openLog = async (log) => {
+    setSelectedLog({ ...log, recipients: [], loading: true })
+    setDetailFilter('all')
+    setDetailQuery('')
+    try {
+      const data = await apiGet(`/accounts/bulk-email/logs/${log.id}`)
+      setSelectedLog({ ...data, loading: false })
+    } catch (e) {
+      setSelectedLog({ ...log, recipients: [], loading: false, detailError: e?.message || 'Could not load recipient details.' })
+    }
+  }
+
+  useEffect(() => {
+    if (!selectedLog) return undefined
+    const onKey = (e) => { if (e.key === 'Escape') setSelectedLog(null) }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [selectedLog])
+
+  const recipients = Array.isArray(selectedLog?.recipients) ? selectedLog.recipients : []
+  const listSent = recipients.filter((r) => r?.ok === true).length
+  const listFailed = recipients.filter((r) => r?.ok === false).length
+  const listPending = recipients.filter((r) => r?.ok !== true && r?.ok !== false).length
+  const statTotal = Number(selectedLog?.total_recipients ?? recipients.length) || 0
+  const statSent = Number(selectedLog?.sent_count ?? listSent) || 0
+  const statFailed = Number(selectedLog?.failed_count ?? listFailed) || 0
+  const statPending = Math.max(0, statTotal - statSent - statFailed)
+  const dq = detailQuery.trim().toLowerCase()
+  const visibleRecipients = recipients.filter((r) => {
+    if (detailFilter === 'sent' && r?.ok !== true) return false
+    if (detailFilter === 'failed' && r?.ok !== false) return false
+    if (detailFilter === 'pending' && (r?.ok === true || r?.ok === false)) return false
+    if (!dq) return true
+    return String(r?.email || '').toLowerCase().includes(dq)
+      || String(r?.name || '').toLowerCase().includes(dq)
+      || String(r?.error || '').toLowerCase().includes(dq)
+  })
+
+  const exportFiltered = async () => {
+    if (exporting || visibleRecipients.length === 0) return
+    setExporting(true)
+    try {
+      const XLSX = await import('xlsx')
+      const rows = visibleRecipients.map((r) => {
+        const status = r?.ok === true ? 'Sent' : r?.ok === false ? 'Failed' : 'Pending'
+        const reason = r?.ok === false
+          ? (r?.error || 'Unknown delivery error')
+          : r?.ok !== true && selectedLog?.last_error ? selectedLog.last_error : ''
+        return {
+          Email: r?.email || '',
+          Name: r?.name || '',
+          Status: status,
+          'Failure Reason': reason,
+          Subject: selectedLog?.subject || '',
+          Sender: selectedLog?.sender_email || '',
+          'Sent At': fmtDateTime(selectedLog?.created_at),
+        }
+      })
+      const ws = XLSX.utils.json_to_sheet(rows)
+      const wb = XLSX.utils.book_new()
+      XLSX.utils.book_append_sheet(wb, ws, `${detailFilter === 'all' ? 'All' : detailFilter[0].toUpperCase() + detailFilter.slice(1)} Recipients`.slice(0, 31))
+      const subjectSlug = String(selectedLog?.subject || 'email-campaign').replace(/[^a-z0-9]+/gi, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'email-campaign'
+      const stamp = new Date().toISOString().slice(0, 10)
+      XLSX.writeFile(wb, `${subjectSlug}-${detailFilter}-${stamp}.xlsx`)
+      toast('success', `Exported ${rows.length} ${detailFilter === 'all' ? '' : `${detailFilter} `}recipient${rows.length === 1 ? '' : 's'}.`)
+    } catch (e) {
+      toast('error', e?.message || 'Could not export recipients.')
+    } finally {
+      setExporting(false)
+    }
+  }
+
   return (
-    <section className="bulk-card bulk-email-history-card" aria-label="Email Send History">
-      <div className="bulk-email-section-head">
-        <div>
-          <h2>Email Send History</h2>
-          <p>Recent bulk email dispatches, sender accounts, and delivery counts.</p>
+    <>
+      <section className="bulk-card bulk-email-history-card" aria-label="Email Send History">
+        <div className="bulk-email-section-head">
+          <div>
+            <h2>Email Send History</h2>
+            <p>Recent bulk email dispatches, sender accounts, and delivery counts. Click a row to see every recipient and failure reason.</p>
+          </div>
+          <div className="bulk-email-section-actions">
+            <span className="bulk-selected-pill">{logs.length} batches</span>
+            <button type="button" className="bulk-btn-soft" onClick={load} disabled={loading}><Icon name="refresh" size={14} /> Refresh</button>
+          </div>
         </div>
-        <div className="bulk-email-section-actions">
-          <span className="bulk-selected-pill">{logs.length} batches</span>
-          <button type="button" className="bulk-btn-soft" onClick={load} disabled={loading}><Icon name="refresh" size={14} /> Refresh</button>
-        </div>
-      </div>
-      {error && <div className="bulk-inline-error">{error}</div>}
-      <div className="bulk-table-scroll">
-        <table className="bulk-clean-table">
-          <thead>
-            <tr>
-              <th>Subject</th>
-              <th>Sender</th>
-              <th>Template</th>
-              <th className="num">Delivered</th>
-              <th className="num">Bounced</th>
-              <th className="num">Sent At</th>
-            </tr>
-          </thead>
-          <tbody>
-            {loading && <tr><td colSpan={6} className="bulk-table-empty">Loading email history…</td></tr>}
-            {!loading && logs.length === 0 && <tr><td colSpan={6} className="bulk-table-empty">No email campaigns sent yet.</td></tr>}
-            {!loading && logs.map((log) => (
-              <tr key={log.id}>
-                <td className="bulk-ct-strong">{log.subject || '—'}</td>
-                <td className="bulk-ct-soft">{log.sender_email || '—'}</td>
-                <td><span className="bulk-soft-pill">{SOURCE_LABEL[log.source] || log.source || '—'}</span></td>
-                <td className="num bulk-ct-delivered">{Number(log.sent_count || 0)} / {Number(log.total_recipients || 0)}</td>
-                <td className={`num ${Number(log.failed_count || 0) > 0 ? 'bulk-ct-bounced' : 'bulk-ct-soft'}`}>{Number(log.failed_count || 0)}</td>
-                <td className="num bulk-ct-soft">{fmtDateTime(log.created_at)}</td>
+        {error && <div className="bulk-inline-error">{error}</div>}
+        <div className="bulk-table-scroll">
+          <table className="bulk-clean-table">
+            <thead>
+              <tr>
+                <th>Subject</th>
+                <th>Sender</th>
+                <th>Template</th>
+                <th className="num">Delivered</th>
+                <th className="num">Bounced</th>
+                <th className="num">Sent At</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </section>
+            </thead>
+            <tbody>
+              {loading && <tr><td colSpan={6} className="bulk-table-empty">Loading email history...</td></tr>}
+              {!loading && logs.length === 0 && <tr><td colSpan={6} className="bulk-table-empty">No email campaigns sent yet.</td></tr>}
+              {!loading && logs.map((log) => (
+                <tr
+                  key={log.id}
+                  className="bulk-log-row"
+                  role="button"
+                  tabIndex={0}
+                  title="Click to view sent and failed recipients"
+                  onClick={() => openLog(log)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openLog(log) }
+                  }}
+                >
+                  <td className="bulk-ct-strong">{log.subject || '—'}</td>
+                  <td className="bulk-ct-soft">{log.sender_email || '—'}</td>
+                  <td><span className="bulk-soft-pill">{SOURCE_LABEL[log.source] || log.source || '—'}</span></td>
+                  <td className="num bulk-ct-delivered">{Number(log.sent_count || 0)} / {Number(log.total_recipients || 0)}</td>
+                  <td className={`num ${Number(log.failed_count || 0) > 0 ? 'bulk-ct-bounced' : 'bulk-ct-soft'}`}>{Number(log.failed_count || 0)}</td>
+                  <td className="num bulk-ct-soft">{fmtDateTime(log.created_at)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      {selectedLog && (
+        <div className="bulk-mail-modal-overlay" onClick={() => setSelectedLog(null)}>
+          <div className="bulk-mail-modal bulk-log-modal" role="dialog" aria-modal="true" aria-label="Email send details" onClick={(e) => e.stopPropagation()}>
+            <div className="bulk-mail-modal-head bulk-log-modal-head">
+              <div className="bulk-log-head-text">
+                <h3>{selectedLog.subject || 'Email campaign'}</h3>
+                <div className="bulk-log-sub">
+                  <span>{selectedLog.sender_email || '—'}</span>
+                  <span>·</span>
+                  <span>{SOURCE_LABEL[selectedLog.source] || selectedLog.source || '—'}</span>
+                  <span>·</span>
+                  <span>{fmtDateTime(selectedLog.created_at)}</span>
+                  {selectedLog.status && (
+                    <span className={`bulk-log-status is-${selectedLog.status}`}>{LOG_STATUS_LABEL[selectedLog.status] || selectedLog.status}</span>
+                  )}
+                </div>
+              </div>
+              <button type="button" className="bulk-log-close" onClick={() => setSelectedLog(null)} aria-label="Close details">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
+              </button>
+            </div>
+
+            <div className="bulk-mail-modal-body bulk-log-modal-body">
+              <div className="bulk-log-stats">
+                <div className="bulk-log-stat">
+                  <span>Total recipients</span>
+                  <strong>{statTotal.toLocaleString('en-IN')}</strong>
+                </div>
+                <div className="bulk-log-stat is-sent">
+                  <span>Sent</span>
+                  <strong>{statSent.toLocaleString('en-IN')}</strong>
+                </div>
+                <div className="bulk-log-stat is-failed">
+                  <span>Failed</span>
+                  <strong>{statFailed.toLocaleString('en-IN')}</strong>
+                </div>
+                <div className="bulk-log-stat is-pending">
+                  <span>Pending</span>
+                  <strong>{statPending.toLocaleString('en-IN')}</strong>
+                </div>
+              </div>
+
+              {selectedLog.last_error && (
+                <div className="bulk-log-banner is-error">
+                  <strong>Campaign error:</strong> {selectedLog.last_error}
+                </div>
+              )}
+              {selectedLog.detailError && <div className="bulk-inline-error">{selectedLog.detailError}</div>}
+
+              <div className="bulk-log-toolbar">
+                <div className="bulk-log-filters" role="tablist" aria-label="Recipient status filter">
+                  {[
+                    ['all', `All ${recipients.length}`],
+                    ['sent', `Sent ${listSent}`],
+                    ['failed', `Failed ${listFailed}`],
+                    ['pending', `Pending ${listPending}`],
+                  ].map(([key, label]) => (
+                    <button key={key} type="button" role="tab" aria-selected={detailFilter === key}
+                      className={`bulk-log-filter${detailFilter === key ? ' is-active' : ''}${key === 'failed' ? ' is-failed' : ''}`}
+                      onClick={() => setDetailFilter(key)}>
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <div className="bulk-log-tools">
+                  <label className="bulk-log-search">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" /></svg>
+                    <input type="search" value={detailQuery} onChange={(e) => setDetailQuery(e.target.value)}
+                      placeholder="Search email or reason..." aria-label="Search recipients" />
+                  </label>
+                  <button type="button" className="bulk-log-export" onClick={exportFiltered}
+                    disabled={exporting || selectedLog.loading || visibleRecipients.length === 0}
+                    title={`Export ${detailFilter === 'all' ? 'all' : detailFilter} recipients${detailQuery.trim() ? ' matching the search' : ''} as Excel`}>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="7 10 12 15 17 10" /><line x1="12" y1="15" x2="12" y2="3" /></svg>
+                    <span>{exporting ? 'Exporting...' : `Export (${visibleRecipients.length})`}</span>
+                  </button>
+                </div>
+              </div>
+
+              {selectedLog.loading ? (
+                <div className="bulk-log-empty">Loading recipient details...</div>
+              ) : recipients.length === 0 ? (
+                <div className="bulk-log-empty">No recipient-level details were stored for this campaign.</div>
+              ) : visibleRecipients.length === 0 ? (
+                <div className="bulk-log-empty">No recipients match this filter.</div>
+              ) : (
+                <div className="bulk-log-list">
+                  {visibleRecipients.map((r, i) => {
+                    const status = r?.ok === true ? 'sent' : r?.ok === false ? 'failed' : 'pending'
+                    const reason = r?.error || (status === 'failed' ? 'Unknown delivery error' : '')
+                    return (
+                      <div key={`${r?.email || 'row'}-${i}`} className={`bulk-log-rowitem is-${status}`}>
+                        <div className="bulk-log-recipient">
+                          <div className="bulk-log-email">{r?.email || '—'}</div>
+                          {r?.name && <div className="bulk-log-name">{r.name}</div>}
+                        </div>
+                        <span className={`bulk-log-pill is-${status}`}>
+                          {status === 'sent' ? 'Sent' : status === 'failed' ? 'Failed' : 'Pending'}
+                        </span>
+                        {status === 'failed' && (
+                          <div className="bulk-log-reason">
+                            <strong>Reason:</strong> {reason}
+                          </div>
+                        )}
+                        {status === 'pending' && selectedLog.last_error && (
+                          <div className="bulk-log-reason is-muted">
+                            <strong>Not processed:</strong> {selectedLog.last_error}
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </>
   )
 }
 
 /* ------------------------------ Email Templates ------------------------------ */
-function EmailTemplatesPanel({ onUse, onOpenBuilder, refreshKey }) {
+function EmailTemplatesPanel({ onUse, onOpenBuilder, refreshKey, canManage = false }) {
   const [templates, setTemplates] = useState([])
   const [companies, setCompanies] = useState([])
   const [ngos, setNgos] = useState([])
@@ -912,7 +1189,7 @@ function EmailTemplatesPanel({ onUse, onOpenBuilder, refreshKey }) {
 
   return (
     <>
-      <section className="bulk-card bulk-templates-card" aria-label="Add Email Template">
+      <section className="bulk-card bulk-templates-card" aria-label="Add Email Template" style={!canManage ? { display: 'none' } : undefined}>
         <div className="bulk-email-section-head">
           <div>
             <h2>Add template</h2>
@@ -964,7 +1241,7 @@ function EmailTemplatesPanel({ onUse, onOpenBuilder, refreshKey }) {
         <div className="bulk-email-section-head">
           <div>
             <h2>Saved templates</h2>
-            <p>{visibleTemplates.length} template{visibleTemplates.length === 1 ? '' : 's'} available{filterCompanyId ? ` for ${entityName(filterCompanyId)}` : ''}</p>
+            <p>{visibleTemplates.length} template{visibleTemplates.length === 1 ? '' : 's'} available{filterCompanyId ? ` for ${entityName(filterCompanyId)}` : ''}{!canManage ? ' — managed by the Digital Head, ready to use' : ''}</p>
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
             <select className="bulk-input bulk-select" style={{ minWidth: 210 }} value={filterCompanyId} onChange={(e) => setFilterCompanyId(e.target.value)} aria-label="Filter templates by company or NGO">
@@ -1013,9 +1290,13 @@ function EmailTemplatesPanel({ onUse, onOpenBuilder, refreshKey }) {
                     <td className="right">
                       <div className="bulk-template-actions">
                         <button type="button" className="bulk-mini-btn is-primary" onClick={() => use(t)}>Use</button>
-                        <button type="button" className="bulk-mini-btn" onClick={() => editTemplate(t)} title="Edit name, subject and body">Edit</button>
-                        <button type="button" className="bulk-mini-btn" onClick={() => onOpenBuilder(String(t.id))} title="Edit this template in Email Builder">Builder</button>
-                        <button type="button" className="bulk-mini-btn is-danger" onClick={() => remove(t)}>Delete</button>
+                        {canManage && (
+                          <>
+                            <button type="button" className="bulk-mini-btn" onClick={() => editTemplate(t)} title="Edit name, subject and body">Edit</button>
+                            <button type="button" className="bulk-mini-btn" onClick={() => onOpenBuilder(String(t.id))} title="Edit this template in Email Builder">Builder</button>
+                            <button type="button" className="bulk-mini-btn is-danger" onClick={() => remove(t)}>Delete</button>
+                          </>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -1335,6 +1616,15 @@ export default function SocialBulk({ channel = 'email' }) {
   const [builderTemplateId, setBuilderTemplateId] = useState(null)
   const [builderOpen, setBuilderOpen] = useState(false)
   const [templatesVersion, setTemplatesVersion] = useState(0)
+  const [canManageBulk, setCanManageBulk] = useState(false)
+
+  useEffect(() => {
+    let alive = true
+    fetchSocialAccess()
+      .then((res) => { if (alive) setCanManageBulk(Boolean(res?.can_manage)) })
+      .catch(() => { if (alive) setCanManageBulk(false) })
+    return () => { alive = false }
+  }, [])
 
   useEffect(() => {
     setTab(isWhatsApp ? 'whatsapp-bulk' : 'email')
@@ -1390,6 +1680,7 @@ export default function SocialBulk({ channel = 'email' }) {
           {!builderOpen ? (
             <EmailTemplatesPanel
               refreshKey={templatesVersion}
+              canManage={canManageBulk}
               onUse={(template) => {
                 setTemplatePrefill({ id: template.id, subject: template.subject, body: template.body, html: template.has_design ? (template.html || '') : '', nonce: Date.now() })
                 setTab('email')

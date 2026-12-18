@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { blockLabel } from './blocks';
+import { blockLabel, richTextToHtml } from './blocks';
 
 function BlockPreview({ block }) {
   switch (block.type) {
@@ -11,18 +11,18 @@ function BlockPreview({ block }) {
         : <div className="eb-block-preview-muted">No image selected</div>;
 
     case 'heading':
-      return <div className="eb-block-preview-text" style={{ fontWeight: 800, fontSize: 15 }}>{block.text || 'Empty heading'}</div>;
+      return <div className="eb-block-preview-text" style={{ fontWeight: 800, fontSize: 15 }} dangerouslySetInnerHTML={{ __html: block.text ? richTextToHtml(block.text) : 'Empty heading' }} />;
 
     case 'text':
-      return <div className="eb-block-preview-text">{block.text || 'Empty text block'}</div>;
+      return <div className="eb-block-preview-text" dangerouslySetInnerHTML={{ __html: block.text ? richTextToHtml(block.text) : 'Empty text block' }} />;
 
     case 'imageText':
       return (
         <div style={{ display: 'flex', gap: 10, alignItems: 'flex-start' }}>
           {block.src ? <img className="eb-block-thumb" src={block.src} alt={block.alt || ''} style={{ width: 90, height: 70 }} /> : null}
           <div style={{ minWidth: 0 }}>
-            <div className="eb-block-preview-text" style={{ fontWeight: 700 }}>{block.heading || 'Heading'}</div>
-            <div className="eb-block-preview-text">{block.text || 'Text'}</div>
+            <div className="eb-block-preview-text" style={{ fontWeight: 700 }} dangerouslySetInnerHTML={{ __html: block.heading ? richTextToHtml(block.heading) : 'Heading' }} />
+            <div className="eb-block-preview-text" dangerouslySetInnerHTML={{ __html: block.text ? richTextToHtml(block.text) : 'Text' }} />
           </div>
         </div>
       );
@@ -71,7 +71,7 @@ function BlockPreview({ block }) {
       return <div style={{ height: Math.min(Number(block.height ?? 24), 60), background: 'repeating-linear-gradient(45deg, #f8fafc, #f8fafc 6px, #eef2f1 6px, #eef2f1 12px)', borderRadius: 6 }} />;
 
     case 'footer':
-      return <div className="eb-block-preview-muted" style={{ whiteSpace: 'pre-wrap' }}>{block.text || 'Footer'}</div>;
+      return <div className="eb-block-preview-muted" dangerouslySetInnerHTML={{ __html: block.text ? richTextToHtml(block.text) : 'Footer' }} />;
 
     default:
       return <div className="eb-block-preview-muted">{blockLabel(block.type)}</div>;

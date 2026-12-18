@@ -249,7 +249,8 @@ export default function ChatComposer({ conversation, me, onSend, disabled, disab
           aria-label="Send message"
           title="Send"
         >
-          <SendIcon size={17} />
+          <span className="chat-send-label">Send</span>
+          <SendIcon size={15} />
         </button>
       </div>
 

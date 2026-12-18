@@ -1,7 +1,9 @@
 import { useState, useEffect, useCallback } from 'react'
+import { Plus, Search, UploadCloud, FileSpreadsheet } from 'lucide-react'
 import { api } from '../api/auth'
 import * as XLSX from 'xlsx'
 import { isFreshStation } from '../../../lib/stations'
+import './dataManagementNew.css'
 
 const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
 
@@ -181,62 +183,87 @@ function ImportForm({ dataSources, onError, onBatchUpdate, endpoint, showSample,
 
   return (
     <>
-      <div className="sa-card">
-        <h3 className="sa-card-title">{endpoint === '/data-import/upload-old' ? 'Upload Old Donor Data' : 'Upload Data'}</h3>
-        {endpoint === '/data-import/upload-old' && (
-          <p className="sa-muted" style={{marginBottom:12}}>Each row creates a new donor profile entry. Duplicate mobile numbers are allowed.</p>
-        )}
-        <div style={{display:'flex',flexDirection:'column',gap:12}}>
-          <label className="field">Import Date <input type="date" value={date} onChange={e => setDate(e.target.value)} /></label>
-          <label className="field">Data Source
-            <select value={dataSourceId} onChange={e => setDataSourceId(e.target.value)}>
-              <option value="">— Select —</option>
-              {dataSources.map(ds => <option key={ds.id} value={ds.id}>{ds.name}</option>)}
-            </select>
-          </label>
-          <label className="field">Data Category
+      <section className="dm-card dm-panel" aria-label="Upload Data">
+        <div className="dm-panel-head">
+          <h2>{endpoint === '/data-import/upload-old' ? 'Upload Old Donor Data' : 'Upload Data'}</h2>
+          <p>
+            {endpoint === '/data-import/upload-old'
+              ? 'Each row creates a new donor profile entry. Duplicate mobile numbers are allowed.'
+              : 'Import Excel or CSV donor sheets and assign to target NGOs.'}
+          </p>
+        </div>
+        <div className="dm-form">
+          <div className="dm-form-grid">
+            <label className="dm-field">
+              <span className="dm-label">Import Date</span>
+              <input type="date" value={date} onChange={e => setDate(e.target.value)} />
+            </label>
+            <label className="dm-field">
+              <span className="dm-label">Data Source</span>
+              <select value={dataSourceId} onChange={e => setDataSourceId(e.target.value)}>
+                <option value="">— Select —</option>
+                {dataSources.map(ds => <option key={ds.id} value={ds.id}>{ds.name}</option>)}
+              </select>
+            </label>
+          </div>
+          <label className="dm-field">
+            <span className="dm-label">Data Category</span>
             <input type="text" value={dataCategory} onChange={e => setDataCategory(e.target.value)} placeholder="e.g. Naresh Data, IB FD Stations" />
           </label>
-          <label className="field">Excel / CSV File <input type="file" accept=".xlsx,.xls,.csv" onChange={handleFileChange} /></label>
-          {inspecting && <p className="sa-muted" style={{fontSize:12}}>Inspecting file...</p>}
+          <div className="dm-field">
+            <span className="dm-label">Excel / CSV File</span>
+            <label className="dm-dropzone">
+              <div className="dm-dropzone-left">
+                <span className="dm-dropzone-ico"><UploadCloud size={22} /></span>
+                <div>
+                  <div className="dm-dropzone-title">Choose Excel or CSV file</div>
+                  <div className="dm-dropzone-sub">
+                    {file ? file.name : 'Supports .xlsx, .xls, and .csv up to 25 MB'}
+                  </div>
+                </div>
+              </div>
+              <span className="dm-browse">Browse</span>
+              <input type="file" accept=".xlsx,.xls,.csv" onChange={handleFileChange} />
+            </label>
+          </div>
+          {inspecting && <p className="dm-hint">Inspecting file...</p>}
           {sheets.length > 0 && (
-            <div style={{display:'flex',flexWrap:'wrap',gap:8,alignItems:'center'}}>
-              <span style={{fontSize:12,color:'var(--ink-soft)',fontWeight:500}}>Sheets:</span>
-              {sheets.map(s => (
-                <label key={s} style={{display:'flex',alignItems:'center',gap:4,cursor:'pointer',fontSize:13,
-                  background:selectedSheets[s]?'var(--primary-light, #eef2ff)':'#f5f5f5',padding:'4px 10px',borderRadius:6,border:'1px solid var(--line, #e5e7eb)'}}>
-                  <input type="checkbox" checked={!!selectedSheets[s]} onChange={() => toggleSheet(s)} />{s}
+            <div className="dm-pill-row">
+              <span className="dm-label">Sheets:</span>
+              {sheets.map(sh => (
+                <label key={sh} className={`dm-check-pill${selectedSheets[sh] ? ' is-checked' : ''}`}>
+                  <input type="checkbox" checked={!!selectedSheets[sh]} onChange={() => toggleSheet(sh)} />
+                  {sh}
                 </label>
               ))}
             </div>
           )}
           {ngos && ngos.length > 0 && (
-            <div style={{display:'flex',flexWrap:'wrap',gap:8,alignItems:'center'}}>
-              <span style={{fontSize:12,color:'var(--ink-soft)',fontWeight:500}}>NGOs:</span>
+            <div className="dm-pill-row">
+              <span className="dm-label">NGOs:</span>
               {ngos.map(ngo => (
-                <label key={ngo.id} style={{display:'flex',alignItems:'center',gap:4,cursor:'pointer',fontSize:13,
-                  background: (selectedNgoIds||[]).includes(ngo.id) ? '#eef2ff' : '#f5f5f5',
-                  padding:'4px 10px', borderRadius:6, border:'1px solid var(--line, #e5e7eb)'}}>
-                  <input type="checkbox" checked={(selectedNgoIds||[]).includes(ngo.id)}
+                <label key={ngo.id} className={`dm-check-pill${(selectedNgoIds || []).includes(ngo.id) ? ' is-checked' : ''}`}>
+                  <input type="checkbox" checked={(selectedNgoIds || []).includes(ngo.id)}
                     onChange={() => onNgoChange && onNgoChange(ngo.id)} />
                   {ngo.name}
                 </label>
               ))}
             </div>
           )}
-          <div className="sa-filters" style={{marginTop:8}}>
-            <button className="btn btn-primary" onClick={handleImport} disabled={importing || !file || !dataSourceId}>
-              {importing ? 'Importing…' : 'Upload & Import'}
+          <div className="dm-actions-row">
+            <button type="button" className="dm-btn is-primary" onClick={handleImport} disabled={importing || !file || !dataSourceId}>
+              <UploadCloud size={16} />
+              <span>{importing ? 'Importing...' : 'Upload & Import'}</span>
             </button>
-            {showSample && <button className="btn" onClick={downloadSample}>Download Sample</button>}
-            {showTestSheet && <button className="btn" onClick={downloadTestSheet}>Download Test Sheet</button>}
+            {showSample && <button type="button" className="dm-btn" onClick={downloadSample}>Download Sample</button>}
+            {showTestSheet && <button type="button" className="dm-btn" onClick={downloadTestSheet}>Download Test Sheet</button>}
           </div>
         </div>
-      </div>
+      </section>
       {progress && <ProgressModal current={progress.current} total={progress.total} label={progress.label} />}
 
       {result && (
-        <div className="sa-card">
+        <div className="sa-card dm-result-card">
           <h3 className="sa-card-title" style={{color:'#10b981'}}>Import Complete</h3>
           <div className="sa-stat-grid" style={{gridTemplateColumns:'repeat(auto-fit, minmax(120px, 1fr))'}}>
             <div className="sa-stat-card"><div className="sa-stat-label">Total in File</div><div className="sa-stat-value">{result.total_in_file}</div></div>
@@ -508,6 +535,7 @@ function FreshDataImport({ dataSources, ngos, onError, onBatchUpdate, stationsBy
 export default function DataManagement() {
   const [tab, setTab] = useState('import')
   const [sources, setSources] = useState([])
+  const [sourceSearch, setSourceSearch] = useState('')
   const [showForm, setShowForm] = useState(false)
   const [edit, setEdit] = useState(null)
   const [form, setForm] = useState({ name: '' })
@@ -590,6 +618,9 @@ export default function DataManagement() {
     catch (e) { setErr(e.message) }
   }
 
+  const activeSourceCount = sources.filter(src => src.is_active !== false).length
+  const filteredSources = sources.filter(src => !sourceSearch.trim() || String(src.name || '').toLowerCase().includes(sourceSearch.trim().toLowerCase()))
+
   if (selectedBatch) {
     return (
       <div className="sa-page">
@@ -624,44 +655,103 @@ export default function DataManagement() {
   }
 
   return (
-    <div className="sa-page">
-      <div className="sa-page-header"><h3>Data Management</h3></div>
-      {err && <div className="sa-err-card">{err}</div>}
+    <div className="sa-page dm-page">
+      <header className="dm-head">
+        <div className="dm-head-copy">
+          <div className="dm-eyebrow-row">
+            <span className="dm-eyebrow">Super Admin · Data Ops</span>
+            <span className="dm-eyebrow-dot">·</span>
+            <span className="dm-eyebrow-soft">{activeSourceCount} active source{activeSourceCount === 1 ? '' : 's'}</span>
+          </div>
+          <h1>Data Management</h1>
+          <p>Configure donor data sources, import fresh or legacy sheets, and distribute records across NGOs.</p>
+        </div>
+        <button type="button" className="dm-btn is-primary" onClick={openNew}>
+          <Plus size={16} />
+          <span>New Data Source</span>
+        </button>
+      </header>
+      {err && <div className="sa-err-card dm-error">{err}</div>}
 
-      <div className="sa-tabs">
-        <button className={`sa-tab${tab === 'sources' ? ' active' : ''}`} onClick={() => setTab('sources')}>Data Sources</button>
-        <button className={`sa-tab${tab === 'import' ? ' active' : ''}`} onClick={() => setTab('import')}>Import</button>
-        <button className={`sa-tab${tab === 'fresh' ? ' active' : ''}`} onClick={() => setTab('fresh')}>Fresh New Data</button>
-        <button className={`sa-tab${tab === 'history' ? ' active' : ''}`} onClick={() => { setTab('history'); loadBatches() }}>History ({batches.length})</button>
-        <button className={`sa-tab${tab === 'old' ? ' active' : ''}`} onClick={() => setTab('old')}>Old Data</button>
-        <button className={`sa-tab${tab === 'copy' ? ' active' : ''}`} onClick={() => setTab('copy')}>Copy to NGOs</button>
-      </div>
+      <nav className="dm-tabs" role="tablist" aria-label="Data management tabs">
+        {[
+          ['sources', 'Data Sources'],
+          ['import', 'Import'],
+          ['fresh', 'Fresh New Data'],
+          ['history', `History (${batches.length})`],
+          ['old', 'Old Data'],
+          ['copy', 'Copy to NGOs'],
+        ].map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            role="tab"
+            aria-selected={tab === key}
+            className={`dm-tab${tab === key ? ' is-active' : ''}`}
+            onClick={() => { setTab(key); if (key === 'history') loadBatches() }}
+          >
+            {label}
+          </button>
+        ))}
+      </nav>
 
       {tab === 'sources' && (
-        <div className="sa-card" style={{overflowX:'auto'}}>
-          <div className="sa-page-header" style={{marginBottom:12}}>
-            <h3 className="sa-card-title">Data Source Management</h3>
-            <button className="btn btn-primary btn-sm" onClick={openNew}>+ New Data Source</button>
+        <section className="dm-card dm-panel" aria-label="Data Source Management">
+          <div className="dm-card-head">
+            <div>
+              <h2>Data Source Management</h2>
+              <p>Active donor pipelines available for CSV/Excel imports.</p>
+            </div>
+            <label className="dm-search">
+              <Search size={15} />
+              <input
+                type="search"
+                value={sourceSearch}
+                onChange={(e) => setSourceSearch(e.target.value)}
+                placeholder="Filter sources..."
+                aria-label="Filter data sources"
+              />
+            </label>
           </div>
-          <table className="sa-table">
-            <thead><tr><th>Name</th><th>Status</th><th>Created</th><th style={{width:200}}></th></tr></thead>
-            <tbody>
-              {sources.map(s => (
-                <tr key={s.id}>
-                  <td>{s.name}</td>
-                  <td><span className={`sa-badge ${s.is_active !== false ? 'active' : 'inactive'}`}>{s.is_active !== false ? 'Active' : 'Inactive'}</span></td>
-                  <td className="sa-muted">{s.created_at ? new Date(s.created_at).toLocaleDateString() : '—'}</td>
-                  <td>
-                    <button className="btn btn-sm" onClick={() => openEdit(s)}>Edit</button>
-                    <button className="btn btn-sm" style={{marginLeft:4}} onClick={() => toggleActive(s.id)}>{s.is_active !== false ? 'Deactivate' : 'Activate'}</button>
-                    <button className="btn btn-sm btn-danger" onClick={() => remove(s.id)} style={{marginLeft:4}}>Del</button>
-                  </td>
+          <div className="dm-table-scroll">
+            <table className="dm-table">
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th>Status</th>
+                  <th>Created</th>
+                  <th className="is-right">Actions</th>
                 </tr>
-              ))}
-              {sources.length === 0 && <tr><td colSpan={4} className="sa-muted sa-center">No data sources</td></tr>}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody>
+                {filteredSources.map(src => (
+                  <tr key={src.id}>
+                    <td className="dm-source-name">{src.name}</td>
+                    <td>
+                      <span className={`dm-status-pill${src.is_active !== false ? ' is-active' : ' is-inactive'}`}>
+                        <span className="dm-status-dot" aria-hidden="true" />
+                        <span>{src.is_active !== false ? 'Active' : 'Inactive'}</span>
+                      </span>
+                    </td>
+                    <td className="dm-cell-mono">{src.created_at ? new Date(src.created_at).toLocaleDateString() : '—'}</td>
+                    <td className="is-right">
+                      <div className="dm-row-actions">
+                        <button type="button" className="dm-mini-btn" onClick={() => openEdit(src)}>Edit</button>
+                        <button type="button" className="dm-mini-btn" onClick={() => toggleActive(src.id)}>
+                          {src.is_active !== false ? 'Deactivate' : 'Activate'}
+                        </button>
+                        <button type="button" className="dm-mini-btn is-danger" onClick={() => remove(src.id)}>Delete</button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+                {filteredSources.length === 0 && (
+                  <tr><td colSpan={4} className="dm-empty">{sources.length === 0 ? 'No data sources yet.' : 'No data sources match this filter.'}</td></tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
       )}
 
       {showForm && (
@@ -735,14 +825,14 @@ export default function DataManagement() {
 
       {tab === 'copy' && (
         <>
-          <div className="sa-card">
-            <h3 className="sa-card-title">Copy Donors to Other NGOs</h3>
-            <p className="sa-muted" style={{marginBottom:12}}>
-              Copy donor records from one NGO to another as <strong>new data</strong>. The copied donors will appear in the target NGO's "New Data" tab for distribution to stations.
-            </p>
-            <div style={{display:'flex',flexDirection:'column',gap:12}}>
-              <label className="field">
-                Source NGO
+          <section className="dm-panel" aria-label="Copy Donors to Other NGOs">
+            <div className="dm-panel-head">
+              <h2>Copy Donors to Other NGOs</h2>
+              <p>Copy donor records from one NGO to another as new data for station distribution.</p>
+            </div>
+            <div className="dm-form">
+              <label className="dm-field">
+                <span className="dm-label">Source NGO</span>
                 <select value={copySourceNgo} onChange={e => setCopySourceNgo(e.target.value)}>
                   <option value="">— Select —</option>
                   {ngos.map(ngo => (
@@ -750,34 +840,46 @@ export default function DataManagement() {
                   ))}
                 </select>
               </label>
-              <div style={{display:'flex',flexWrap:'wrap',gap:8,alignItems:'center'}}>
-                <span style={{fontSize:12,color:'var(--ink-soft)',fontWeight:500}}>Target NGOs:</span>
-                {ngos.filter(n => n.id !== Number(copySourceNgo)).map(ngo => (
-                  <label key={ngo.id} style={{display:'flex',alignItems:'center',gap:4,cursor:'pointer',fontSize:13,
-                    background: copyTargetNgoIds.includes(ngo.id) ? '#eef2ff' : '#f5f5f5',
-                    padding:'4px 10px', borderRadius:6, border:'1px solid var(--line, #e5e7eb)'}}>
-                    <input type="checkbox" checked={copyTargetNgoIds.includes(ngo.id)}
-                      onChange={() => setCopyTargetNgoIds(prev =>
-                        prev.includes(ngo.id) ? prev.filter(id => id !== ngo.id) : [...prev, ngo.id]
-                      )} />
-                    {ngo.name}
-                  </label>
-                ))}
+              <div className="dm-field">
+                <span className="dm-label">Target NGOs:</span>
+                <div className="dm-pill-row">
+                  {ngos.filter(n => n.id !== Number(copySourceNgo)).map(ngo => (
+                    <label key={ngo.id} className={`dm-check-pill${copyTargetNgoIds.includes(ngo.id) ? ' is-checked' : ''}`}>
+                      <input type="checkbox" checked={copyTargetNgoIds.includes(ngo.id)}
+                        onChange={() => setCopyTargetNgoIds(prev =>
+                          prev.includes(ngo.id) ? prev.filter(id => id !== ngo.id) : [...prev, ngo.id]
+                        )} />
+                      {ngo.name}
+                    </label>
+                  ))}
+                </div>
               </div>
-              <label className="field">
-                Filter
+              <label className="dm-field">
+                <span className="dm-label">Filter</span>
                 <select value={copyFilter} onChange={e => setCopyFilter(e.target.value)}>
                   <option value="all">All Donors</option>
                   <option value="assigned">Donors with donations only</option>
                   <option value="new">New/Unassigned only</option>
                 </select>
               </label>
-              <label className="field" style={{fontSize:12}}>
-                Or upload a file with mobile numbers (one per row)
-                <input type="file" accept=".txt,.csv,.xlsx" onChange={e => setCopyMobileFile(e.target.files[0])} />
-              </label>
-              <div className="sa-filters" style={{marginTop:8}}>
-                <button className="btn btn-primary" onClick={async () => {
+              <div className="dm-field">
+                <span className="dm-label">Or upload a file with mobile numbers (one per row)</span>
+                <label className="dm-dropzone">
+                  <div className="dm-dropzone-left">
+                    <span className="dm-dropzone-ico"><UploadCloud size={22} /></span>
+                    <div>
+                      <div className="dm-dropzone-title">Choose a mobile number file</div>
+                      <div className="dm-dropzone-sub">
+                        {copyMobileFile ? copyMobileFile.name : 'Supports .txt, .csv, and .xlsx — one number per row'}
+                      </div>
+                    </div>
+                  </div>
+                  <span className="dm-browse">Browse</span>
+                  <input type="file" accept=".txt,.csv,.xlsx" onChange={e => setCopyMobileFile(e.target.files[0])} />
+                </label>
+              </div>
+              <div className="dm-actions-row">
+                <button type="button" className="dm-btn is-primary" onClick={async () => {
                   if (!copySourceNgo || copyTargetNgoIds.length === 0) return
                   setCopying(true)
                   setErr('')
@@ -804,22 +906,24 @@ export default function DataManagement() {
                 </button>
               </div>
             </div>
-          </div>
+          </section>
 
           {copyResult && (
-            <div className="sa-card">
-              <h3 className="sa-card-title" style={{color:'#10b981'}}>Copy Complete</h3>
-              <p style={{fontSize:13, marginBottom:8}}>{copyResult.message}</p>
+            <section className="dm-panel dm-copy-result" aria-label="Copy result">
+              <div className="dm-panel-head">
+                <h2>Copy Complete</h2>
+                <p>{copyResult.message}</p>
+              </div>
               {copyResult.details && (
-                <div style={{display:'flex', gap:10, flexWrap:'wrap'}}>
+                <div className="dm-pill-row">
                   {copyResult.details.map(d => (
-                    <span key={d.ngo} className="sa-badge" style={{background:'#eef2ff', color:'#4338ca', padding:'4px 10px', borderRadius:6, fontSize:12}}>
+                    <span key={d.ngo} className="dm-status-pill is-active">
                       {d.copied} → {d.ngo}
                     </span>
                   ))}
                 </div>
               )}
-            </div>
+            </section>
           )}
         </>
       )}
