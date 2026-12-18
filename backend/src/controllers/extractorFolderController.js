@@ -97,22 +97,92 @@ export const createFolder = async (req, res) => {
   }
 };
 
-export const deleteFolder = async (req, res) => {
+export const renameFolder = async (req, res) => {
   const id = String(req.params.id || '');
   if (!UUID_RE.test(id)) return res.status(404).json({ message: 'Folder not found.' });
+  const name = cleanName(req.body?.name);
+  if (!name) return res.status(400).json({ message: 'Folder name is required.' });
   const ownerScope = await extractorOwnerScope(req.user);
-  const params = [id, WORKSPACE];
+  const params = [id, WORKSPACE, name];
   let ownerClause = '';
   if (ownerScope) {
     params.push(ownerScope);
     ownerClause = ` AND owner_user_id = $${params.length}`;
   }
-  const { rowCount } = await db._pool.query(
-    `DELETE FROM extractor_folders WHERE id = $1 AND workspace_id = $2${ownerClause}`,
-    params,
-  );
-  if (!rowCount) return res.status(404).json({ message: 'Folder not found.' });
-  return res.json({ deleted: true });
+  try {
+    const { rows } = await db._pool.query(
+      `UPDATE extractor_folders
+          SET name = $3, updated_at = NOW()
+        WHERE id = $1 AND workspace_id = $2${ownerClause}
+        RETURNING id, name, created_by, owner_user_id, created_at, updated_at`,
+      params,
+    );
+    if (!rows[0]) return res.status(404).json({ message: 'Folder not found.' });
+    return res.json({ folder: mapFolder({ ...rows[0], lead_count: 0 }) });
+  } catch (error) {
+    if (error?.code === '23505') {
+      return res.status(409).json({ message: `You already have a folder named "${name}".` });
+    }
+    return res.status(500).json({ message: error?.message || 'Could not rename the folder.' });
+  }
+};
+
+export const deleteFolder = async (req, res) => {
+  const id = String(req.params.id || '');
+  if (!UUID_RE.test(id)) return res.status(404).json({ message: 'Folder not found.' });
+  const ownerScope = await extractorOwnerScope(req.user);
+  const client = await db._pool.connect();
+  try {
+    await client.query('BEGIN');
+    const folderParams = [id, WORKSPACE];
+    let folderOwnerClause = '';
+    if (ownerScope) {
+      folderParams.push(ownerScope);
+      folderOwnerClause = ` AND owner_user_id = $${folderParams.length}`;
+    }
+    const found = await client.query(
+      `SELECT id FROM extractor_folders WHERE id = $1 AND workspace_id = $2${folderOwnerClause} FOR UPDATE`,
+      folderParams,
+    );
+    if (!found.rows[0]) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ message: 'Folder not found.' });
+    }
+
+    // Deleting a folder deletes every lead filed in it (and its batch
+    // membership), so no orphaned leads remain in the workspace.
+    const leadParams = [id, WORKSPACE];
+    let leadOwnerClause = '';
+    if (ownerScope) {
+      leadParams.push(ownerScope);
+      leadOwnerClause = ` AND l.owner_user_id = $${leadParams.length}`;
+    }
+    const leadWhere = `l.workspace_id = $2 AND l.folder_id = $1${leadOwnerClause}`;
+    await client.query(
+      `DELETE FROM extractor_capture_batch_items bi
+        WHERE bi.row_hash IN (SELECT l.row_hash FROM extractor_leads l WHERE ${leadWhere})`,
+      leadParams,
+    );
+    const deletedLeads = await client.query(
+      `DELETE FROM extractor_leads l WHERE ${leadWhere}`,
+      leadParams,
+    );
+    await client.query(
+      `DELETE FROM extractor_folders WHERE id = $1 AND workspace_id = $2`,
+      [id, WORKSPACE],
+    );
+    await client.query('COMMIT');
+    await db._pool.query(
+      'UPDATE maps_scrape_jobs SET saved_folder_id = NULL WHERE saved_folder_id = $1',
+      [id],
+    ).catch(() => { /* optional bookkeeping */ });
+    return res.json({ deleted: true, deletedLeads: deletedLeads.rowCount ?? 0 });
+  } catch (error) {
+    try { await client.query('ROLLBACK'); } catch { /* ignore */ }
+    return res.status(500).json({ message: error?.message || 'Could not delete the folder.' });
+  } finally {
+    client.release();
+  }
 };
 
 export const exportFolderXlsx = async (req, res) => {

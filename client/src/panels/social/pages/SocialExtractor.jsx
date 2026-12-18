@@ -273,6 +273,38 @@ export default function SocialExtractor() {
     } catch (e) { setError(e?.message || 'Could not create the folder.') }
   }
 
+  const renameFolder = async (folder) => {
+    const name = window.prompt('Rename folder', folder.name)
+    if (!name || !name.trim() || name.trim() === folder.name) return
+    try {
+      await api(`/accounts/extractor/folders/${encodeURIComponent(folder.id)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ name: name.trim() }),
+        _prefix: 'ucs',
+      })
+      await loadFolders()
+      notify('Folder renamed.')
+    } catch (e) { setError(e?.message || 'Could not rename the folder.') }
+  }
+
+  const deleteFolder = async (folder) => {
+    const count = Number(folder.leadCount) || 0
+    const message = count > 0
+      ? `Delete folder "${folder.name}" AND all ${count} lead${count === 1 ? '' : 's'} inside it? This cannot be undone.`
+      : `Delete folder "${folder.name}"? This cannot be undone.`
+    if (!window.confirm(message)) return
+    try {
+      const res = await apiDelete(`/accounts/extractor/folders/${encodeURIComponent(folder.id)}`)
+      if (String(filters.folderId) === String(folder.id)) {
+        const next = { ...filters, folderId: '', batchId: '' }
+        setFilters(next); setApplied(next); setPage(1)
+      }
+      if (String(folderId) === String(folder.id)) setFolderId('')
+      await Promise.all([loadFolders(), loadLeads(), loadStats(), loadCategories()])
+      notify(res?.deletedLeads ? `Folder deleted with ${res.deletedLeads} lead(s).` : 'Folder deleted.')
+    } catch (e) { setError(e?.message || 'Could not delete the folder.') }
+  }
+
   const toggleSearches = async (run) => {
     const next = !expanded[run.id]
     setExpanded((prev) => ({ ...prev, [run.id]: next }))
@@ -566,23 +598,45 @@ export default function SocialExtractor() {
         ) : (
           <div className="ex-folder-grid">
             {[...folders].sort((a, b) => n(b.leadCount) - n(a.leadCount)).map((f) => (
-              <button
+              <div
                 key={f.id}
-                type="button"
+                role="button"
+                tabIndex={0}
                 className={`ex-folder-card${String(applied.folderId) === String(f.id) ? ' is-active' : ''}`}
                 onClick={() => {
                   const next = { ...filters, folderId: f.id, batchId: '' }
                   setFilters(next); setApplied(next); setPage(1)
                   window.setTimeout(() => document.getElementById('ex-leads')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60)
                 }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault()
+                    const next = { ...filters, folderId: f.id, batchId: '' }
+                    setFilters(next); setApplied(next); setPage(1)
+                    window.setTimeout(() => document.getElementById('ex-leads')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60)
+                  }
+                }}
               >
                 <span className="ex-folder-icon"><Icon name="folder" size={22} /></span>
                 <span className="ex-folder-copy">
                   <strong>{f.name}</strong>
-                  <span>{n(f.leadCount).toLocaleString('en-IN')} lead{n(f.leadCount) === 1 ? '' : 's'}</span>
+                  <span>{n(f.leadCount).toLocaleString('en-IN')} lead{n(f.leadCount) === 1 ? '' : 's'}{f.ownerName ? ` · ${f.ownerName}` : ''}</span>
                 </span>
-                <span className="ex-folder-open">Open →</span>
-              </button>
+                <span className="ex-folder-card-actions">
+                  <button
+                    type="button"
+                    className="ex-folder-act"
+                    title={`Rename ${f.name}`}
+                    onClick={(e) => { e.stopPropagation(); renameFolder(f) }}
+                  >Rename</button>
+                  <button
+                    type="button"
+                    className="ex-folder-act is-danger"
+                    title={`Delete ${f.name} and its leads`}
+                    onClick={(e) => { e.stopPropagation(); deleteFolder(f) }}
+                  >Delete</button>
+                </span>
+              </div>
             ))}
           </div>
         )}
