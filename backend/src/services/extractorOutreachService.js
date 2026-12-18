@@ -12,6 +12,7 @@
  * available in Extractor and can be retried once the cause is fixed.
  */
 import db from '../config/db.js';
+import { leadVisibilitySql } from '../utils/socialAccess.js';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -56,7 +57,7 @@ export async function markExtractorPhones({
       params.push(owner);
       scopeClause = ` AND EXISTS (
         SELECT 1 FROM extractor_leads l
-         WHERE l.owner_user_id = $2
+         WHERE ${leadVisibilitySql('l', '$2')}
            AND regexp_replace(COALESCE(l.phone_e164, ''), '[^0-9]', '', 'g') = extractor_lead_outreach.phone_e164
       )`;
     }
@@ -72,7 +73,7 @@ export async function markExtractorPhones({
   let requireOwn = '';
   if (owner) {
     params.push(owner);
-    ownerClause = ` AND owner_user_id = $${params.length}`;
+    ownerClause = ` AND ${leadVisibilitySql('', `$${params.length}`)}`;
     requireOwn = 'WHERE l.id IS NOT NULL';
   }
   const { rows } = await db._pool.query(
@@ -160,7 +161,7 @@ export async function getExtractorOutreachCounts(folderId = '', ownerUserId = nu
   let ownerClause = '';
   if (owner) {
     params.push(owner);
-    ownerClause = `AND owner_user_id = $${params.length}`;
+    ownerClause = `AND ${leadVisibilitySql('', `$${params.length}`)}`;
   }
   const { rows } = await db._pool.query(`
     WITH numbers AS (
@@ -205,8 +206,11 @@ export async function listExtractorFolders(ownerUserId = null) {
   let leadOwnerClause = '';
   if (ownerUserId) {
     params.push(String(ownerUserId));
-    ownerClause = ` AND f.owner_user_id = $${params.length}`;
-    leadOwnerClause = ` AND l.owner_user_id = $${params.length}`;
+    const p = `$${params.length}`;
+    ownerClause = ` AND (f.owner_user_id = ${p} OR EXISTS (
+      SELECT 1 FROM extractor_folder_members fm WHERE fm.folder_id = f.id AND fm.user_id = ${p}
+    ))`;
+    leadOwnerClause = ` AND ${leadVisibilitySql('l', p)}`;
   }
   const { rows } = await db._pool.query(
     `SELECT f.id, f.name, f.created_at, f.updated_at,
@@ -257,7 +261,7 @@ export async function listExtractorCandidates(options = {}) {
   ];
   if (owner) {
     params.push(owner);
-    where.push(`l.owner_user_id = $${params.length}`);
+    where.push(leadVisibilitySql('l', `$${params.length}`));
   }
 
   if (q) {
@@ -336,7 +340,7 @@ export async function listExtractorCandidates(options = {}) {
   let catOwnerClause = '';
   if (owner) {
     catParams.push(owner);
-    catOwnerClause = `AND owner_user_id = $${catParams.length}`;
+    catOwnerClause = `AND ${leadVisibilitySql('', `$${catParams.length}`)}`;
   }
   const { rows: categoryRows } = await db._pool.query(`
     SELECT category AS id, MAX(category_label) AS label, COUNT(*)::int AS count

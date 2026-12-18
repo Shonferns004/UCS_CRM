@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import db from '../config/db.js';
+import { leadVisibilitySql } from '../utils/socialAccess.js';
 import { applyPersonalization } from './emailTemplateRenderer.js';
 import {
   appendUnsubscribeHtml,
@@ -119,7 +120,7 @@ async function fetchExtractorSource(search, limit, folderId, subcategory = '', o
     AND COALESCE(lead_status, 'new') <> 'invalid'`;
   if (ownerUserId) {
     params.push(String(ownerUserId));
-    where += ` AND owner_user_id = $${params.length}`;
+    where += ` AND ${leadVisibilitySql('', `$${params.length}`)}`;
   }
   const folder = String(folderId || '').trim();
   if (folder === 'none') {
@@ -368,7 +369,7 @@ export async function createBulkEmailCampaign({ subject, text, html, source, rec
     let extractorOwnerClause = '';
     if (ownerUserId) {
       extractorParams.push(String(ownerUserId));
-      extractorOwnerClause = ` AND owner_user_id = $2`;
+      extractorOwnerClause = ` AND ${leadVisibilitySql('', '$2')}`;
     }
     const { rows: validRows } = await db._pool.query(
       `SELECT DISTINCT lower(email) AS email

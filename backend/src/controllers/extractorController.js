@@ -4,7 +4,7 @@ import { fileURLToPath } from 'url';
 import JSZip from 'jszip';
 import jwt from 'jsonwebtoken';
 import db from '../config/db.js';
-import { extractorOwnerScope, ownerIdOf } from '../utils/socialAccess.js';
+import { extractorOwnerScope, folderVisibilitySql, leadVisibilitySql, ownerIdOf } from '../utils/socialAccess.js';
 import { ingestCaptureBatch, normaliseBatch, MAX_ROWS_PER_BATCH } from '../extractor/ingest.js';
 import { isAiConfigured, aiModelName } from '../extractor/gemini.js';
 import { kickExtractorAiWorkerNow } from '../extractor/aiWorker.js';
@@ -140,7 +140,7 @@ function buildLeadWhere(query = {}, ownerScope = null) {
   const params = [];
   if (ownerScope) {
     params.push(ownerScope);
-    clauses.push(`l.owner_user_id = $${params.length}`);
+    clauses.push(leadVisibilitySql('l', `$${params.length}`));
   }
 
   const q = text(query.q, 200);
@@ -306,12 +306,11 @@ export const collectCaptures = async (req, res) => {
   const ownerScope = await extractorOwnerScope(req.user);
   if (batch.folderId) {
     const folder = await db._pool.query(
-      'SELECT id, owner_user_id FROM extractor_folders WHERE id = $1 AND workspace_id = $2',
-      [batch.folderId, WORKSPACE],
+      `SELECT f.id FROM extractor_folders f
+        WHERE f.id = $1 AND f.workspace_id = $2${ownerScope ? ` AND ${folderVisibilitySql('f', '$3')}` : ''}`,
+      ownerScope ? [batch.folderId, WORKSPACE, ownerScope] : [batch.folderId, WORKSPACE],
     );
-    const row = folder.rows[0];
-    const visible = row && (!ownerScope || row.owner_user_id === ownerScope);
-    if (!visible) {
+    if (!folder.rows[0]) {
       if (ownerScope) return res.status(403).json({ message: 'That folder is not yours.' });
       batch.folderId = null;
     }
@@ -332,7 +331,7 @@ const AI_KEYWORD_LEN = { min: 2, max: 80 };
 async function aiCounts(ownerScope = null) {
   const params = [WORKSPACE];
   let ownerClause = '';
-  if (ownerScope) { params.push(ownerScope); ownerClause = `AND owner_user_id = $2`; }
+  if (ownerScope) { params.push(ownerScope); ownerClause = `AND ${leadVisibilitySql('', '$2')}`; }
   const result = await db._pool.query(
     `SELECT ai_status, COUNT(*)::int AS n
        FROM extractor_leads
@@ -375,14 +374,14 @@ export const getAiSettings = async (req, res) => {
   let ownerClause = '';
   if (ownerScope) {
     params.push(ownerScope);
-    ownerClause = `AND l.owner_user_id = $${params.length}`;
+    ownerClause = `AND ${leadVisibilitySql('l', `$${params.length}`)}`;
   }
   const [keywords, counts, last, used] = await Promise.all([
     listAiKeywords(),
     aiCounts(ownerScope),
     db._pool.query(
       `SELECT MAX(ai_processed_at) AS last_processed_at FROM extractor_leads
-        WHERE workspace_id = $1 ${ownerScope ? 'AND owner_user_id = $2' : ''}`,
+        WHERE workspace_id = $1 ${ownerScope ? `AND ${leadVisibilitySql('', '$2')}` : ''}`,
       ownerScope ? [WORKSPACE, ownerScope] : [WORKSPACE],
     ),
     db._pool.query(
@@ -486,7 +485,7 @@ export const runAiTagging = async (req, res) => {
   const scope = String(req.body?.scope || 'pending').toLowerCase();
   const ownerScope = await extractorOwnerScope(req.user);
   const ownerParams = ownerScope ? [WORKSPACE, ownerScope] : [WORKSPACE];
-  const ownerSql = ownerScope ? ' AND owner_user_id = $2' : '';
+  const ownerSql = ownerScope ? ` AND ${leadVisibilitySql('', '$2')}` : '';
   let queued = 0;
 
   if (scope === 'all') {
@@ -567,7 +566,7 @@ export const listLeads = async (req, res) => {
 export const leadStats = async (req, res) => {
   const ownerScope = await extractorOwnerScope(req.user);
   const leadParams = ownerScope ? [WORKSPACE, ownerScope] : [WORKSPACE];
-  const ownerClause = ownerScope ? ' AND owner_user_id = $2' : '';
+  const ownerClause = ownerScope ? ` AND ${leadVisibilitySql('', '$2')}` : '';
   const batchParams = ownerScope ? [WORKSPACE, ownerScope] : [WORKSPACE];
   const batchWhere = ownerScope ? 'WHERE workspace_id = $1 AND user_id = $2' : 'WHERE workspace_id = $1';
   const [totals, batches, statuses] = await Promise.all([
@@ -625,7 +624,7 @@ export const listCategories = async (req, res) => {
   const ownerScope = await extractorOwnerScope(req.user);
   const params = [];
   let ownerClause = '';
-  if (ownerScope) { params.push(ownerScope); ownerClause = `AND owner_user_id = $1`; }
+  if (ownerScope) { params.push(ownerScope); ownerClause = `AND ${leadVisibilitySql('', '$1')}`; }
   const result = await db._pool.query(`
     SELECT category, MAX(category_label) AS category_label, COUNT(*)::int AS n
       FROM extractor_leads
@@ -694,7 +693,7 @@ export const updateLead = async (req, res) => {
   let ownerClause = '';
   if (ownerScope) {
     params.push(ownerScope);
-    ownerClause = ` AND owner_user_id = $${params.length}`;
+    ownerClause = ` AND ${leadVisibilitySql('', `$${params.length}`)}`;
   }
   const updated = await db._pool.query(
     `UPDATE extractor_leads SET ${sets.join(', ')}, updated_at = NOW()
@@ -857,7 +856,7 @@ export const targetProgress = async (req, res) => {
     const ownerScope = await extractorOwnerScope(req.user);
     const params = [WORKSPACE, parsed];
     let ownerClause = '';
-    if (ownerScope) { params.push(ownerScope); ownerClause = ' AND owner_user_id = $3'; }
+    if (ownerScope) { params.push(ownerScope); ownerClause = ` AND ${leadVisibilitySql('', '$3')}`; }
     const { rows } = await db._pool.query(
       `SELECT
           COUNT(*) FILTER (WHERE email_valid IS TRUE)::int AS valid_emails,
@@ -1004,7 +1003,7 @@ export const status = async (req, res) => {
 
     const ownerScope = await extractorOwnerScope(req.user);
     const leadParams = ownerScope ? [WORKSPACE, ownerScope] : [WORKSPACE];
-    const ownerClause = ownerScope ? ' AND owner_user_id = $2' : '';
+    const ownerClause = ownerScope ? ` AND ${leadVisibilitySql('', '$2')}` : '';
     const counts = await db._pool.query(`
       SELECT (SELECT COUNT(*)::int FROM extractor_leads WHERE workspace_id = $1${ownerClause}) AS leads,
              (SELECT COUNT(*)::int FROM extractor_capture_batches WHERE workspace_id = $1${ownerScope ? ' AND user_id = $2' : ''}) AS batches,

@@ -47,9 +47,11 @@ import {
   createFolder,
   deleteFolder,
   exportFolderXlsx,
+  getFolderMembers,
   listFolders,
   listSubcategories,
   renameFolder,
+  setFolderMembers,
 } from '../controllers/extractorFolderController.js';
 import {
   phoneValidationStats,
@@ -92,6 +94,8 @@ router.get('/folders', guard, safe(listFolders));
 router.get('/subcategories', guard, safe(listSubcategories));
 router.post('/folders', guard, safe(createFolder));
 router.patch('/folders/:id', guard, safe(renameFolder));
+router.get('/folders/:id/members', guard, safe(getFolderMembers));
+router.put('/folders/:id/members', guard, safe(setFolderMembers));
 router.get('/folders/:id/export.xlsx', guard, safe(exportFolderXlsx));
 router.delete('/folders/:id', guard, safe(deleteFolder));
 

@@ -1,4 +1,5 @@
 import db from '../config/db.js';
+import { leadVisibilitySql } from '../utils/socialAccess.js';
 
 /**
  * WhatsApp number validation for captured leads.
@@ -99,7 +100,7 @@ async function checkOneNumber(sessionId, number) {
 export async function readPhoneValidationStats(ownerScope = null) {
   const params = [WORKSPACE];
   let ownerClause = '';
-  if (ownerScope) { params.push(ownerScope); ownerClause = ' AND owner_user_id = $2'; }
+  if (ownerScope) { params.push(ownerScope); ownerClause = ` AND ${leadVisibilitySql('', '$2')}`; }
   const { rows } = await db._pool.query(
     `SELECT
         COUNT(*) FILTER (WHERE phone_e164 IS NOT NULL AND phone_e164 <> '')::int AS total,

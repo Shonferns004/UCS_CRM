@@ -1,5 +1,5 @@
 import db from '../config/db.js';
-import { extractorOwnerScope, ownerIdOf } from '../utils/socialAccess.js';
+import { extractorOwnerScope, folderVisibilitySql, ownerIdOf } from '../utils/socialAccess.js';
 import { parseJobLines, isAutoSite, AUTO_MAX_JOBS } from '../extractor/jobUrls.js';
 import { text, WORKSPACE } from '../extractor/ingest.js';
 
@@ -147,13 +147,13 @@ export const createRun = async (req, res) => {
   let folderId = null;
   if (rawFolderId && UUID_RE.test(rawFolderId)) {
     const folderParams = [rawFolderId, WORKSPACE];
-    let ownerClause = '';
+    let folderClause = '';
     if (ownerScope) {
       folderParams.push(ownerScope);
-      ownerClause = ` AND owner_user_id = $${folderParams.length}`;
+      folderClause = ` AND ${folderVisibilitySql('f', `$${folderParams.length}`)}`;
     }
     const found = await db._pool.query(
-      `SELECT id FROM extractor_folders WHERE id = $1 AND workspace_id = $2${ownerClause}`,
+      `SELECT f.id FROM extractor_folders f WHERE f.id = $1 AND f.workspace_id = $2${folderClause}`,
       folderParams,
     );
     if (found.rows.length) folderId = rawFolderId;

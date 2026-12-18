@@ -98,6 +98,12 @@ export default function SocialExtractor() {
 
   /* Runs + extension + new capture form */
   const [runs, setRuns] = useState([])
+  const [shareFolder, setShareFolder] = useState(null)
+  const [shareMembers, setShareMembers] = useState([])
+  const [shareSelected, setShareSelected] = useState([])
+  const [shareLoading, setShareLoading] = useState(false)
+  const [shareSaving, setShareSaving] = useState(false)
+  const [shareError, setShareError] = useState('')
   const [devices, setDevices] = useState([])
   const [online, setOnline] = useState(false)
   const [expanded, setExpanded] = useState({})
@@ -303,6 +309,43 @@ export default function SocialExtractor() {
       await Promise.all([loadFolders(), loadLeads(), loadStats(), loadCategories()])
       notify(res?.deletedLeads ? `Folder deleted with ${res.deletedLeads} lead(s).` : 'Folder deleted.')
     } catch (e) { setError(e?.message || 'Could not delete the folder.') }
+  }
+
+  const openShareFolder = async (folder) => {
+    setShareFolder(folder)
+    setShareMembers([])
+    setShareSelected([])
+    setShareError('')
+    setShareLoading(true)
+    try {
+      const d = await apiGet(`/accounts/extractor/folders/${encodeURIComponent(folder.id)}/members`)
+      setShareMembers(Array.isArray(d?.members) ? d.members : [])
+      setShareSelected((Array.isArray(d?.grantee_ids) ? d.grantee_ids : []).map(String))
+    } catch (e) {
+      setShareError(e?.message || 'Could not load folder access.')
+    } finally { setShareLoading(false) }
+  }
+
+  const toggleShareMember = (id) => {
+    setShareSelected((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))
+  }
+
+  const saveShareFolder = async () => {
+    if (!shareFolder) return
+    setShareSaving(true)
+    setShareError('')
+    try {
+      await api(`/accounts/extractor/folders/${encodeURIComponent(shareFolder.id)}/members`, {
+        method: 'PUT',
+        body: JSON.stringify({ user_ids: shareSelected }),
+        _prefix: 'ucs',
+      })
+      await loadFolders()
+      notify('Folder access updated.')
+      setShareFolder(null)
+    } catch (e) {
+      setShareError(e?.message || 'Could not save folder access.')
+    } finally { setShareSaving(false) }
   }
 
   const toggleSearches = async (run) => {
@@ -609,6 +652,7 @@ export default function SocialExtractor() {
                   window.setTimeout(() => document.getElementById('ex-leads')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60)
                 }}
                 onKeyDown={(e) => {
+                  if (e.target !== e.currentTarget) return
                   if (e.key === 'Enter' || e.key === ' ') {
                     e.preventDefault()
                     const next = { ...filters, folderId: f.id, batchId: '' }
@@ -620,22 +664,34 @@ export default function SocialExtractor() {
                 <span className="ex-folder-icon"><Icon name="folder" size={22} /></span>
                 <span className="ex-folder-copy">
                   <strong>{f.name}</strong>
-                  <span>{n(f.leadCount).toLocaleString('en-IN')} lead{n(f.leadCount) === 1 ? '' : 's'}{f.ownerName ? ` · ${f.ownerName}` : ''}</span>
+                  <span>
+                    {n(f.leadCount).toLocaleString('en-IN')} lead{n(f.leadCount) === 1 ? '' : 's'}
+                    {f.ownerName ? ` · ${f.ownerName}` : ''}
+                    {Number(f.sharedCount) > 0 ? ` · Shared with ${f.sharedCount}` : ''}
+                  </span>
                 </span>
-                <span className="ex-folder-card-actions">
-                  <button
-                    type="button"
-                    className="ex-folder-act"
-                    title={`Rename ${f.name}`}
-                    onClick={(e) => { e.stopPropagation(); renameFolder(f) }}
-                  >Rename</button>
-                  <button
-                    type="button"
-                    className="ex-folder-act is-danger"
-                    title={`Delete ${f.name} and its leads`}
-                    onClick={(e) => { e.stopPropagation(); deleteFolder(f) }}
-                  >Delete</button>
-                </span>
+                {f.canManage !== false && (
+                  <span className="ex-folder-card-actions">
+                    <button
+                      type="button"
+                      className="ex-folder-act"
+                      title={`Grant access to ${f.name}`}
+                      onClick={(e) => { e.stopPropagation(); openShareFolder(f) }}
+                    >Access</button>
+                    <button
+                      type="button"
+                      className="ex-folder-act"
+                      title={`Rename ${f.name}`}
+                      onClick={(e) => { e.stopPropagation(); renameFolder(f) }}
+                    >Rename</button>
+                    <button
+                      type="button"
+                      className="ex-folder-act is-danger"
+                      title={`Delete ${f.name} and its leads`}
+                      onClick={(e) => { e.stopPropagation(); deleteFolder(f) }}
+                    >Delete</button>
+                  </span>
+                )}
               </div>
             ))}
           </div>
@@ -797,6 +853,60 @@ export default function SocialExtractor() {
           <p>The downloaded zip contains your CRM token in <code>config.js</code>. Do not share the folder.</p>
         </section>
       </div>
+
+      {shareFolder && (
+        <div
+          className="ex-share-overlay"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Folder access for ${shareFolder.name}`}
+          onClick={(e) => { if (e.target === e.currentTarget) setShareFolder(null) }}
+        >
+          <div className="ex-share-modal">
+            <div className="ex-share-head">
+              <div>
+                <h3>Folder access</h3>
+                <p>{shareFolder.name}</p>
+              </div>
+              <button type="button" className="ex-share-close" aria-label="Close folder access" onClick={() => setShareFolder(null)}>×</button>
+            </div>
+            <p className="ex-share-hint">
+              People ticked here can see this folder and all leads inside it in their Extractor and bulk senders.
+              Only the folder owner and the Digital Head can rename, delete, or change access.
+            </p>
+            {shareLoading ? (
+              <div className="ex-share-empty">Loading team…</div>
+            ) : shareError ? (
+              <div className="ex-share-error" role="alert">{shareError}</div>
+            ) : shareMembers.length === 0 ? (
+              <div className="ex-share-empty">No other Social/Digital team members found.</div>
+            ) : (
+              <div className="ex-share-list">
+                {shareMembers.map((m) => {
+                  const checked = shareSelected.includes(String(m.id))
+                  return (
+                    <label key={m.id} className={`ex-share-item${checked ? ' is-checked' : ''}`}>
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => toggleShareMember(String(m.id))}
+                      />
+                      <span className="ex-share-name">{m.name}</span>
+                      <span className="ex-share-dept">{m.department || 'Team'}</span>
+                    </label>
+                  )
+                })}
+              </div>
+            )}
+            <div className="ex-share-foot">
+              <button type="button" className="ex-btn ex-btn-soft" onClick={() => setShareFolder(null)}>Cancel</button>
+              <button type="button" className="ex-btn ex-btn-primary" onClick={saveShareFolder} disabled={shareSaving || shareLoading}>
+                {shareSaving ? 'Saving…' : 'Save access'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

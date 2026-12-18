@@ -7,6 +7,24 @@ import { fetchEvents, generateEventReport, generateAllEventsReport, generateNgoM
 import EventPosterReport from '../components/EventPosterReport'
 import { exportPosterToPdf, renderPosterCanvas, renderPosterToPdf } from '../components/eventPosterPdf.jsx'
 
+// Report-card photo uploads accept every common image format browsers/phones
+// produce. iPhone HEIC/HEIF files are converted to JPEG in the browser first so
+// they also preview and rasterise into the PDF on Windows/Chrome.
+const IMAGE_EXT_RE = /\.(jpe?g|png|webp|gif|bmp|svg|avif|heic|heif|hif|tiff?|ico|jfif)$/i
+const HEIC_EXT_RE = /\.(heic|heif|hif)$/i
+async function prepareReportImage(file) {
+  const type = String(file?.type || '').toLowerCase()
+  const name = String(file?.name || 'photo')
+  const isHeic = /image\/hei[cf]/i.test(type) || HEIC_EXT_RE.test(name)
+  if (!isHeic) return file
+  const mod = await import('heic2any')
+  const heic2any = mod.default || mod
+  const converted = await heic2any({ blob: file, toType: 'image/jpeg', quality: 0.9 })
+  const blob = Array.isArray(converted) ? converted[0] : converted
+  const base = name.replace(HEIC_EXT_RE, '') || 'photo'
+  return new File([blob], `${base}.jpg`, { type: 'image/jpeg' })
+}
+
 // Per-NGO brand theme (colors + logo) keyed by NGO code. Colors match the
 // uploaded AFLF/BSCT/MANN report images.
 const NGO_THEMES = {
@@ -466,15 +484,21 @@ function ActivityCard({ ev, theme, big, wide, badge = true, onPatched }) {
   }
   const onPickFile = async (file) => {
     if (!file || busy) return
-    if (!String(file.type || '').startsWith('image/')) { setErr('Please choose a JPG, PNG or WebP image.'); return }
+    const fileType = String(file.type || '').toLowerCase()
+    const fileName = String(file.name || '')
+    if (!fileType.startsWith('image/') && !IMAGE_EXT_RE.test(fileName)) {
+      setErr('Please choose an image file (JPG, PNG, WebP, GIF, AVIF, BMP, TIFF, SVG, HEIC/HEIF).')
+      return
+    }
     setBusy(true); setErr('')
     try {
+      const prepared = await prepareReportImage(file)
       if (localUrlRef.current) URL.revokeObjectURL(localUrlRef.current)
-      const local = URL.createObjectURL(file)
+      const local = URL.createObjectURL(prepared)
       localUrlRef.current = local
       setBannerUrl(local)
       const fd = new FormData()
-      fd.append('file', file, file.name)
+      fd.append('file', prepared, prepared.name)
       const res = await uploadEventBanner(fd)
       const url = (res && res.url) || ''
       if (!url) throw new Error('Upload finished but no image URL was returned.')
@@ -518,7 +542,7 @@ function ActivityCard({ ev, theme, big, wide, badge = true, onPatched }) {
             <CardMenuItem onClick={() => { closeMenus(); navigate('/event-head/events/' + ev.id) }}>👁 View Event Details</CardMenuItem>
           </div>
         )}
-        <input ref={fileRef} type="file" accept="image/*" hidden onChange={e => onPickFile(e.target.files && e.target.files[0])} />
+        <input ref={fileRef} type="file" accept="image/*,.heic,.heif,.hif,.avif,.bmp,.gif,.tif,.tiff,.svg,.ico,.jfif" hidden onChange={e => onPickFile(e.target.files && e.target.files[0])} />
       </div>
       <div style={{ padding: big ? '12px 14px' : '10px 12px', display: 'flex', flexDirection: 'column', gap: 8, flex: 1 }}>
         {editing === 'name' ? (
