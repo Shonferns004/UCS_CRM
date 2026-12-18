@@ -81,6 +81,27 @@ async function rejectRestrictedManager(req, res) {
   return true;
 }
 
+function actorNames(req) {
+  return [req.user?.name, req.user?.email, req.user?.login_id]
+    .map((value) => String(value ?? '').trim().toLowerCase())
+    .filter(Boolean);
+}
+
+/**
+ * Templates are shared across the team: any team member can create templates,
+ * and may edit/delete the templates they created (head/admin can manage all).
+ */
+async function rejectIfNotTemplateEditor(req, res, templateId) {
+  const access = await resolveSocialAccess(req.user);
+  if (!access.restricted) return false;
+  const template = await getBulkEmailTemplate(templateId);
+  if (!template) return false; // let the handler return its normal not-found message
+  const createdBy = String(template.created_by ?? '').trim().toLowerCase();
+  if (createdBy && actorNames(req).includes(createdBy)) return false;
+  res.status(403).json({ message: 'You can only edit or delete templates you created.' });
+  return true;
+}
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const EMAIL_ASSET_DIR = path.resolve(__dirname, '../../uploads/email-assets');
 const EMAIL_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/jpg', 'image/webp', 'image/gif']);
@@ -289,7 +310,6 @@ export async function listTemplates(req, res) {
 
 export async function createTemplate(req, res) {
   try {
-    if (await rejectRestrictedManager(req, res)) return;
     const { name, subject, body: rawBody, design: rawDesign } = req.body || {};
     if (!String(name || '').trim()) return res.status(400).json({ message: 'Template name is required' });
     if (!String(subject || '').trim()) return res.status(400).json({ message: 'Template subject is required' });
@@ -325,7 +345,7 @@ const template = await createBulkEmailTemplate({
 
 export async function updateTemplate(req, res) {
   try {
-    if (await rejectRestrictedManager(req, res)) return;
+    if (await rejectIfNotTemplateEditor(req, res, req.params.id)) return;
     const { name, subject, body: rawBody, design: rawDesign } = req.body || {};
     if (!String(name || '').trim()) return res.status(400).json({ message: 'Template name is required' });
     if (!String(subject || '').trim()) return res.status(400).json({ message: 'Template subject is required' });
@@ -401,7 +421,6 @@ export async function previewTemplate(req, res) {
 
 export async function uploadAsset(req, res) {
   try {
-    if (await rejectRestrictedManager(req, res)) return;
     if (!req.file) return res.status(400).json({ message: 'No file uploaded' });
     if (!EMAIL_IMAGE_TYPES.has(req.file.mimetype)) {
       return res.status(400).json({ message: 'Only PNG, JPG, WEBP or GIF images are allowed' });
@@ -536,7 +555,7 @@ export async function getTemplateAttachment(req, res) {
 
 export async function deleteTemplate(req, res) {
   try {
-    if (await rejectRestrictedManager(req, res)) return;
+    if (await rejectIfNotTemplateEditor(req, res, req.params.id)) return;
     const removed = await deleteBulkEmailTemplate(req.params.id);
     if (!removed) return res.status(404).json({ message: 'Template not found' });
     return res.json({ message: 'Template deleted' });
