@@ -71,7 +71,7 @@ const makeRef = () => {
 
 const makePaymentRef = () => `SEV${rand(8)}`
 
-const publicProjection = ['ref', 'status', 'membership_id', 'full_name', 'created_at', 'payment_ref', 'membership_type', 'membership_fee', 'start_date', 'end_date']
+const publicProjection = ['ref', 'status', 'membership_id', 'full_name', 'created_at', 'payment_ref', 'membership_type', 'membership_fee', 'start_date', 'end_date', 'data']
 
 const ensureRow = (result, notFoundMessage) => {
   if (result.error || result.data == null) throw new AppError(notFoundMessage || 'Application not found', 404)
@@ -367,6 +367,12 @@ export async function renewApplication(id, { fee, discountAmount, membershipType
     renewalUpdate.membership_type = nextPlan
     renewalUpdate.membership_fee = amount + discount
   }
+  // A renewal is for one plan duration; reset the custom quantity stored on
+  // the application so the row label no longer keeps the old "× N" suffix.
+  renewalUpdate.data = {
+    ...(row.data && typeof row.data === 'object' ? row.data : {}),
+    planQuantity: 1,
+  }
   const { data, error } = await db.from('applications')
     .update(renewalUpdate)
     .eq('id', id)
@@ -456,6 +462,10 @@ export async function updateApplication(id, { data, transactionId, renewalPaymen
     const latestRenewal = latestByEnd.length ? latestByEnd[latestByEnd.length - 1] : cleaned[cleaned.length - 1]
     if (latestRenewal?.plan && PLAN_ADD[latestRenewal.plan]) {
       updates.membership_type = latestRenewal.plan
+      updates.data = {
+        ...(incoming && typeof incoming === 'object' ? incoming : {}),
+        planQuantity: 1,
+      }
     }
     if (latestRenewal) {
       updates.membership_fee = latestRenewal.amount

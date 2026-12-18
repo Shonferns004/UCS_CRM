@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { CheckCircle2 } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { getApplicationByRef } from './api.js'
-import { formatDate, formatINR } from './formUtils.js'
+import { formatDate, formatINR, planDisplayName } from './formUtils.js'
 
 const STATUS_META = {
   SUBMITTED: { label: 'Application submitted — payment pending', cls: 'status-pending' },
@@ -100,7 +100,7 @@ export default function DonePage({ application, onReset }) {
             <div className="track-row">
               <span>Plan</span>
               <strong>
-                {application.membership_type} • {formatINR(application.membership_fee)}
+                {planDisplayName(application)} • {formatINR(application.membership_fee)}
               </strong>
             </div>
             <div className="track-row">

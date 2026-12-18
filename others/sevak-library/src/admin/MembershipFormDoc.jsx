@@ -1,4 +1,4 @@
-import { formatINR, formatDate } from '../formUtils.js'
+import { formatINR, formatDate, planDisplayName } from '../formUtils.js'
 
 const A4_W = 210
 const A4_H = 297
@@ -30,7 +30,7 @@ function a4Html(row, photoUrl) {
     block('Section 1 · Membership Information', {
       'Membership ID': row.membership_id || '—',
       'Application Date': d.applicationDate ? formatDate(d.applicationDate) : '—',
-      'Membership Plan': row.membership_type || '—',
+      'Membership Plan': planDisplayName(row),
       Category: d.category || '—',
       'Start Date': row.start_date ? formatDate(row.start_date) : '—',
       'End Date': row.end_date ? formatDate(row.end_date) : '—',

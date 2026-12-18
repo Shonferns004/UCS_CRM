@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { X, ShieldCheck, Loader2 } from 'lucide-react'
 import { verifyApplication } from './api.js'
-import { formatINR } from './formUtils.js'
+import { formatINR, planDisplayName } from './formUtils.js'
 import { useToast } from './toast.jsx'
 
 // Verification dialog for a submitted payment. Staff enter the amount actually
@@ -57,7 +57,7 @@ export default function VerifyPaymentDialog({ row, onClose, onDone }) {
         <div className="verify-head">
           <div>
             <strong>Verify payment</strong>
-            <small>{row.full_name || 'Applicant'} · {row.membership_type || '—'}</small>
+            <small>{row.full_name || 'Applicant'} · {planDisplayName(row)}</small>
           </div>
           <button type="button" className="verify-close" onClick={onClose} disabled={busy} aria-label="Close">
             <X size={16} />

@@ -1,4 +1,4 @@
-import { formatINR, formatDate } from './formUtils.js'
+import { formatINR, formatDate, planDisplayName } from './formUtils.js'
 
 const A4_W = 210
 const A4_H = 297
@@ -41,7 +41,7 @@ function a4Html(row, photos) {
       <div class="doc-photo">${photo}</div>
       <div class="doc-snap">
         <div class="doc-field"><span class="doc-field-label">Membership ID</span><span class="doc-field-value">${escapeHtml(row.membership_id || '—')}</span></div>
-        <div class="doc-field"><span class="doc-field-label">Membership Plan</span><span class="doc-field-value">${escapeHtml(row.membership_type || '—')}</span></div>
+        <div class="doc-field"><span class="doc-field-label">Membership Plan</span><span class="doc-field-value">${escapeHtml(planDisplayName(row))}</span></div>
         <div class="doc-field"><span class="doc-field-label">Start Date</span><span class="doc-field-value">${date(row.start_date)}</span></div>
         <div class="doc-field"><span class="doc-field-label">End Date</span><span class="doc-field-value">${date(row.end_date)}</span></div>
         <div class="doc-field"><span class="doc-field-label">Category</span><span class="doc-field-value">${f('category')}</span></div>

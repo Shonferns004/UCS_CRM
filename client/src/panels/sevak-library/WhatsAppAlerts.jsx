@@ -5,7 +5,7 @@ import {
   Settings2, Play, Eye, Save,
 } from 'lucide-react'
 import { useToast } from './toast.jsx'
-import { formatDate } from './formUtils.js'
+import { formatDate, planDisplayName } from './formUtils.js'
 import {
   getWhatsAppConfig, saveWhatsAppConfig, listWhatsAppEligible, listWhatsAppLog,
   runWhatsAppScan, sendWhatsAppTest, sendApplicationWhatsApp,
@@ -342,6 +342,7 @@ export default function WhatsAppAlerts() {
       full_name: 'Member name',
       membership_id: 'SL-2026-0001',
       membership_type: 'Monthly',
+      data: { planQuantity: 2 },
       membership_fee: 1650,
       end_date: '2026-12-31',
       days_left: 4,
@@ -362,7 +363,7 @@ export default function WhatsAppAlerts() {
     const values = {
       name: sampleRow.full_name || 'Member',
       membership_id: sampleRow.membership_id || sampleRow.ref || '',
-      plan: sampleRow.membership_type || '',
+      plan: planDisplayName(sampleRow),
       fee: Number(sampleRow.membership_fee || 0).toLocaleString('en-IN'),
       end_date: formatDate(sampleRow.end_date),
       days_left: String(days),
@@ -645,7 +646,7 @@ export default function WhatsAppAlerts() {
                       </div>
                     </td>
                     <td className="mono">{row.phone ? `+${row.phone}` : '—'}</td>
-                    <td>{row.membership_type || '—'}</td>
+                    <td>{planDisplayName(row)}</td>
                     <td>{row.end_date ? formatDate(row.end_date) : '—'}</td>
                     <td>
                       <span className={`wa-days tone-${daysTone(row.days_left)}`}>{daysLabel(row.days_left)}</span>

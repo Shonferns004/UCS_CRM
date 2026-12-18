@@ -1,4 +1,5 @@
 import { sql } from '../../config/db.js'
+import { planLabel } from '../utils/planLabel.js'
 import { AppError } from '../middleware/errorHandler.js'
 
 // ---------------------------------------------------------------------------
@@ -298,7 +299,7 @@ export function buildMessage(row, kind, config) {
   const values = {
     name: row.full_name || 'Member',
     membership_id: row.membership_id || row.ref || '',
-    plan: row.membership_type || '',
+    plan: planLabel(row),
     fee: money(row.membership_fee),
     end_date: prettyDate(row.end_date),
     days_left: String(Number(row.days_left) || 0),
@@ -325,7 +326,7 @@ function buildAdminMessage(row, kind, daysLeft) {
     const to = last?.end_date || row.end_date
     lines.push('Membership renewed.')
     lines.push(`New period: ${prettyDate(from)} → ${prettyDate(to)}`)
-    lines.push(`Plan: ${row.membership_type || '—'}`)
+    lines.push(`Plan: ${planLabel(row) || '—'}`)
     const paid = last?.amount ?? row.membership_fee
     const off = Number(last?.discount) || 0
     lines.push(`Fee: Rs. ${money(paid)}${off > 0 ? ` (Rs. ${money(off)} discount)` : ''}`)
@@ -334,7 +335,7 @@ function buildAdminMessage(row, kind, daysLeft) {
     const d = Number(daysLeft)
     const ago = Number.isFinite(d) ? Math.abs(d) : 0
     lines.push(`Membership expired${ago > 0 ? ` ${ago} day${ago === 1 ? '' : 's'} ago` : ''} — ${prettyDate(row.end_date)}`)
-    lines.push(`Plan: ${row.membership_type || '—'}`)
+    lines.push(`Plan: ${planLabel(row) || '—'}`)
     lines.push(`Phone: ${row.mobile || '—'}`)
   } else {
     const d = Number(daysLeft)
@@ -345,7 +346,7 @@ function buildAdminMessage(row, kind, daysLeft) {
     } else {
       lines.push(`Membership expires on ${prettyDate(row.end_date)}`)
     }
-    lines.push(`Plan: ${row.membership_type || '—'}`)
+    lines.push(`Plan: ${planLabel(row) || '—'}`)
     lines.push(`Phone: ${row.mobile || '—'}`)
   }
   lines.push('', '- Sevak Library automation')
@@ -356,7 +357,7 @@ function buildAdminMessage(row, kind, daysLeft) {
 
 const ELIGIBLE_PROJECTION = `
   id, ref, full_name, mobile, membership_id, membership_type, membership_fee,
-  start_date, end_date, status
+  start_date, end_date, status, data
 `
 
 export async function listEligible({ daysBefore, followupDays } = {}) {

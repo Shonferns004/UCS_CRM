@@ -9,7 +9,7 @@ import {
 import { pdfMemberDoc } from './MembershipFormDoc.jsx'
 import { supabase } from '../supabaseClient.js'
 import { statusLabel } from './meta.js'
-import { formatINR, formatDate, computeEndDate } from '../formUtils.js'
+import { formatINR, formatDate, computeEndDate, planDisplayName } from '../formUtils.js'
 import { MEMBERSHIP_PRICES, INDIA_STATES } from '../formConfig.js'
 import { validateField, validateIdentityDocument } from '../validate.js'
 import { useToast } from './toast.jsx'
@@ -312,7 +312,7 @@ export default function ApplicationDetail({ row, onClose, refresh }) {
     '',
     `Your Sevak Library membership has been approved.`,
     `Membership ID: ${row.membership_id || '—'}`,
-    `Plan: ${row.membership_type} · ${formatINR(row.membership_fee)}`,
+    `Plan: ${planDisplayName(row)} · ${formatINR(row.membership_fee)}`,
     row.start_date && row.end_date
       ? `Period: ${formatDate(row.start_date)} → ${formatDate(row.end_date)}`
       : '',
@@ -374,7 +374,7 @@ export default function ApplicationDetail({ row, onClose, refresh }) {
     ['Occupation', d.occupation],
     ['Qualification', d.educationalQualification],
     ['Address', d.currentAddress && [d.currentAddress, d.city, d.state, d.pinCode].filter(Boolean).join(', ')],
-    ['Plan', row.membership_type],
+    ['Plan', planDisplayName(row)],
     ['Fee', formatINR(row.membership_fee)],
     ['Start → End', row.start_date && row.end_date ? `${formatDate(row.start_date)} → ${formatDate(row.end_date)}` : '—'],
     ['Identity proof', row.identity_proof_type ? `${row.identity_proof_type}${row.identity_number ? ` · ${row.identity_number}` : ''}` : '—'],

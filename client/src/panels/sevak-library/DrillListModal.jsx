@@ -1,7 +1,7 @@
 import { useEffect, useMemo } from 'react'
 import { X, ArrowRight, Inbox, ExternalLink, ListFilter } from 'lucide-react'
 import { statusLabel, statusMeta, PLAN_COLORS, isRenewalDue } from './meta.js'
-import { formatINR, formatDate } from './formUtils.js'
+import { formatINR, formatDate, planDisplayName } from './formUtils.js'
 import { AppliedDate, RenewalDate } from './DateTags.jsx'
 
 function applyFilters(rows, f = {}) {
@@ -89,7 +89,7 @@ export default function DrillListModal({ rows, filters, onClose, onOpen, onOpenL
                     className="plan-tag"
                     style={{ '--pc': PLAN_COLORS[r.membership_type] || '#9aa0a6' }}
                   >
-                    {r.membership_type || '—'}
+                    {planDisplayName(r)}
                   </span>
                   <span className="drill-fee mono">{formatINR(r.membership_fee)}</span>
                   <span className="admin-badge" style={{ background: m.soft, color: m.text }}>

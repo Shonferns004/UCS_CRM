@@ -10,7 +10,7 @@ import { pdfMemberDoc } from './MembershipFormDoc.jsx'
 import SignaturePad from './SignaturePad.jsx'
 import { statusLabel, membershipStatus } from './meta.js'
 import { RenewalDate } from './DateTags.jsx'
-import { formatINR, formatDate, formatTime, computeEndDate, renewalPreview } from './formUtils.js'
+import { formatINR, formatDate, formatTime, computeEndDate, renewalPreview, planDisplayName } from './formUtils.js'
 import { MEMBERSHIP_PRICES, INDIA_STATES } from './formConfig.js'
 import { validateField, validateIdentityDocument } from './validate.js'
 import { useToast } from './toast.jsx'
@@ -574,7 +574,7 @@ export default function ApplicationDetail({ row, onClose, refresh, startEditOnOp
     '',
     `Your Sevak Library membership has been approved.`,
     `Membership ID: ${row.membership_id || '—'}`,
-    `Plan: ${row.membership_type} · ${formatINR(row.membership_fee)}`,
+    `Plan: ${planDisplayName(row)} · ${formatINR(row.membership_fee)}`,
     row.start_date && row.end_date
       ? `Period: ${formatDate(row.start_date)} → ${formatDate(row.end_date)}`
       : '',
@@ -972,7 +972,7 @@ export default function ApplicationDetail({ row, onClose, refresh, startEditOnOp
               </div>
 
               <Section title="Membership & Payment">
-                <FieldRow label="Plan">{row.membership_type}</FieldRow>
+                <FieldRow label="Plan">{planDisplayName(row)}</FieldRow>
                 <FieldRow label="Fee">
                   {formatINR(row.membership_fee)}
                   {Number(row.discount_amount) > 0 && (

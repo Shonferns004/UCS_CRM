@@ -4,7 +4,7 @@ import { Copy, Check, ShieldCheck } from 'lucide-react'
 import { FORM_META } from './formConfig.js'
 import { UPI_APPS, buildUpiUrl } from './upi.js'
 import { recordPayment } from './api.js'
-import { formatINR, formatDate } from './formUtils.js'
+import { formatINR, formatDate, planDisplayName } from './formUtils.js'
 
 const QUICK_APP_IDS = ['gpay', 'phonepe', 'paytm', 'generic']
 
@@ -93,7 +93,7 @@ export default function CheckoutPage({ application, onDone }) {
           <div className="checkout-summary">
             <div className="summary-row">
               <span>Membership plan</span>
-              <strong>{application.membership_type}</strong>
+              <strong>{planDisplayName(application)}</strong>
             </div>
             <div className="summary-row">
               <span>Period</span>

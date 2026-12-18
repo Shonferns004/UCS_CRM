@@ -18,7 +18,7 @@ import {
   renewApplication, sendApplicationWhatsApp, listPlans
 } from './api.js'
 import { pdfMemberDoc } from './MembershipFormDoc.jsx'
-import { formatINR, formatDate, computeEndDate, renewalPreview } from './formUtils.js'
+import { formatINR, formatDate, computeEndDate, renewalPreview, planDisplayName } from './formUtils.js'
 import { MEMBERSHIP_PRICES } from './formConfig.js'
 import { useToast } from './toast.jsx'
 import StatCard from './StatCard.jsx'
@@ -1057,7 +1057,7 @@ export default function Applications({
                               className="plan-tag"
                               style={{ '--pc': PLAN_COLORS[r.membership_type] || '#9aa0a6' }}
                             >
-                              {r.membership_type || '—'}
+                              {planDisplayName(r)}
                             </span>
                           </td>
                           <td className="col-fee num-td">
@@ -1204,7 +1204,7 @@ export default function Applications({
                           className="plan-tag"
                           style={{ '--pc': PLAN_COLORS[r.membership_type] || '#9aa0a6' }}
                         >
-                          {r.membership_type || '—'}
+                          {planDisplayName(r)}
                         </span>
                         <span className="mono app-card-fee">
                           {formatINR(r.membership_fee)}

@@ -235,10 +235,9 @@ export const listRuns = async (req, res) => {
     `SELECT device_id, user_id, user_agent, last_seen_at,
             (last_seen_at > NOW() - ($1 || ' seconds')::interval) AS online
        FROM extractor_extension_devices
-      WHERE ($2::text IS NULL OR user_id = $2)
       ORDER BY last_seen_at DESC
       LIMIT 20`,
-    [String(ONLINE_WINDOW_SECONDS), ownerScope],
+    [String(ONLINE_WINDOW_SECONDS)],
   );
 
   return res.json({
