@@ -21,7 +21,16 @@
 //   MEM_WATCHDOG_INTERVAL_MS  poll interval (default 5000)
 //   MEM_WATCHDOG_GRACE_MS     how long RSS may stay over before restart (default 20000)
 
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { rawError, rawLog } from '../config/quietLogs.js';
+
+const CRASH_LOG_PATH = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../backend-log.txt');
+
+function persistWatchdog(line) {
+  try { fs.appendFileSync(CRASH_LOG_PATH, `\n[${new Date().toISOString()}] ${line}\n`); } catch { /* ignore */ }
+}
 
 export function startMemoryWatchdog(options = {}) {
   const limitMb = Number(options.limitMb ?? process.env.MEM_WATCHDOG_MB ?? 5000);
@@ -55,12 +64,13 @@ export function startMemoryWatchdog(options = {}) {
     const now = Date.now();
     if (!overSince) {
       overSince = now;
-      rawError(
+      const overMsg =
         `[memoryWatchdog] RSS ${Math.round(rss / MB)} MB exceeds ${limitMb} MB limit` +
           ` (heap ${Math.round((mem.heapUsed || 0) / MB)} MB, external ${Math.round((mem.external || 0) / MB)} MB,` +
           ` buffers ${Math.round((mem.arrayBuffers || 0) / MB)} MB).` +
-          ` Will restart if it stays over for ${Math.round(graceMs / 1000)}s.`
-      );
+          ` Will restart if it stays over for ${Math.round(graceMs / 1000)}s.`;
+      persistWatchdog(`${overMsg} pid ${process.pid}`);
+      rawError(overMsg);
       return;
     }
 
@@ -71,10 +81,11 @@ export function startMemoryWatchdog(options = {}) {
     // file changes" — a message that reads like an unexplained fault when it is
     // the watchdog working as designed.
     const under = process.env.PM2_HOME || process.env.pm_id ? 'PM2' : 'the process supervisor';
-    rawError(
+    const tripMsg =
       `[memoryWatchdog] RSS stayed above ${limitMb} MB for ${Math.round((now - overSince) / 1000)}s` +
-        ` — sending SIGTERM so ${under} restarts the backend.`
-    );
+        ` — sending SIGTERM so ${under} restarts the backend.`;
+    persistWatchdog(`${tripMsg} pid ${process.pid} rss ${Math.round(rss / MB)}MB`);
+    rawError(tripMsg);
     process.kill(process.pid, 'SIGTERM');
   }, intervalMs);
   timer.unref?.();

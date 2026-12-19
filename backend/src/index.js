@@ -240,6 +240,26 @@ function writeCrashLog(kind, error) {
   try { fs.writeSync(2, `\n${body}`); } catch { /* stderr unavailable */ }
 }
 
+// Record any explicit process.exit() call with its caller stack so a silent
+// exit(1) (from this code or a dependency) is traceable in backend-log.txt.
+const nativeProcessExit = process.exit.bind(process);
+process.exit = (code = process.exitCode || 0) => {
+  if (Number(code) !== 0) {
+    const caller = new Error(`process.exit(${code}) called`);
+    try { fs.appendFileSync(CRASH_LOG_PATH, `\n[${new Date().toISOString()}] process.exit(${code}) pid ${process.pid}\n${caller.stack || ''}\n`); } catch { /* ignore */ }
+  }
+  return nativeProcessExit(code);
+};
+process.on('exit', (code) => {
+  if (code) {
+    const mem = process.memoryUsage();
+    const mb = (n) => Math.round(n / (1024 * 1024));
+    try {
+      fs.appendFileSync(CRASH_LOG_PATH, `\n[${new Date().toISOString()}] process exiting with code ${code} (pid ${process.pid}, rss ${mb(mem.rss)}MB, heap ${mb(mem.heapUsed)}/${mb(mem.heapTotal)}MB)\n`);
+    } catch { /* ignore */ }
+  }
+});
+
 /* Reports which AI provider will answer Event Head suggestions, and in what
    order. Provider name and model only — never a key, a key length, a prefix or
    the request URL, all of which would leak the credential into logs.

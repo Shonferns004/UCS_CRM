@@ -462,6 +462,14 @@ export function registerLocalDbAccessCleanup() {
 
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGUSR2']) {
     process.once(signal, () => {
+      try {
+        const mem = process.memoryUsage();
+        const mb = (n) => Math.round(n / (1024 * 1024));
+        fs.appendFileSync(
+          path.join(BACKEND_ROOT, 'backend-log.txt'),
+          `\n[${new Date().toISOString()}] signal ${signal} received (pid ${process.pid}, rss ${mb(mem.rss)}MB, heap ${mb(mem.heapUsed)}/${mb(mem.heapTotal)}MB, localDbRule ${hasLocalDbRule()})\n`,
+        );
+      } catch { /* best effort */ }
       // The overwhelmingly common case, including every run on the production
       // host: no rule of ours is open. Detach and re-raise immediately so the
       // signal behaves exactly as if this handler had never been installed.
