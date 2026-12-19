@@ -21,6 +21,8 @@
 //   MEM_WATCHDOG_INTERVAL_MS  poll interval (default 5000)
 //   MEM_WATCHDOG_GRACE_MS     how long RSS may stay over before restart (default 20000)
 
+import { rawError, rawLog } from '../config/quietLogs.js';
+
 export function startMemoryWatchdog(options = {}) {
   const limitMb = Number(options.limitMb ?? process.env.MEM_WATCHDOG_MB ?? 5000);
   const intervalMs = Number(options.intervalMs ?? process.env.MEM_WATCHDOG_INTERVAL_MS ?? 5000);
@@ -31,7 +33,7 @@ export function startMemoryWatchdog(options = {}) {
     // Logged here rather than after the early return so "no ceiling" is visible
     // in the boot log. Silence would leave a future memory growth looking like an
     // unexplained problem with no guard in place.
-    console.log('[memoryWatchdog] disabled (MEM_WATCHDOG_MB=0) — no RSS ceiling enforced');
+    rawLog('[memoryWatchdog] disabled (MEM_WATCHDOG_MB=0) — no RSS ceiling enforced');
     return undefined;
   }
   const MB = 1024 * 1024;
@@ -42,7 +44,7 @@ export function startMemoryWatchdog(options = {}) {
     const rss = mem.rss;
     if (rss <= limitBytes) {
       if (overSince) {
-        console.log(
+        rawLog(
           `[memoryWatchdog] RSS back under ${limitMb} MB (${Math.round(rss / MB)} MB) — trip cleared`
         );
       }
@@ -53,7 +55,7 @@ export function startMemoryWatchdog(options = {}) {
     const now = Date.now();
     if (!overSince) {
       overSince = now;
-      console.error(
+      rawError(
         `[memoryWatchdog] RSS ${Math.round(rss / MB)} MB exceeds ${limitMb} MB limit` +
           ` (heap ${Math.round((mem.heapUsed || 0) / MB)} MB, external ${Math.round((mem.external || 0) / MB)} MB,` +
           ` buffers ${Math.round((mem.arrayBuffers || 0) / MB)} MB).` +
@@ -69,7 +71,7 @@ export function startMemoryWatchdog(options = {}) {
     // file changes" — a message that reads like an unexplained fault when it is
     // the watchdog working as designed.
     const under = process.env.PM2_HOME || process.env.pm_id ? 'PM2' : 'the process supervisor';
-    console.error(
+    rawError(
       `[memoryWatchdog] RSS stayed above ${limitMb} MB for ${Math.round((now - overSince) / 1000)}s` +
         ` — sending SIGTERM so ${under} restarts the backend.`
     );
