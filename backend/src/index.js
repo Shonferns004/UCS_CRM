@@ -211,7 +211,7 @@ import { ensureStationLeadTransferSchema } from './bootstrap/ensureStationLeadTr
 import { ensureUniqueDonorAdditionSchema } from './bootstrap/ensureUniqueDonorAdditionSchema.js';
 import { ensureLeadAlertSchema } from './bootstrap/ensureLeadAlertSchema.js';
 import { aiSuggestionsStartupReport } from './utils/aiSuggestions.js';
-import { installQuietLogs, rawLog } from './config/quietLogs.js';
+import { installQuietLogs, rawLog, rawError } from './config/quietLogs.js';
 
 dotenv.config({ override: true });
 
@@ -220,6 +220,25 @@ dotenv.config({ override: true });
 installQuietLogs();
 
 const _log = rawLog;
+
+// Fatal errors must never be hidden by LOG_LEVEL=silent. Write the full stack
+// to stderr (visible in the VS Code terminal under nodemon) and append it to a
+// small log file so the next restart/crash can be diagnosed after the fact.
+const CRASH_LOG_PATH = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../backend-log.txt');
+
+function describeCrash(error) {
+  if (error instanceof Error) return error.stack || `${error.name}: ${error.message}`;
+  if (typeof error === 'string') return error;
+  try { return JSON.stringify(error); } catch { return String(error); }
+}
+
+function writeCrashLog(kind, error) {
+  const mem = process.memoryUsage();
+  const mb = (n) => Math.round(n / (1024 * 1024));
+  const body = `[${new Date().toISOString()}] ${kind} (pid ${process.pid}, rss ${mb(mem.rss)}MB, heap ${mb(mem.heapUsed)}/${mb(mem.heapTotal)}MB)\n${describeCrash(error)}\n`;
+  try { fs.appendFileSync(CRASH_LOG_PATH, `\n${body}`); } catch { /* disk unavailable */ }
+  try { fs.writeSync(2, `\n${body}`); } catch { /* stderr unavailable */ }
+}
 
 /* Reports which AI provider will answer Event Head suggestions, and in what
    order. Provider name and model only — never a key, a key length, a prefix or
@@ -1410,7 +1429,8 @@ app.use((err, req, res, next) => {
 });
 
 process.on('unhandledRejection', (reason) => {
-  console.error('Unhandled Rejection:', reason);
+  rawError('Unhandled Rejection:', reason);
+  writeCrashLog('Unhandled Rejection', reason);
 });
 
 // Last-resort guard. Mail clients (IMAP) and other socket libraries can emit
@@ -1431,10 +1451,10 @@ const TRANSIENT_SOCKET_CODES = new Set([
 process.on('uncaughtException', (error) => {
   const code = String(error?.code || '');
   if (error?._connId || TRANSIENT_SOCKET_CODES.has(code)) {
-    console.error(`[socket] transient ${code || 'IMAP'} error ignored, API stays up:`, error?.message || error);
+    rawError(`[socket] transient ${code || 'IMAP'} error ignored, API stays up:`, error?.message || error);
     return;
   }
-  console.error('Uncaught Exception:', error);
+  writeCrashLog(`Uncaught Exception${code ? ` [${code}]` : ''}`, error);
   process.exitCode = 1;
   setTimeout(() => process.exit(1), 100).unref?.();
 });
@@ -1467,6 +1487,12 @@ async function checkLeavesTable() {
 if (!process.env.VERCEL) {
   const server = app.listen(PORT, '0.0.0.0', async () => {
     _log(`Server running on port ${PORT}`);
+    try {
+      fs.appendFileSync(
+        CRASH_LOG_PATH,
+        `\n[${new Date().toISOString()}] backend started (pid ${process.pid}, port ${PORT})\n`,
+      );
+    } catch { /* best effort */ }
     // Opened before the first query so the very first connection succeeds
     // instead of failing and only recovering on the first HTTP request.
     await ensureLocalDbAccess();
