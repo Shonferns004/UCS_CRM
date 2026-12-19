@@ -64,7 +64,6 @@ import SevakPanel from '../sevak-library/SevakPanel'
 import MetropadPage from './metropad/MetropadPage'
 import GoogleMapApi from './pages/GoogleMapApi'
 import BusinessFinder from './pages/BusinessFinder'
-import Extractor from './pages/Extractor'
 import GooglePlacesSearch from './pages/GooglePlacesSearch'
 import OsmPlacesSearch from './pages/OsmPlacesSearch'
 import GoogleAdsAnalytics from './pages/GoogleAdsAnalytics'
@@ -215,10 +214,6 @@ const MODULES_NAV = [
   { id: 'google-ads', path: '/accounts/google-ads', label: 'Google Ads & Analytics',
     icon: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 3v18h18"/><path d="M7 15l4-5 3 3 5-7"/><path d="M19 6h-4"/><path d="M19 6v4"/></svg>,
     match: (p) => p.startsWith('/accounts/google-ads') },
-  // Extractor sits directly below WhatsApp: the extension feeds this page.
-  { id: 'extractor', path: '/accounts/extractor', label: 'Extractor',
-    icon: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 4h18l-7 8v6l-4 2v-8L3 4z"/></svg>,
-    match: (p) => p.startsWith('/accounts/extractor') },
   { ...BENEFICIARY_NAV[0], match: (p) => p.startsWith('/accounts/beneficiaries') },
   SIM_NAV_ITEM,
 ]
@@ -654,8 +649,7 @@ export default function AccountsPanel() {
                 its own (the standalone build in metropad/App.jsx owns those). */}
             <Route path="metropad" element={<MetropadPage />} />
             <Route path="business-finder" element={<BusinessFinder />} />
-            <Route path="extractor" element={<Extractor />} />
-            <Route path="google-map-api" element={<GoogleMapApi />} />
+              <Route path="google-map-api" element={<GoogleMapApi />} />
             <Route path="google-places-search" element={<GooglePlacesSearch />} />
             <Route path="osm-places-search" element={<OsmPlacesSearch />} />
 

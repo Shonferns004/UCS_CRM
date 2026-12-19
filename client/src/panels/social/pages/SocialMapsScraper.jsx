@@ -6,6 +6,7 @@ const apiGet = (p) => api(p, { _prefix: 'ucs', cache: 'no-store' })
 const apiGetBlob = (p) => api(p, { _prefix: 'ucs', raw: true, cache: 'no-store' }).then((r) => r.blob())
 const apiPost = (p, b) => api(p, { method: 'POST', body: JSON.stringify(b || {}), _prefix: 'ucs' })
 const apiDelete = (p) => api(p, { method: 'DELETE', _prefix: 'ucs' })
+const apiPatch = (p, b) => api(p, { method: 'PATCH', body: JSON.stringify(b || {}), _prefix: 'ucs' })
 
 const STATUS_META = {
   pending: { label: 'Queued', cls: 'is-running' },
@@ -22,21 +23,6 @@ const SOCIAL_BADGES = [
   ['tiktok', 'TT', 'TikTok'],
   ['youtube', 'YT', 'YouTube'],
   ['x', 'X', 'X (Twitter)'],
-]
-
-const DEPTH_OPTIONS = [1, 2, 3, 5, 8, 10].map((d) => ({
-  value: d,
-  label: d === 1 ? '1 · about 20 places' : `${d} · about ${d * 20}${d >= 8 ? '+' : ''} places`,
-}))
-
-const COUNTRY_OPTIONS = [
-  { value: 'in', label: 'India' },
-  { value: 'us', label: 'United States' },
-  { value: 'gb', label: 'United Kingdom' },
-  { value: 'ae', label: 'UAE' },
-  { value: 'au', label: 'Australia' },
-  { value: 'ca', label: 'Canada' },
-  { value: '', label: 'Auto (server IP)' },
 ]
 
 const pad2 = (v) => String(v).padStart(2, '0')
@@ -90,6 +76,8 @@ function Icon({ name, size = 16 }) {
     case 'star': return <svg {...c} fill="currentColor" stroke="none"><polygon points="12 2 15.1 8.3 22 9.3 17 14.1 18.2 21 12 17.7 5.8 21 7 14.1 2 9.3 8.9 8.3 12 2" /></svg>
     case 'external': return <svg {...c}><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" /><polyline points="15 3 21 3 21 9" /><line x1="10" y1="14" x2="21" y2="3" /></svg>
     case 'refresh': return <svg {...c}><polyline points="23 4 23 10 17 10" /><polyline points="1 20 1 14 7 14" /><path d="M3.5 9a9 9 0 0 1 14.9-3.4L23 10" /><path d="M20.5 15a9 9 0 0 1-14.9 3.4L1 14" /></svg>
+    case 'stop': return <svg {...c}><rect x="6" y="6" width="12" height="12" rx="2" /></svg>
+    case 'trash': return <svg {...c}><polyline points="3 6 5 6 21 6" /><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" /><path d="M10 11v6" /><path d="M14 11v6" /><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" /></svg>
     default: return null
   }
 }
@@ -132,8 +120,9 @@ export default function SocialMapsScraper() {
   const toastTimer = useRef(null)
 
   const [form, setForm] = useState({
-    businessType: '', city: '', depth: 5, grid: 1,
-    email: true, socials: true, tech: false, verifyEmails: false,
+    businessType: '', city: '', depth: 5, grid: 3, folderId: '',
+    email: true, socials: true, tech: false, verifyEmails: true,
+    crawlWebsite: true, emailTargetPercent: 80,
     minRating: 0, minReviews: 0, hasPhone: false, noWebsite: false, hasEmail: false,
     country: 'in', lang: 'en', proxy: '',
   })
@@ -148,12 +137,12 @@ export default function SocialMapsScraper() {
   const [rowQuery, setRowQuery] = useState({ page: 1, pageSize: 25, q: '', hasEmail: false, hasPhone: false, noWebsite: false, hasSocial: false, minRating: 0, sort: '' })
   const [qInput, setQInput] = useState('')
 
-  const [saveOpen, setSaveOpen] = useState(false)
-  const [saveFolderId, setSaveFolderId] = useState('')
-  const [saveFolderName, setSaveFolderName] = useState('')
-  const [saving, setSaving] = useState(false)
-  const [saveResult, setSaveResult] = useState(null)
   const [busyId, setBusyId] = useState('')
+  const [openFolderId, setOpenFolderId] = useState('')
+  const [folderLeads, setFolderLeads] = useState([])
+  const [folderLeadsTotal, setFolderLeadsTotal] = useState(0)
+  const [folderLeadsLoading, setFolderLeadsLoading] = useState(false)
+  const [folderLeadsError, setFolderLeadsError] = useState('')
 
   const notify = useCallback((msg) => {
     setNotice(msg)
@@ -185,18 +174,111 @@ export default function SocialMapsScraper() {
       if (seq === statsSeq.current) setStats(d)
     } catch { /* ignore */ }
   }, [])
+  const loadFolderLeads = useCallback(async (folderId) => {
+    if (!folderId) {
+      setFolderLeads([]); setFolderLeadsTotal(0); setFolderLeadsError('')
+      return
+    }
+    setFolderLeadsLoading(true); setFolderLeadsError('')
+    try {
+      const d = await apiGet(`/maps-folders/${folderId}/leads?limit=200`)
+      setFolderLeads(Array.isArray(d?.leads) ? d.leads : [])
+      setFolderLeadsTotal(Number(d?.total) || 0)
+    } catch (e) {
+      setFolderLeadsError(e?.message || 'Could not load folder leads.')
+      setFolderLeads([]); setFolderLeadsTotal(0)
+    } finally {
+      setFolderLeadsLoading(false)
+    }
+  }, [])
+
+  const openFolder = useMemo(
+    () => folders.find((f) => String(f.id) === String(openFolderId)) || null,
+    [folders, openFolderId],
+  )
+
+  useEffect(() => {
+    if (openFolderId) loadFolderLeads(openFolderId)
+  // Reload when folder lead count changes too (e.g. after a new scrape auto-saves).
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openFolderId, openFolder?.leadCount, loadFolderLeads])
+
   const loadFolders = useCallback(async () => {
     try {
-      const d = await apiGet('/accounts/extractor/folders')
-      setFolders(Array.isArray(d?.folders) ? d.folders : [])
+      const d = await apiGet('/maps-folders')
+      const list = Array.isArray(d?.folders) ? d.folders : []
+      list.sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime())
+      setFolders(list)
     } catch { setFolders([]) }
   }, [])
 
   useEffect(() => {
+    // If no folder is selected yet, default to the first available folder.
+    setForm((prev) => {
+      if (prev.folderId && folders.some((f) => String(f.id) === String(prev.folderId))) return prev
+      if (!folders.length) return prev.folderId ? { ...prev, folderId: '' } : prev
+      return { ...prev, folderId: String(folders[0].id) }
+    })
+  }, [folders])
+
+  useEffect(() => {
     loadJobs(); loadStats(); loadFolders()
-    const t = window.setInterval(() => { loadJobs(); loadStats() }, 10000)
+    const t = window.setInterval(() => { loadJobs(); loadStats(); loadFolders() }, 5000)
     return () => window.clearInterval(t)
   }, [loadJobs, loadStats, loadFolders])
+
+  const selectedFolder = useMemo(
+    () => folders.find((f) => String(f.id) === String(form.folderId)) || null,
+    [folders, form.folderId],
+  )
+
+  const createFolder = async () => {
+    const name = window.prompt('New folder name')
+    if (!name || !name.trim()) return
+    try {
+      const d = await apiPost('/maps-folders', { name: name.trim() })
+      if (d?.folder?.id) {
+        const createdFolder = d.folder
+        setFolders((prev) => [createdFolder, ...prev.filter((f) => String(f.id) !== String(createdFolder.id))])
+        setForm((f) => ({ ...f, folderId: String(createdFolder.id) }))
+        setOpenFolderId(String(createdFolder.id))
+      }
+      await loadFolders()
+      notify('Folder created.')
+    } catch (e) { setError(e?.message || 'Could not create the folder.') }
+  }
+
+  const renameFolder = async () => {
+    const selected = folders.find((f) => String(f.id) === String(form.folderId))
+    if (!selected) return
+    const name = window.prompt('Rename folder', selected.name)
+    if (name == null) return
+    const trimmed = name.trim()
+    if (!trimmed || trimmed === selected.name) return
+    try {
+      await apiPatch(`/maps-folders/${selected.id}`, { name: trimmed })
+      await loadFolders()
+      notify('Folder renamed.')
+    } catch (e) { setError(e?.message || 'Could not rename the folder.') }
+  }
+
+  const deleteFolder = async () => {
+    const selected = folders.find((f) => String(f.id) === String(form.folderId))
+    if (!selected) return
+    const count = Number(selected.leadCount) || 0
+    const ok = window.confirm(
+      `Delete folder "${selected.name}"?` +
+      (count > 0 ? `\n\nAll ${count} saved lead${count === 1 ? '' : 's'} inside it will also be deleted.` : '') +
+      '\n\nThis cannot be undone.'
+    )
+    if (!ok) return
+    try {
+      await apiDelete(`/maps-folders/${selected.id}`)
+      if (String(openFolderId) === String(selected.id)) setOpenFolderId('')
+      await loadFolders()
+      notify('Folder deleted.')
+    } catch (e) { setError(e?.message || 'Could not delete the folder.') }
+  }
 
   const queryString = useCallback((extra = {}) => {
     const params = new URLSearchParams()
@@ -230,7 +312,6 @@ export default function SocialMapsScraper() {
 
   useEffect(() => {
     if (!activeJobId) return undefined
-    setSaveResult(null)
     loadResults(activeJobId)
     return undefined
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -252,7 +333,15 @@ export default function SocialMapsScraper() {
   const activeJob = job && job.id === activeJobId ? job : null
   const isActive = activeJob && ['pending', 'working'].includes(activeJob.status)
   const listedStatus = jobs.find((j) => j.id === activeJobId)?.status || ''
-  const livePoll = ['pending', 'working'].includes(activeJob?.status || '') || ['pending', 'working'].includes(listedStatus)
+  const activeValidation = activeJob?.validation || null
+  const activeValidationPending = (activeValidation?.withEmail || 0) > 0 && (activeValidation?.pending || 0) > 0
+  const activeValidationPct = activeValidation?.withEmail
+    ? Math.max(0, Math.min(100, Math.round(((activeValidation.checked || 0) / activeValidation.withEmail) * 100)))
+    : 0
+  const livePoll = ['pending', 'working'].includes(activeJob?.status || '')
+    || ['pending', 'working'].includes(listedStatus)
+    || activeValidationPending
+    || (jobs.find((j) => j.id === activeJobId)?.validation?.pending || 0) > 0
 
   // Poll the open job while it is queued/running so rows and progress update live.
   useEffect(() => {
@@ -269,13 +358,17 @@ export default function SocialMapsScraper() {
   const setQuery = (patch) => setRowQuery((q) => ({ ...q, ...patch }))
 
   const totalPublished = stats?.totalLeads ?? 0
+  const savedWithEmail = stats?.savedWithEmail ?? 0
+  const savedWithPhone = stats?.savedWithPhone ?? 0
+  const validEmails = stats?.validEmails ?? 0
+  const whatsappValid = stats?.whatsappValid ?? 0
   const kpis = useMemo(() => ([
     { label: 'Total Leads Scraped', value: totalPublished, pill: 'all scrapes', icon: 'map', hint: 'Kept after filters, across every scrape' },
-    { label: 'With Email', value: stats?.withEmail ?? 0, pill: pct(stats?.withEmail, totalPublished), icon: 'mail', hint: 'Found on the business website' },
-    { label: 'With Phone', value: stats?.withPhone ?? 0, pill: pct(stats?.withPhone, totalPublished), icon: 'phone', hint: 'Listed on Google Maps' },
+    { label: 'Valid Emails', value: validEmails, pill: pct(validEmails, savedWithEmail), icon: 'mail', hint: `${savedWithEmail} found · ${stats?.invalidEmails ?? 0} invalid` },
+    { label: 'WhatsApp Valid', value: whatsappValid, pill: pct(whatsappValid, savedWithPhone), icon: 'phone', hint: `${savedWithPhone} saved · ${stats?.whatsappInvalid ?? 0} not on WA` },
     { label: 'Social Profiles', value: stats?.withSocial ?? 0, pill: pct(stats?.withSocial, totalPublished), icon: 'users', hint: 'Instagram, Facebook, LinkedIn & more' },
-    { label: 'Scrapes Run', value: stats?.jobs ?? 0, pill: stats?.activeJobs ? `${stats.activeJobs} running` : 'idle', icon: 'trending', hint: 'One scrape runs at a time' },
-  ]), [stats, totalPublished])
+    { label: 'Scrapes Run', value: stats?.jobs ?? 0, pill: stats?.activeJobs ? `${stats.activeJobs} running` : 'idle', icon: 'trending', hint: 'Up to 3 scrapes run in parallel' },
+  ]), [stats, totalPublished, savedWithEmail, savedWithPhone, validEmails, whatsappValid])
 
   const startScrape = async () => {
     setError(''); setNotice('')
@@ -283,17 +376,21 @@ export default function SocialMapsScraper() {
     const city = form.city.trim()
     if (!businessType) { setError('Enter a business type to search for (for example "dentists" or "coffee shops").'); return }
     if (!city) { setError('Enter a city or area (for example "Mumbai, Maharashtra").'); return }
+    if (!form.folderId) { setError('Create and select a folder to save the leads before starting.'); return }
     if (form.hasEmail && !form.email) { /* hasEmail forces emails on server side */ }
     setStarting(true)
     try {
       const body = {
         businessType, city,
+        folderId: form.folderId,
         depth: Number(form.depth) || 5,
-        grid: Number(form.grid) || 1,
+        grid: Number(form.grid) || 3,
         email: Boolean(form.email),
         socials: Boolean(form.socials),
         tech: Boolean(form.tech),
         verifyEmails: Boolean(form.verifyEmails),
+        crawlWebsite: Boolean(form.crawlWebsite),
+        emailTargetPercent: Number(form.emailTargetPercent) || 0,
         minRating: Number(form.minRating) || 0,
         minReviews: Math.max(0, Math.trunc(Number(form.minReviews) || 0)),
         hasPhone: Boolean(form.hasPhone),
@@ -312,7 +409,6 @@ export default function SocialMapsScraper() {
       setSummary(null); setRows([]); setTotal(0)
       setRowQuery({ page: 1, pageSize: 25, q: '', hasEmail: false, hasPhone: false, noWebsite: false, hasSocial: false, minRating: 0, sort: '' })
       setQInput('')
-      setSaveOpen(false); setSaveResult(null)
       notify(`Scrape started for "${created.keyword}". It runs in the background — results appear below as they arrive.`)
       loadJobs(); loadStats()
     } catch (e) {
@@ -327,7 +423,6 @@ export default function SocialMapsScraper() {
     setSummary(null); setRows([]); setTotal(0)
     setRowQuery({ page: 1, pageSize: 25, q: '', hasEmail: false, hasPhone: false, noWebsite: false, hasSocial: false, minRating: 0, sort: '' })
     setQInput('')
-    setSaveOpen(false); setSaveResult(null)
     window.setTimeout(() => {
       document.getElementById('mp-results')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
     }, 60)
@@ -345,7 +440,7 @@ export default function SocialMapsScraper() {
       if (activeJobIdRef.current === j.id) {
         resultsSeq.current += 1
         activeJobIdRef.current = ''
-        setActiveJobId(''); setJob(null); setSummary(null); setRows([]); setTotal(0); setSaveOpen(false); setSaveResult(null)
+        setActiveJobId(''); setJob(null); setSummary(null); setRows([]); setTotal(0)
       }
       notify('Scrape deleted.')
       loadJobs(); loadStats()
@@ -373,34 +468,17 @@ export default function SocialMapsScraper() {
     } catch (e) { setError(e?.message || 'Export failed.') }
   }
 
-  const openSavePanel = () => {
-    if (!activeJob) return
-    setSaveOpen(true)
-    setSaveFolderId('')
-    setSaveFolderName(`${activeJob.businessType || 'Google Maps'} - ${activeJob.city || ''}`.trim().slice(0, 80))
-    setSaveResult(null)
-  }
-
-  const saveToExtractor = async () => {
-    if (!activeJob) return
-    setSaving(true); setError('')
-    try {
-      const body = saveFolderId ? { folderId: saveFolderId } : { folderName: saveFolderName.trim() }
-      const d = await apiPost(`/social/maps-scraper/jobs/${activeJob.id}/save-to-extractor`, body)
-      setSaveResult(d)
-      const r = d?.result || {}
-      notify(`Saved to Extractor folder "${d?.folder?.name || ''}": ${r.accepted || 0} new lead(s), ${r.updated || 0} updated, ${r.skipped || 0} already extracted by someone else, ${r.duplicatesIgnored || 0} duplicate(s), ${r.rejected || 0} rejected.`)
-      loadFolders(); loadJobs(); loadStats()
-      if (activeJobId) loadResults(activeJobId, true)
-    } catch (e) { setError(e?.message || 'Could not save to Extractor.') } finally { setSaving(false) }
-  }
-
   const totalPages = Math.max(1, Math.ceil(total / rowQuery.pageSize))
   const showTech = Boolean(activeJob?.params?.tech)
   const savedFolderName = useMemo(() => {
     if (!activeJob?.savedFolderId) return ''
     return folders.find((f) => String(f.id) === String(activeJob.savedFolderId))?.name || ''
   }, [activeJob, folders])
+  const folderNameForJob = useCallback((j) => {
+    const id = j?.savedFolderId || j?.targetFolderId
+    if (!id) return ''
+    return folders.find((f) => String(f.id) === String(id))?.name || ''
+  }, [folders])
 
   return (
     <div className="social-mp">
@@ -465,119 +543,35 @@ export default function SocialMapsScraper() {
             </label>
           </div>
 
-          <div className="mp-form-row mp-row-2">
-            <label className="mp-field">
-              <span className="mp-label">Depth</span>
-              <select className="mp-input mp-select" value={form.depth} onChange={(e) => setField('depth', Number(e.target.value))}>
-                {DEPTH_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-              </select>
-            </label>
-            <label className="mp-field">
-              <span className="mp-label">Coverage</span>
-              <select className="mp-input mp-select" value={form.grid} onChange={(e) => setField('grid', Number(e.target.value))}>
-                <option value={1}>City search · standard</option>
-                <option value={3}>Wider 3×3 city grid · 9 areas, slower</option>
-              </select>
-            </label>
-          </div>
-
           <div className="mp-field">
-            <span className="mp-label">Collect</span>
-            <div className="mp-checks">
-              <label className={`mp-check${form.email ? ' is-on' : ''}`}>
-                <input type="checkbox" checked={form.email} onChange={(e) => setField('email', e.target.checked)} />
-                Emails
-              </label>
-              <label className={`mp-check${form.socials ? ' is-on' : ''}`}>
-                <input type="checkbox" checked={form.socials} onChange={(e) => setField('socials', e.target.checked)} />
-                Social profiles
-              </label>
-              <label className={`mp-check${form.tech ? ' is-on' : ''}`}>
-                <input type="checkbox" checked={form.tech} onChange={(e) => setField('tech', e.target.checked)} />
-                Ad pixels &amp; lead score
-              </label>
-              <label className={`mp-check${form.verifyEmails ? ' is-on' : ''}`}>
-                <input type="checkbox" checked={form.verifyEmails} onChange={(e) => setField('verifyEmails', e.target.checked)} />
-                Verify emails (MX)
-              </label>
+            <span className="mp-label">Save leads in folder</span>
+            <div className="mp-folder-row">
+              <select
+                className="mp-input mp-select mp-folder-select"
+                value={form.folderId}
+                onChange={(e) => setForm((f) => ({ ...f, folderId: e.target.value }))}
+                aria-label="Save leads in folder"
+              >
+                {folders.length === 0 && <option value="">Create a folder first</option>}
+                {folders.map((f) => (
+                  <option key={f.id} value={f.id}>{f.name}{f.ownerName ? ` — ${f.ownerName}` : ''}</option>
+                ))}
+              </select>
+              <button type="button" className="mp-btn mp-btn-soft" onClick={createFolder}>+ New folder</button>
+              {selectedFolder?.canManage && (
+                <>
+                  <button type="button" className="mp-btn mp-btn-ghost" onClick={renameFolder} title="Rename this folder">Rename</button>
+                  <button type="button" className="mp-btn mp-btn-danger" onClick={deleteFolder} title="Delete this folder and its saved leads">Delete</button>
+                </>
+              )}
             </div>
           </div>
-
-          <details className="mp-adv">
-            <summary>Filters &amp; advanced</summary>
-            <div className="mp-adv-body">
-              <div className="mp-form-row mp-row-4">
-                <label className="mp-field">
-                  <span className="mp-label">Min rating</span>
-                  <select className="mp-input mp-select" value={form.minRating} onChange={(e) => setField('minRating', Number(e.target.value))}>
-                    <option value={0}>Any</option>
-                    <option value={3}>3.0+</option>
-                    <option value={3.5}>3.5+</option>
-                    <option value={4}>4.0+</option>
-                    <option value={4.5}>4.5+</option>
-                  </select>
-                </label>
-                <label className="mp-field">
-                  <span className="mp-label">Min reviews</span>
-                  <select className="mp-input mp-select" value={form.minReviews} onChange={(e) => setField('minReviews', Number(e.target.value))}>
-                    <option value={0}>Any</option>
-                    <option value={5}>5+</option>
-                    <option value={10}>10+</option>
-                    <option value={25}>25+</option>
-                    <option value={50}>50+</option>
-                    <option value={100}>100+</option>
-                  </select>
-                </label>
-                <label className="mp-field">
-                  <span className="mp-label">Country (Google)</span>
-                  <select className="mp-input mp-select" value={form.country} onChange={(e) => setField('country', e.target.value)}>
-                    {COUNTRY_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-                  </select>
-                </label>
-                <label className="mp-field">
-                  <span className="mp-label">Language</span>
-                  <select className="mp-input mp-select" value={form.lang} onChange={(e) => setField('lang', e.target.value)}>
-                    <option value="en">English</option>
-                    <option value="hi">Hindi</option>
-                    <option value="mr">Marathi</option>
-                  </select>
-                </label>
-              </div>
-              <div className="mp-checks">
-                <label className={`mp-check${form.hasPhone ? ' is-on' : ''}`}>
-                  <input type="checkbox" checked={form.hasPhone} onChange={(e) => setField('hasPhone', e.target.checked)} />
-                  Has phone
-                </label>
-                <label className={`mp-check${form.noWebsite ? ' is-on' : ''}`}>
-                  <input type="checkbox" checked={form.noWebsite} onChange={(e) => setField('noWebsite', e.target.checked)} />
-                  No website only
-                </label>
-                <label className={`mp-check${form.hasEmail ? ' is-on' : ''}`}>
-                  <input type="checkbox" checked={form.hasEmail} onChange={(e) => setField('hasEmail', e.target.checked)} />
-                  Has email only
-                </label>
-              </div>
-              <label className="mp-field">
-                <span className="mp-label">Proxy (optional)</span>
-                <input
-                  className="mp-input"
-                  value={form.proxy}
-                  onChange={(e) => setField('proxy', e.target.value)}
-                  placeholder="http://user:pass@host:port — for large or repeated runs"
-                  autoComplete="off"
-                  spellCheck={false}
-                />
-                <p className="mp-hint">Heavy use from the server&apos;s own IP can get it temporarily rate-limited by Google. A proxy keeps large jobs running.</p>
-              </label>
-            </div>
-          </details>
 
           <div className="mp-form-foot">
             <button type="button" className="mp-btn mp-btn-primary mp-btn-lg" onClick={startScrape} disabled={starting || !form.businessType.trim() || !form.city.trim()}>
               {starting ? <span className="mp-spin" /> : <Icon name="play" size={15} />}
               <span>{starting ? 'Starting…' : 'Start Scrape'}</span>
             </button>
-            <p className="mp-form-note">Runs in the background on this CRM server using headless Chrome — one scrape at a time. You can keep working while it runs.</p>
           </div>
         </section>
 
@@ -599,42 +593,58 @@ export default function SocialMapsScraper() {
                     const st = STATUS_META[j.status] || STATUS_META.pending
                     const running = ['pending', 'working'].includes(j.status)
                     const percent = progressPct(j)
-                    const p = j.params || {}
+                    const validation = j.validation || null
+                    const validationPending = !running && (validation?.withEmail || 0) > 0 && (validation?.pending || 0) > 0
+                    const validationPct = validation?.withEmail
+                      ? Math.max(0, Math.min(100, Math.round(((validation.checked || 0) / validation.withEmail) * 100)))
+                      : 0
                     return (
                       <article key={j.id} className={`mp-run${activeJobId === j.id ? ' is-selected' : ''}`}>
                         <div className="mp-run-head">
                           <div>
                             <strong title={j.keyword}>{j.keyword}</strong>
-                            <span className="mp-run-sub">{fmtDate(j.createdAt)} · {j.rowCount || 0} lead{j.rowCount === 1 ? '' : 's'}{j.savedAt ? ' · saved to Extractor' : ''}</span>
+                            <span className="mp-run-sub">{fmtDate(j.createdAt)} · {j.rowCount || 0} lead{j.rowCount === 1 ? '' : 's'}{j.savedAt && folderNameForJob(j) ? ` · ${folderNameForJob(j)}` : ''}</span>
                           </div>
-                          <span className={`mp-run-status ${st.cls}`}>{st.label}</span>
-                        </div>
-                        {running && (
-                          <div className="mp-track is-running" role="progressbar" aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100}>
-                            <div className="mp-track-fill" style={{ width: `${Math.max(4, percent)}%` }} />
-                          </div>
-                        )}
-                        <p className="mp-run-meta">
-                          Depth {p.depth || 5}
-                          {Number(p.grid) > 1 ? ` · ${p.grid}×${p.grid} grid` : ''}
-                          {p.email ? ' · Emails' : ''}{p.socials ? ' · Socials' : ''}{p.tech ? ' · Tech' : ''}
-                        </p>
-                        <div className="mp-run-foot">
-                          <div className="mp-run-actions">
+                          <div className="mp-run-head-right">
                             <button type="button" className="mp-mini-btn is-primary" onClick={() => viewJob(j)}>
                               {running ? 'View progress' : 'View results'}
                             </button>
-                            {!running && (j.rowCount || 0) > 0 && (
-                              <button type="button" className="mp-mini-btn" onClick={() => exportJob(j, 'csv')}>CSV</button>
+                            {j.status !== 'ok' && (
+                              <span className={`mp-run-status ${st.cls}`}>{st.label}</span>
                             )}
-                            {running && (
-                              <button type="button" className="mp-mini-btn" disabled={busyId === j.id} onClick={() => cancelJob(j)}>Stop</button>
+                            {!running && (
+                              <button type="button" className="mp-icon-btn is-danger" title="Delete scrape" aria-label="Delete scrape" disabled={busyId === j.id} onClick={() => deleteJob(j)}>
+                                <Icon name="trash" size={13} />
+                              </button>
                             )}
                           </div>
-                          <button type="button" className="mp-mini-btn is-danger" disabled={busyId === j.id} onClick={() => deleteJob(j)}>
-                            {running ? 'Delete' : 'Delete'}
-                          </button>
                         </div>
+                        {running && (
+                          <div className="mp-run-progress-line">
+                            <div className="mp-track is-running" role="progressbar" aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100}>
+                              <div className="mp-track-fill" style={{ width: `${Math.max(4, percent)}%` }} />
+                            </div>
+                            <div className="mp-run-icons">
+                              <button type="button" className="mp-icon-btn" title="Stop scrape" aria-label="Stop scrape" disabled={busyId === j.id} onClick={() => cancelJob(j)}>
+                                <Icon name="stop" size={13} />
+                              </button>
+                              <button type="button" className="mp-icon-btn is-danger" title="Delete scrape" aria-label="Delete scrape" disabled={busyId === j.id} onClick={() => deleteJob(j)}>
+                                <Icon name="trash" size={13} />
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                        {validationPending && (
+                          <div className="mp-run-validation">
+                            <div className="mp-run-validation-head">
+                              <span><strong>Email verification</strong> · {validation.checked || 0}/{validation.withEmail} checked</span>
+                              <span className="mp-mono">{validationPct}%</span>
+                            </div>
+                            <div className="mp-track is-running" role="progressbar" aria-valuenow={validationPct} aria-valuemin={0} aria-valuemax={100}>
+                              <div className="mp-track-fill" style={{ width: `${Math.max(4, validationPct)}%` }} />
+                            </div>
+                          </div>
+                        )}
                       </article>
                     )
                   })}
@@ -644,6 +654,122 @@ export default function SocialMapsScraper() {
           </div>
         </div>
       </div>
+
+      {/* Folders */}
+      <section className="mp-card mp-folders-card" aria-label="Saved folders">
+        <div className="mp-folders-head">
+          <div className="mp-card-head">
+            <span className="mp-card-icon"><Icon name="folder" size={19} /></span>
+            <div>
+              <h2>Folders</h2>
+              <p>Click a folder to open its saved leads and check them.</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            className="mp-mini-btn"
+            onClick={() => { loadFolders(); if (openFolderId) loadFolderLeads(openFolderId) }}
+          >
+            Refresh
+          </button>
+        </div>
+        {folders.length === 0 ? (
+          <div className="mp-empty-note">No folders yet. Create one above with + New folder.</div>
+        ) : (
+          <div className="mp-folder-cards">
+            {folders.map((f) => {
+              const active = String(f.id) === String(openFolderId)
+              const count = Number(f.leadCount) || 0
+              return (
+                <button
+                  key={f.id}
+                  type="button"
+                  className={`mp-folder-card${active ? ' is-active' : ''}`}
+                  onClick={() => setOpenFolderId(String(f.id))}
+                  title={f.ownerName ? `Owned by ${f.ownerName}` : f.name}
+                >
+                  <span className="mp-folder-card-icon"><Icon name="folder" size={16} /></span>
+                  <span className="mp-folder-card-body">
+                    <strong>{f.name}</strong>
+                    <span>{f.ownerName ? `${f.ownerName} · ` : ''}{count} lead{count === 1 ? '' : 's'}</span>
+                  </span>
+                </button>
+              )
+            })}
+          </div>
+        )}
+        {openFolderId && (
+          <div className="mp-folder-view">
+            <div className="mp-folder-view-head">
+              <div>
+                <h3>{openFolder?.name || 'Folder'}</h3>
+                <p>
+                  {openFolder?.ownerName ? `Owner: ${openFolder.ownerName} · ` : ''}
+                  {folderLeadsLoading ? 'Loading leads…' : `${folderLeadsTotal} saved lead${folderLeadsTotal === 1 ? '' : 's'}`}
+                </p>
+              </div>
+              <div className="mp-folder-view-actions">
+                <button type="button" className="mp-mini-btn is-primary" onClick={() => loadFolderLeads(openFolderId)} disabled={folderLeadsLoading}>Refresh leads</button>
+                <button type="button" className="mp-mini-btn" onClick={() => setOpenFolderId('')}>Close</button>
+              </div>
+            </div>
+            {folderLeadsError && <div className="mp-banner is-error" role="alert"><span>{folderLeadsError}</span></div>}
+            {folderLeadsLoading && folderLeads.length === 0 ? (
+              <div className="mp-empty-note">Loading folder leads…</div>
+            ) : folderLeads.length === 0 ? (
+              <div className="mp-empty-note">No saved leads in this folder yet.</div>
+            ) : (
+              <>
+                <div className="mp-table-wrap">
+                  <table className="mp-table">
+                    <thead>
+                      <tr>
+                        <th>Business</th>
+                        <th>Phone</th>
+                        <th>WhatsApp</th>
+                        <th>Email</th>
+                        <th>Category</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {folderLeads.map((l) => {
+                        return (
+                          <tr key={l.id}>
+                            <td>
+                              <div className="mp-biz-name">{l.name || '—'}</div>
+                              {l.address ? <div className="mp-biz-address" title={l.address}>{l.address}</div> : null}
+                            </td>
+                            <td>{l.phone || <span className="mp-muted">—</span>}</td>
+                            <td>
+                              {l.whatsappValid === true ? <span className="mp-pill is-green">Valid</span>
+                                : l.whatsappValid === false ? <span className="mp-pill is-red">Not on WA</span>
+                                : <span className="mp-pill is-amber">Pending</span>}
+                            </td>
+                            <td>
+                              {l.email ? (
+                                <>
+                                  <div className="mp-email-text">{l.email}</div>
+                                  {l.emailValid === true ? <span className="mp-pill is-green">Valid</span>
+                                    : l.emailValid === false ? <span className="mp-pill is-red">Invalid</span>
+                                    : <span className="mp-pill is-amber">Pending</span>}
+                                </>
+                              ) : <span className="mp-muted">—</span>}
+                            </td>
+                            <td>{l.category || <span className="mp-muted">—</span>}</td>
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+                {folderLeadsTotal > folderLeads.length && (
+                  <div className="mp-hint">Showing first {folderLeads.length} of {folderLeadsTotal} leads.</div>
+                )}
+              </>
+            )}
+          </div>
+        )}
+      </section>
 
       {/* Results */}
       {activeJob && (
@@ -656,8 +782,8 @@ export default function SocialMapsScraper() {
                   {(STATUS_META[activeJob.status] || STATUS_META.pending).label}
                 </span>
                 {activeJob.savedAt && (
-                  <span className="mp-pill is-blue" title={savedFolderName ? `Folder: ${savedFolderName}` : 'Saved to Extractor'}>
-                    Saved to Extractor{savedFolderName ? ` · ${savedFolderName}` : ''}
+                  <span className="mp-pill is-blue" title={savedFolderName ? `Folder: ${savedFolderName}` : 'Folder'}>
+                    {savedFolderName || 'Saved'}
                   </span>
                 )}
               </div>
@@ -685,14 +811,6 @@ export default function SocialMapsScraper() {
                   <button type="button" className="mp-btn mp-btn-soft" onClick={() => exportJob(activeJob, 'xlsx')} disabled={!total && !(activeJob.rowCount > 0)}>
                     <Icon name="download" size={14} /> Excel
                   </button>
-                  <button
-                    type="button"
-                    className="mp-btn mp-btn-primary"
-                    onClick={openSavePanel}
-                    disabled={['pending', 'working'].includes(activeJob.status) || !(activeJob.rowCount > 0)}
-                  >
-                    <Icon name="folder" size={14} /> Save to Extractor
-                  </button>
                 </>
               )}
               <button type="button" className="mp-btn mp-btn-danger" disabled={busyId === activeJob.id} onClick={() => deleteJob(activeJob)}>
@@ -710,10 +828,22 @@ export default function SocialMapsScraper() {
                   {progressPct(activeJob)}%
                   {(activeJob.progress?.cells_total || 1) > 1 ? ` · area ${Math.min((activeJob.progress?.cells_done || 0) + 1, activeJob.progress.cells_total)}/${activeJob.progress.cells_total}` : ''}
                   {activeJob.stage === 'websites' ? ` · websites ${activeJob.progress?.websites_done || 0}/${activeJob.progress?.websites_total || 0}` : ''}
+                  {activeJob.progress?.email_target ? ` · emails ${activeJob.progress?.email_percent ?? 0}% / target ${activeJob.progress.email_target}%` : ''}
                 </span>
               </div>
               <div className="mp-track is-running" role="progressbar" aria-valuenow={progressPct(activeJob)} aria-valuemin={0} aria-valuemax={100}>
                 <div className="mp-track-fill" style={{ width: `${Math.max(3, progressPct(activeJob))}%` }} />
+              </div>
+            </div>
+          )}
+          {activeValidationPending && (
+            <div className="mp-progress-row mp-validation-progress">
+              <div className="mp-progress-text">
+                <span><strong>Email verification:</strong> {activeValidation.checked || 0} of {activeValidation.withEmail} emails checked</span>
+                <span className="mp-mono">{activeValidationPct}%</span>
+              </div>
+              <div className="mp-track is-running" role="progressbar" aria-valuenow={activeValidationPct} aria-valuemin={0} aria-valuemax={100}>
+                <div className="mp-track-fill" style={{ width: `${Math.max(4, activeValidationPct)}%` }} />
               </div>
             </div>
           )}
@@ -723,52 +853,21 @@ export default function SocialMapsScraper() {
             </div>
           )}
 
-          {/* Save to Extractor drawer */}
-          {saveOpen && !['pending', 'working'].includes(activeJob.status) && (
-            <div className="mp-save-panel">
-              <label className="mp-field mp-save-narrow">
-                <span className="mp-label">Save into</span>
-                <select className="mp-input mp-select" value={saveFolderId} onChange={(e) => setSaveFolderId(e.target.value)}>
-                  <option value="">New folder…</option>
-                  {folders.map((f) => <option key={f.id} value={f.id}>Existing: {f.name}{f.ownerName ? ` — ${f.ownerName}` : ''}</option>)}
-                </select>
-              </label>
-              {!saveFolderId && (
-                <label className="mp-field">
-                  <span className="mp-label">New folder name</span>
-                  <input className="mp-input" value={saveFolderName} onChange={(e) => setSaveFolderName(e.target.value)} maxLength={80} placeholder="e.g. Dentists - Mumbai" />
-                </label>
-              )}
-              <button type="button" className="mp-btn mp-btn-primary" onClick={saveToExtractor} disabled={saving || (!saveFolderId && !saveFolderName.trim())}>
-                {saving ? <span className="mp-spin" /> : <Icon name="folder" size={14} />}
-                {saving ? 'Saving…' : 'Confirm & save leads'}
-              </button>
-              <button type="button" className="mp-btn mp-btn-ghost" onClick={() => { setSaveOpen(false); setSaveResult(null) }} disabled={saving}>Cancel</button>
-              <p className="mp-save-note">
-                Saves these leads into the Extractor with the source “Google Maps”, so they show up in folders and can be used in Bulk WhatsApp / Bulk Email.
-                Only numbers with a mobile line are accepted by the Extractor; landlines and rows without a phone stay on this page only.
-              </p>
-              {saveResult && (
-                <div style={{ flexBasis: '100%' }} className="mp-banner is-notice">
-                  <div>
-                    <strong>{saveResult.folder?.name}</strong> — {saveResult.result?.accepted || 0} new, {saveResult.result?.updated || 0} updated, {saveResult.result?.duplicatesIgnored || 0} duplicate(s), {saveResult.result?.rejected || 0} rejected.
-                    {Array.isArray(saveResult.rejectedReasons) && saveResult.rejectedReasons.length > 0 && (
-                      <ul>
-                        {saveResult.rejectedReasons.map((rr) => <li key={rr.reason}>{rr.reason} ({rr.count})</li>)}
-                      </ul>
-                    )}
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-
           {/* Summary chips */}
           {summary && (
             <div className="mp-chips">
-              <span className="mp-chip"><Icon name="map" size={13} /> <strong>{summary.total}</strong> leads</span>
-              <span className="mp-chip"><Icon name="mail" size={13} /> <strong>{summary.withEmail}</strong> with email ({pct(summary.withEmail, summary.total)})</span>
-              <span className="mp-chip"><Icon name="phone" size={13} /> <strong>{summary.withPhone}</strong> with phone</span>
+              <span className="mp-chip"><Icon name="map" size={13} /> <strong>{summary.total}</strong> leads{activeJob.validation?.total ? ` · ${activeJob.validation.total} saved` : ''}</span>
+              {activeJob.validation && (activeJob.validation.withEmail > 0 || activeJob.validation.withPhone > 0) ? (
+                <>
+                  <span className="mp-chip"><Icon name="mail" size={13} /> <strong>{activeJob.validation.valid || 0}</strong> valid emails{activeJob.validation.withEmail ? ` of ${activeJob.validation.withEmail} found` : ''}</span>
+                  <span className="mp-chip"><Icon name="phone" size={13} /> <strong>{activeJob.validation.whatsappValid || 0}</strong> WhatsApp valid{activeJob.validation.withPhone ? ` of ${activeJob.validation.withPhone} saved` : ''}</span>
+                </>
+              ) : (
+                <>
+                  <span className="mp-chip"><Icon name="mail" size={13} /> <strong>{summary.withEmail}</strong> with email ({pct(summary.withEmail, summary.total)})</span>
+                  <span className="mp-chip"><Icon name="phone" size={13} /> <strong>{summary.withPhone}</strong> with phone</span>
+                </>
+              )}
               <span className="mp-chip"><Icon name="users" size={13} /> <strong>{summary.withSocial}</strong> with socials</span>
               <span className="mp-chip"><Icon name="globe" size={13} /> <strong>{summary.noWebsite}</strong> without website</span>
             </div>
@@ -857,7 +956,17 @@ export default function SocialMapsScraper() {
                         {r.address && <div className="mp-biz-address" title={r.address}>{r.address}</div>}
                       </td>
                       <td>{r.phone ? <span className="mp-phone">{r.phone}</span> : <span className="mp-muted">—</span>}</td>
-                      <td>{r.emails ? <span className="mp-email">{r.emails}</span> : <span className="mp-muted">—</span>}</td>
+                      <td>
+                        {r.emails ? (
+                          <>
+                            <span className="mp-email">{r.emails}</span>
+                            {(r.email_status || 'unverified') === 'valid' && <span className="mp-mail-badge is-valid">Valid</span>}
+                            {r.email_status === 'mx' && <span className="mp-mail-badge is-valid">Valid MX</span>}
+                            {r.email_status === 'risky' && <span className="mp-mail-badge is-risky">Risky</span>}
+                            {(!r.email_status || r.email_status === 'unverified') && <span className="mp-mail-badge is-unverified">Unverified</span>}
+                          </>
+                        ) : <span className="mp-muted">—</span>}
+                      </td>
                       <td>
                         {site ? (
                           <a className="mp-site" href={siteHref} target="_blank" rel="noopener noreferrer">

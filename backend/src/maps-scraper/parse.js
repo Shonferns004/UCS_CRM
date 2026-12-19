@@ -440,9 +440,52 @@ export function extractEmails(html, site) {
   return found.sort((a, b) => Number(onSite(b)) - Number(onSite(a))).slice(0, 3);
 }
 
-const CONTACT_RANK = [/contact|kontakt|impressum/i, /about|team|staff/i, /support|location/i];
+export function extractPhones(html) {
+  const text = decodeEntities(html || '').slice(0, 400000);
+  const out = [];
+  const normalize = (raw) => {
+    let s = String(raw || '').trim();
+    try { s = decodeURIComponent(s); } catch { /* keep */ }
+    const digits = s.replace(/\D/g, '');
+    if (digits.length < 10 || digits.length > 12) return '';
+    if (/^(\d)\1+$/.test(digits)) return '';
+    if (digits.length === 10) {
+      if (!/^[6-9]/.test(digits)) return '';
+      return `+91${digits}`;
+    }
+    if (digits.length === 11 && digits.startsWith('0') && /^[6-9]/.test(digits.slice(1))) {
+      return `+91${digits.slice(1)}`;
+    }
+    if (digits.length === 12 && digits.startsWith('91') && /^[6-9]/.test(digits.slice(2))) {
+      return `+${digits}`;
+    }
+    return '';
+  };
+  const push = (raw) => {
+    const phone = normalize(raw);
+    if (!phone || out.includes(phone)) return;
+    out.push(phone);
+  };
+  const telRe = /href\s*=\s*["']tel:([^"']+)["']/gi;
+  let m;
+  while ((m = telRe.exec(text)) !== null && out.length < 3) push(m[1]);
+  const textRe = /(?:\+?\d[\d\s().-]{8,16}\d)/g;
+  while ((m = textRe.exec(text)) !== null && out.length < 3) {
+    // Skip long digit strings that are GSTINs / IDs / years ranges.
+    const digits = m[0].replace(/\D/g, '');
+    if (digits.length >= 10 && digits.length <= 13) push(m[0]);
+  }
+  return out;
+}
 
-export function contactLinks(html, baseUrl) {
+const CONTACT_RANK = [
+  /contact|kontakt|impressum/i,
+  /about|team|staff|leadership|management/i,
+  /support|location|reach/i,
+  /privacy|terms|legal/i,
+];
+
+export function contactLinks(html, baseUrl, maxLinks = 3) {
   let base = baseUrl;
   if (!/^https?:\/\//i.test(base)) base = `http://${base}`;
   const host = hostOf(base);
@@ -464,10 +507,12 @@ export function contactLinks(html, baseUrl) {
     if (/^https?:\/\//i.test(candidate) && hostOf(candidate) === host) found.push({ rank, url: candidate });
   }
   found.sort((a, b) => a.rank - b.rank);
-  const fallbacks = ['/contact', '/contact-us', '/about', '/about-us'].map((p) => { try { return new URL(p, base).toString(); } catch { return ''; } }).filter(Boolean);
+  const fallbacks = ['/contact', '/contact-us', '/about', '/about-us', '/team', '/support']
+    .map((p) => { try { return new URL(p, base).toString(); } catch { return ''; } })
+    .filter(Boolean);
   for (const url of [...found.map((f) => f.url), ...fallbacks]) {
     const key = url.replace(/^https?:\/\/(?:www\.)?/i, '').replace(/\/+$/, '').toLowerCase();
-    if (out.length < 3 && !seen.has(key)) { seen.add(key); out.push(url); }
+    if (out.length < maxLinks && !seen.has(key)) { seen.add(key); out.push(url); }
   }
   return out;
 }

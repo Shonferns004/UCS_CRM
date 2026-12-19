@@ -14,10 +14,17 @@ import { BACKOFF_SECONDS, SOCIAL_COLUMNS } from './constants.js';
 import { launchBrowser, preparePage } from './browser.js';
 import { collect, sleep } from './maps.js';
 import { enrichRows } from './enrich.js';
+import { startMapsEmailSweeper } from '../services/mapsEmailSweeper.js';
+import { autoSaveMapsJob } from '../services/mapsSaveService.js';
 import { inBbox } from './geocode.js';
 import { placeKey, toRow, toNumber, intentScore, isSocialUrl, TECH_FIELDS } from './parse.js';
 
 const WORKER_KEY = '__ucsMapsScraperWorker';
+const MAX_CONCURRENT_JOBS = (() => {
+  const raw = Number(process.env.MAPS_SCRAPER_CONCURRENCY);
+  if (!Number.isFinite(raw)) return 3;
+  return Math.min(10, Math.max(1, Math.trunc(raw)));
+})();
 const BACKOFF_MS = (() => {
   const raw = String(process.env.MAPS_SCRAPER_BACKOFF_SECONDS || '').trim();
   if (!raw) return BACKOFF_SECONDS.map((s) => s * 1000);
@@ -70,6 +77,10 @@ async function insertRow(jobId, position, row, filteredOut) {
 async function updateEnrichedRow(r) {
   const patch = {};
   patch.emails = r.emails || '';
+  patch.phone = r.phone || '';
+  patch.email_valid = r.email_valid ?? null;
+  patch.email_status = r.email_status || null;
+  patch.phone_source = r.phone_source || null;
   for (const c of SOCIAL_COLUMNS) patch[c] = r[c] || '';
   for (const c of TECH_FIELDS) patch[c] = r[c] || '';
   patch.intent_score = r.intent_score ?? null;
@@ -79,13 +90,15 @@ async function updateEnrichedRow(r) {
         SET emails=$2, instagram=$3, facebook=$4, linkedin=$5, tiktok=$6, youtube=$7, x=$8,
             fb_pixel=$9, google_ads_tag=$10, analytics=$11, bing_ads=$12, linkedin_insight=$13,
             tiktok_pixel=$14, cms=$15, mobile_friendly=$16, intent_score=$17, email_host=$18,
-            raw = raw || $19::jsonb
+            phone=$19, email_valid=$20, email_status=$21,
+            raw = raw || $22::jsonb
       WHERE id = $1`,
     [
       r.id, patch.emails, patch.instagram, patch.facebook, patch.linkedin, patch.tiktok,
       patch.youtube, patch.x, patch.fb_pixel, patch.google_ads_tag, patch.analytics,
       patch.bing_ads, patch.linkedin_insight, patch.tiktok_pixel, patch.cms,
-      patch.mobile_friendly, patch.intent_score, patch.email_host, JSON.stringify(patch),
+      patch.mobile_friendly, patch.intent_score, patch.email_host,
+      patch.phone, patch.email_valid, patch.email_status, JSON.stringify(patch),
     ],
   );
   return rows;
@@ -102,7 +115,12 @@ async function runJob(job) {
   const socials = params.socials !== false;
   const tech = Boolean(params.tech);
   const deepEmails = params.deepEmails !== false;
-  const verifyEmails = Boolean(params.verifyEmails);
+  const verifyEmails = params.verifyEmails !== false;
+  const crawlWebsite = params.crawlWebsite !== false;
+  const rawEmailTarget = Number(params.emailTargetPercent);
+  const emailTargetPercent = Number.isFinite(rawEmailTarget)
+    ? Math.max(0, Math.min(100, Math.round(rawEmailTarget)))
+    : 80;
   const maxTime = Math.max(30, Number(params.maxTime) || 300);
   const cells = Array.isArray(params.cells) && params.cells.length
     ? params.cells
@@ -296,7 +314,7 @@ async function runJob(job) {
 
     // ── Website enrichment pass ────────────────────────────────────────────
     const visibleCount = await refreshRowCount();
-    if (email || socials || tech) {
+    if (email || socials || tech || crawlWebsite) {
       progress.stage = 'websites';
       await writeProgress(true);
       const { rows: allRows } = await db._pool.query(
@@ -312,7 +330,7 @@ async function runJob(job) {
 
       // enrichRows expects plain objects it can mutate; allRows share references.
       const stats = await enrichRows(allRows, {
-        email, socials, tech, deepEmails, verifyEmails,
+        email, socials, tech, deepEmails, verifyEmails, crawlWebsite,
         stop: shouldStop,
         log: () => {},
         onProgress: (done) => {
@@ -348,6 +366,26 @@ async function runJob(job) {
     }
 
     const finalCount = await refreshRowCount();
+    let emailCoverage = 0;
+    let verifiedCoverage = 0;
+    try {
+      const { rows: emailStats } = await db._pool.query(
+        `SELECT COUNT(*)::int AS total,
+                COUNT(*) FILTER (WHERE emails IS NOT NULL AND emails <> '')::int AS with_email,
+                COUNT(*) FILTER (WHERE email_valid IS TRUE)::int AS valid_email
+           FROM maps_scrape_job_rows
+          WHERE job_id = $1 AND filtered_out = FALSE`,
+        [jobId],
+      );
+      const e = emailStats[0] || {};
+      const eTotal = e.total || 0;
+      emailCoverage = eTotal ? Math.round(((e.with_email || 0) / eTotal) * 100) : 0;
+      verifiedCoverage = eTotal ? Math.round(((e.valid_email || 0) / eTotal) * 100) : 0;
+    } catch { /* coverage is reporting only */ }
+    progress.email_percent = emailCoverage;
+    progress.verified_email_percent = verifiedCoverage;
+    progress.email_target = emailTargetPercent;
+
     if (finalCount === 0 && !note) {
       // Rows may have been found but every one was hidden by a filter or lay outside the city box.
       try {
@@ -360,6 +398,25 @@ async function runJob(job) {
         }
       } catch { /* note is best effort */ }
     }
+    if (emailTargetPercent > 0 && finalCount > 0 && emailCoverage < emailTargetPercent) {
+      const warn = `Email coverage ${emailCoverage}% (verified ${verifiedCoverage}%) is below the ${emailTargetPercent}% target. Some businesses have no website or expose no email.`;
+      note = note ? `${note} ${warn}` : warn;
+    }
+
+    let autoSaved = null;
+    if (finalCount > 0 && job.target_folder_id) {
+      progress.stage = 'saving';
+      progress.percent = 99;
+      await writeProgress(true);
+      try {
+        autoSaved = await autoSaveMapsJob(job);
+        log(jobId, `auto-saved to folder "${autoSaved.folder.name}": ${autoSaved.result.accepted} new, ${autoSaved.result.updated} updated, ${autoSaved.result.skipped} already extracted, ${autoSaved.result.rejected} rejected`);
+      } catch (saveError) {
+        const msg = `Auto-save to folder failed: ${saveError?.message || saveError}`;
+        log(jobId, msg);
+        note = note ? `${note} ${msg}` : msg;
+      }
+    }
     progress.stage = 'done';
     progress.percent = 100;
     const failed = finalCount === 0 && Boolean(note);
@@ -371,7 +428,7 @@ async function runJob(job) {
         WHERE id = $1 AND status = 'working'`,
       [jobId, status, JSON.stringify(progress), finalCount, note || null],
     );
-    log(jobId, `finished: ${status}, ${finalCount} row(s)${note ? ` — ${note}` : ''}`);
+    log(jobId, `finished: ${status}, ${finalCount} row(s)${autoSaved ? ` · auto-saved to "${autoSaved.folder.name}"` : ''}${note ? ` — ${note}` : ''}`);
   } catch (err) {
     const message = err?.message || String(err);
     log(jobId, 'failed:', message);
@@ -393,33 +450,59 @@ async function runJob(job) {
 
 async function tick() {
   const worker = globalThis[WORKER_KEY];
-  if (!worker || worker.running) return;
-  worker.running = true;
+  if (!worker || worker.ticking) return;
+  worker.ticking = true;
+  let claimed = [];
+  let client = null;
   try {
-    const { rows } = await db._pool.query(
-      `UPDATE maps_scrape_jobs
-          SET status = 'working', stage = 'search', started_at = NOW(), finished_at = NULL,
-              error = NULL, progress = '{}'::jsonb
-        WHERE id = (
-          SELECT id FROM maps_scrape_jobs
-           WHERE status = 'pending'
-           ORDER BY created_at ASC
-           LIMIT 1
-           FOR UPDATE SKIP LOCKED
-        )
-        RETURNING *`,
+    // Claim up to the remaining parallel slots atomically. The advisory lock
+    // keeps multiple backend instances sharing the database from exceeding
+    // the global concurrency limit together.
+    client = await db._pool.connect();
+    await client.query('BEGIN');
+    await client.query("SELECT pg_advisory_xact_lock(hashtext('maps_scraper_claim'))");
+    const activeRes = await client.query(
+      "SELECT COUNT(*)::int AS n FROM maps_scrape_jobs WHERE status = 'working'",
     );
-    if (rows.length) await runJob(rows[0]);
+    const slots = Math.max(0, MAX_CONCURRENT_JOBS - (activeRes.rows[0]?.n || 0));
+    if (slots > 0) {
+      const { rows } = await client.query(
+        `WITH picked AS (
+           SELECT id FROM maps_scrape_jobs
+            WHERE status = 'pending'
+            ORDER BY created_at ASC
+            LIMIT $1
+            FOR UPDATE SKIP LOCKED
+         )
+         UPDATE maps_scrape_jobs j
+            SET status = 'working', stage = 'search', started_at = NOW(), finished_at = NULL,
+                error = NULL, progress = '{}'::jsonb
+           FROM picked
+          WHERE j.id = picked.id
+          RETURNING j.*`,
+        [slots],
+      );
+      claimed = rows;
+    }
+    await client.query('COMMIT');
   } catch (err) {
+    if (client) { try { await client.query('ROLLBACK'); } catch { /* ignore */ } }
     console.error('[maps-scraper] worker tick failed:', err?.message || err);
+    claimed = [];
   } finally {
-    worker.running = false;
+    if (client) client.release();
+    worker.ticking = false;
+  }
+  for (const job of claimed) {
+    runJob(job).catch((err) => {
+      console.error(`[maps-scraper ${String(job.id).slice(0, 8)}] run failed:`, err?.message || err);
+    });
   }
 }
 
 export function startMapsScraperWorker() {
   if (globalThis[WORKER_KEY]?.started) return;
-  const worker = { started: true, running: false, timer: null };
+  const worker = { started: true, ticking: false, timer: null };
   globalThis[WORKER_KEY] = worker;
 
   // A job left mid-run by a restart goes back in the queue and runs again from the start.
@@ -431,11 +514,15 @@ export function startMapsScraperWorker() {
     if (res?.rowCount) console.log(`[maps-scraper] re-queued ${res.rowCount} interrupted job(s)`);
   }).catch((err) => console.error('[maps-scraper] requeue failed:', err?.message || err));
 
+  // Validate any email rows left without a status (for instance jobs processed
+  // by an older worker version) and keep the statuses filled in the background.
+  startMapsEmailSweeper();
+
   worker.timer = setInterval(() => { tick().catch(() => {}); }, 2500);
   if (worker.timer.unref) worker.timer.unref();
   const soon = setTimeout(() => { tick().catch(() => {}); }, 1200);
   if (soon.unref) soon.unref();
-  console.log('[maps-scraper] worker started');
+  console.log(`[maps-scraper] worker started (up to ${MAX_CONCURRENT_JOBS} parallel scrapes)`);
 }
 
 export const __test__ = { failsPreFilter, computePercentForTest: null, intentScore };

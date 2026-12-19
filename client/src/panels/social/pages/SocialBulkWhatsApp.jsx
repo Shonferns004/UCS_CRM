@@ -267,7 +267,7 @@ export default function SocialBulkWhatsApp() {
       }
     }).catch(() => {})
     apiGet('/whatsapp/bulk/ngos').then((data) => setNgos(Array.isArray(data) ? data : [])).catch(() => {})
-    apiGet('/accounts/extractor/folders').then((data) => {
+    apiGet('/maps-folders').then((data) => {
       const list = Array.isArray(data?.folders) ? data.folders : []
       setFolders([...list].sort((a, b) => (Number(b.leadCount) || 0) - (Number(a.leadCount) || 0)))
     }).catch(() => {})
@@ -281,7 +281,7 @@ export default function SocialBulkWhatsApp() {
     }
     let cancelled = false
     const qs = folderId ? `?folderId=${encodeURIComponent(folderId)}` : ''
-    apiGet(`/accounts/extractor/subcategories${qs}`)
+    apiGet(`/maps-folders/subcategories${qs}`)
       .then((data) => {
         if (!cancelled) setSubcategories(Array.isArray(data?.subcategories) ? data.subcategories : [])
       })
@@ -436,7 +436,7 @@ export default function SocialBulkWhatsApp() {
       }
       setExtractorCounts(data?.counts || { total: 0, used: 0, available: 0 })
       setExtractorSelected(extractorUsage === 'used' ? [] : fresh.slice(0, 500).map((lead) => lead.id))
-    } catch (e) { toast('error', e?.message || 'Failed to load extractor leads') } finally { setExtractorLoading(false) }
+    } catch (e) { toast('error', e?.message || 'Failed to load saved leads') } finally { setExtractorLoading(false) }
   }
 
   const fetchExtractorRecipients = () => {
@@ -457,7 +457,7 @@ export default function SocialBulkWhatsApp() {
     }))
     setRecipients(dedupeByPhone(rows))
     setSelectedRecipients([])
-    toast('success', `${rows.length} extractor lead(s) added to recipients`)
+    toast('success', `${rows.length} saved lead(s) added to recipients`)
   }
 
   const loadFailedRecipients = async () => {
@@ -658,7 +658,7 @@ export default function SocialBulkWhatsApp() {
               <select className="bulk-input bulk-select" value={mode} onChange={(e) => { setMode(e.target.value); setRecipientSearch('') }}>
                 <option value="sheet">Sheet Upload</option>
                 <option value="station">Station / Donor</option>
-                <option value="extractor">Extractor Leads</option>
+                <option value="extractor">Saved Leads</option>
               </select>
             </label>
             {mode === 'extractor' ? (

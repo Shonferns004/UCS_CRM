@@ -1,11 +1,12 @@
 import ExcelJS from 'exceljs';
 import db from '../config/db.js';
-import { extractorOwnerScope, folderVisibilitySql, ownerIdOf } from '../utils/socialAccess.js';
+import { extractorOwnerScope, folderVisibilitySql, leadVisibilitySql, ownerIdOf } from '../utils/socialAccess.js';
 import { TECH_COLUMNS, SOCIAL_COLUMNS, LEAD_COLUMNS } from '../maps-scraper/constants.js';
 import { csvSafe } from '../maps-scraper/parse.js';
 import { geocodeCity, gridCells, normaliseLatLon } from '../maps-scraper/geocode.js';
 import { maskProxy, parseProxy } from '../maps-scraper/browser.js';
 import { ingestCaptureBatch, newBatchId, normaliseBatch, WORKSPACE } from '../extractor/ingest.js';
+import { getValidationProgressByJob } from '../services/mapsValidationProgress.js';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -40,7 +41,9 @@ function publicParams(params = {}) {
     socials: params.socials !== false,
     tech: Boolean(params.tech),
     deepEmails: params.deepEmails !== false,
-    verifyEmails: Boolean(params.verifyEmails),
+    crawlWebsite: params.crawlWebsite !== false,
+    verifyEmails: params.verifyEmails !== false,
+    emailTargetPercent: Number.isFinite(Number(params.emailTargetPercent)) ? Number(params.emailTargetPercent) : 80,
     minRating: params.minRating || 0,
     minReviews: params.minReviews || 0,
     hasPhone: Boolean(params.hasPhone),
@@ -54,7 +57,7 @@ function publicParams(params = {}) {
   return out;
 }
 
-function mapJob(row) {
+function mapJob(row, validation = null) {
   if (!row) return null;
   const params = row.params || {};
   return {
@@ -70,11 +73,13 @@ function mapJob(row) {
     error: row.error || null,
     rowCount: Number(row.row_count) || 0,
     savedFolderId: row.saved_folder_id || null,
+    targetFolderId: row.target_folder_id || null,
     savedAt: row.saved_at || null,
     createdBy: row.user_name || '',
     createdAt: row.created_at,
     startedAt: row.started_at || null,
     finishedAt: row.finished_at || null,
+    validation: validation || null,
     params: publicParams(params),
   };
 }
@@ -102,7 +107,8 @@ async function getSummary(jobId) {
             COUNT(*) FILTER (WHERE website IS NULL OR website = '')::int AS no_website,
             COUNT(*) FILTER (WHERE instagram <> '' OR facebook <> '' OR linkedin <> ''
                                OR tiktok <> '' OR youtube <> '' OR x <> '')::int AS with_social,
-            COUNT(*) FILTER (WHERE email_host IS NOT NULL AND email_host <> '')::int AS with_email_host
+            COUNT(*) FILTER (WHERE email_host IS NOT NULL AND email_host <> '')::int AS with_email_host,
+            COUNT(*) FILTER (WHERE email_valid IS TRUE)::int AS with_valid_email
        FROM maps_scrape_job_rows
       WHERE job_id = $1 AND filtered_out = FALSE`,
     [jobId],
@@ -111,6 +117,7 @@ async function getSummary(jobId) {
   return {
     total: r.total || 0,
     withEmail: r.with_email || 0,
+    withValidEmail: r.with_valid_email || 0,
     withPhone: r.with_phone || 0,
     withWebsite: r.with_website || 0,
     noWebsite: r.no_website || 0,
@@ -182,6 +189,33 @@ export const createJob = async (req, res) => {
 
   const hasEmail = asBool(body.hasEmail, false);
   const email = hasEmail ? true : asBool(body.email, true);
+
+  // Destination Extractor folder chosen before starting the scrape: results
+  // are auto-saved there when the run finishes.
+  let targetFolderId = null;
+  const rawFolderId = cleanStr(body.folderId, 64);
+  if (!rawFolderId) {
+    return res.status(400).json({ message: 'Select a folder to save the leads before starting the scrape.' });
+  }
+  {
+    if (!UUID_RE.test(rawFolderId)) {
+      return res.status(400).json({ message: 'Select a valid folder to save the leads.' });
+    }
+    const ownerScope = await extractorOwnerScope(req.user);
+    const folderParams = [rawFolderId, WORKSPACE];
+    let folderClause = '';
+    if (ownerScope) {
+      folderParams.push(ownerScope);
+      folderClause = ` AND f.owner_user_id = $${folderParams.length}`;
+    }
+    const folderFound = await db._pool.query(
+      `SELECT f.id FROM extractor_folders f WHERE f.id = $1 AND f.workspace_id = $2${folderClause}`,
+      folderParams,
+    );
+    if (!folderFound.rows[0]) return res.status(400).json({ message: 'The selected folder was not found.' });
+    targetFolderId = folderFound.rows[0].id;
+  }
+
   const params = {
     businessType,
     depth,
@@ -191,7 +225,9 @@ export const createJob = async (req, res) => {
     socials: asBool(body.socials, true),
     tech: asBool(body.tech, false),
     deepEmails: asBool(body.deepEmails, true),
-    verifyEmails: asBool(body.verifyEmails, false),
+    crawlWebsite: asBool(body.crawlWebsite, true),
+    verifyEmails: asBool(body.verifyEmails, true),
+    emailTargetPercent: Math.max(0, Math.min(100, Math.round(Number(body.emailTargetPercent ?? 80) || 0))),
     minRating: Math.max(0, Math.min(5, Number(body.minRating) || 0)),
     minReviews: Math.max(0, Math.trunc(Number(body.minReviews) || 0)),
     hasPhone: asBool(body.hasPhone, false),
@@ -208,10 +244,10 @@ export const createJob = async (req, res) => {
   const userId = req.user?.id ?? req.user?.userId ?? req.user?.email ?? null;
   const userName = req.user?.name || req.user?.email || '';
   const { rows } = await db._pool.query(
-    `INSERT INTO maps_scrape_jobs (user_id, user_name, keyword, business_type, city, lat, lon, params)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb)
+    `INSERT INTO maps_scrape_jobs (user_id, user_name, keyword, business_type, city, lat, lon, params, target_folder_id)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9::uuid)
      RETURNING *`,
-    [userId ? String(userId) : null, String(userName).slice(0, 200), keyword, businessType || keyword, city || '', lat, lon, JSON.stringify(params)],
+    [userId ? String(userId) : null, String(userName).slice(0, 200), keyword, businessType || keyword, city || '', lat, lon, JSON.stringify(params), targetFolderId],
   );
   return res.status(201).json({ job: mapJob(rows[0]) });
 };
@@ -226,20 +262,26 @@ export const listJobs = async (req, res) => {
       ORDER BY created_at DESC LIMIT $1`,
     [limit, ownerScope],
   );
-  return res.json({ jobs: rows.map(mapJob) });
+  const validationByJob = await getValidationProgressByJob(rows.map((row) => row.id));
+  return res.json({
+    jobs: rows.map((row) => mapJob(row, validationByJob.get(String(row.id)) || null)),
+  });
 };
 
 export const getJob = async (req, res) => {
   const row = await getVisibleJobRow(req, req.params.id);
   if (!row) return res.status(404).json({ message: 'Job not found.' });
-  const summary = await getSummary(row.id);
-  return res.json({ job: mapJob(row), summary });
+  const [summary, validationByJob] = await Promise.all([
+    getSummary(row.id),
+    getValidationProgressByJob([row.id]),
+  ]);
+  return res.json({ job: mapJob(row, validationByJob.get(String(row.id)) || null), summary });
 };
 
 export const getSummaryStats = async (req, res) => {
   const ownerScope = await extractorOwnerScope(req.user);
   const params = [ownerScope];
-  const [jobsRes, rowsRes] = await Promise.all([
+  const [jobsRes, rowsRes, leadsRes] = await Promise.all([
     db._pool.query(`SELECT COUNT(*)::int AS jobs,
                            COUNT(*) FILTER (WHERE status IN ('pending','working'))::int AS active,
                            COUNT(*) FILTER (WHERE saved_at IS NOT NULL)::int AS saved
@@ -256,9 +298,34 @@ export const getSummaryStats = async (req, res) => {
          JOIN maps_scrape_jobs j ON j.id = r.job_id
         WHERE r.filtered_out = FALSE
           AND ($1::text IS NULL OR j.user_id = $1)`, params),
+    db._pool.query(
+      `WITH maps_leads AS (
+         SELECT DISTINCT l.id, l.phone_e164, l.email, l.email_valid, l.whatsapp_valid
+           FROM extractor_capture_batches b
+           JOIN extractor_capture_batch_items bi
+             ON bi.batch_id = b.batch_id AND bi.workspace_id = b.workspace_id
+           JOIN extractor_leads l
+             ON l.row_hash = bi.row_hash AND l.workspace_id = bi.workspace_id
+          WHERE b.workspace_id = $1
+            AND b.session_id LIKE 'maps-%'
+            AND ($2::text IS NULL OR ${leadVisibilitySql('l', '$2')})
+       )
+       SELECT COUNT(*)::int AS total,
+              COUNT(*) FILTER (WHERE phone_e164 IS NOT NULL AND phone_e164 <> '')::int AS with_phone,
+              COUNT(*) FILTER (WHERE phone_e164 IS NOT NULL AND phone_e164 <> '' AND whatsapp_valid IS TRUE)::int AS wa_valid,
+              COUNT(*) FILTER (WHERE phone_e164 IS NOT NULL AND phone_e164 <> '' AND whatsapp_valid IS FALSE)::int AS wa_invalid,
+              COUNT(*) FILTER (WHERE phone_e164 IS NOT NULL AND phone_e164 <> '' AND whatsapp_valid IS NULL)::int AS wa_unchecked,
+              COUNT(DISTINCT lower(email)) FILTER (WHERE email IS NOT NULL AND email <> '')::int AS with_email,
+              COUNT(DISTINCT lower(email)) FILTER (WHERE email IS NOT NULL AND email <> '' AND email_valid IS TRUE)::int AS email_valid,
+              COUNT(DISTINCT lower(email)) FILTER (WHERE email IS NOT NULL AND email <> '' AND email_valid IS FALSE)::int AS email_invalid,
+              COUNT(DISTINCT lower(email)) FILTER (WHERE email IS NOT NULL AND email <> '' AND email_valid IS NULL)::int AS email_unchecked
+         FROM maps_leads`,
+      [WORKSPACE, ownerScope],
+    ),
   ]);
   const j = jobsRes.rows[0] || {};
   const r = rowsRes.rows[0] || {};
+  const m = leadsRes.rows[0] || {};
   return res.json({
     jobs: j.jobs || 0,
     activeJobs: j.active || 0,
@@ -268,6 +335,15 @@ export const getSummaryStats = async (req, res) => {
     noWebsite: r.no_website || 0,
     withSocial: r.with_social || 0,
     savedJobs: j.saved || 0,
+    savedLeads: m.total || 0,
+    savedWithPhone: m.with_phone || 0,
+    whatsappValid: m.wa_valid || 0,
+    whatsappInvalid: m.wa_invalid || 0,
+    whatsappUnchecked: m.wa_unchecked || 0,
+    savedWithEmail: m.with_email || 0,
+    validEmails: m.email_valid || 0,
+    invalidEmails: m.email_invalid || 0,
+    uncheckedEmails: m.email_unchecked || 0,
   });
 };
 
@@ -306,7 +382,7 @@ function orderByFor(query, job) {
   return `position ASC`;
 }
 
-const ROW_SELECT = `id, position, title, phone, emails, website, category, address, review_rating,
+const ROW_SELECT = `id, position, title, phone, emails, email_valid, email_status, email_host, website, category, address, review_rating,
   review_count, instagram, facebook, linkedin, tiktok, youtube, x, fb_pixel, google_ads_tag,
   analytics, bing_ads, linkedin_insight, tiktok_pixel, cms, mobile_friendly, intent_score,
   email_host, latitude, longitude, place_id, data_id, link, plus_code, categories,
@@ -319,16 +395,17 @@ export const getRows = async (req, res) => {
   const pageSize = asInt(req.query.pageSize, 25, 1, 100);
   const { whereSql, params } = buildRowFilters(job.id, req.query);
   const orderBy = orderByFor(req.query, job);
-  const [countRes, rowsRes, summary] = await Promise.all([
+  const [countRes, rowsRes, summary, validationByJob] = await Promise.all([
     db._pool.query(`SELECT COUNT(*)::int AS n FROM maps_scrape_job_rows WHERE ${whereSql}`, params),
     db._pool.query(
       `SELECT ${ROW_SELECT} FROM maps_scrape_job_rows WHERE ${whereSql} ORDER BY ${orderBy} LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
       [...params, pageSize, (page - 1) * pageSize],
     ),
     getSummary(job.id),
+    getValidationProgressByJob([job.id]),
   ]);
   return res.json({
-    job: mapJob(job),
+    job: mapJob(job, validationByJob.get(String(job.id)) || null),
     rows: rowsRes.rows,
     total: countRes.rows[0]?.n || 0,
     page,
@@ -409,7 +486,7 @@ export const exportRows = async (req, res) => {
 };
 
 // ── Save to Extractor leads (shared with Bulk WhatsApp / Bulk Email) ────────
-export const saveToExtractor = async (req, res) => {
+export const saveToFolder = async (req, res) => {
   const job = await getVisibleJobRow(req, req.params.id);
   if (!job) return res.status(404).json({ message: 'Job not found.' });
   const ownerScope = await extractorOwnerScope(req.user);

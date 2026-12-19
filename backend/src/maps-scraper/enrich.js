@@ -13,9 +13,10 @@ import {
   MAX_EMAILS, SEARCH_UA, SITE_HARD_MS, SITE_MAX_BYTES, SITE_TIMEOUT_MS, SITE_WORKERS, SOCIAL_COLUMNS,
 } from './constants.js';
 import {
-  contactLinks, extractEmails, findSocials, findTech, hostOf, intentScore, isRealEmail,
+  contactLinks, extractEmails, extractPhones, findSocials, findTech, hostOf, intentScore, isRealEmail,
   isSocialUrl, mxHost, ownsSite, TECH_FIELDS,
 } from './parse.js';
+import { validateEmailList } from '../services/emailSmtpVerifier.js';
 
 // ---------------------------------------------------------------------------
 // Public-IP guard
@@ -219,7 +220,7 @@ async function mapLimit(items, limit, worker) {
 export async function enrichRows(rows, options = {}) {
   const {
     email = true, socials = true, tech = false, deepEmails = true, verifyEmails = false,
-    stop = () => false, onProgress = null, log = () => {},
+    crawlWebsite = true, stop = () => false, onProgress = null, log = () => {},
   } = options;
 
   const cache = new Map();
@@ -259,39 +260,50 @@ export async function enrichRows(rows, options = {}) {
       const site = r.website;
       const home = await getCached(site);
       const theirs = ownsSite(home, r);
-      let pagesHtml = [];
+      const pagesHtml = [];
       let emails = [];
+      if (r.emails === undefined || r.emails === null) r.emails = '';
 
-      if (theirs && email) {
-        emails = extractEmails(home, site);
-        if (deepEmails && home && !ownEmail(emails, site)) {
-          const links = contactLinks(home, site);
+      if (theirs && home && (email || crawlWebsite)) {
+        // Contact/about/team pages are crawled for emails and phone numbers on
+        // every website-crawl run; email-only runs use a shorter page list.
+        const wantPages = crawlWebsite || (email && deepEmails);
+        if (wantPages) {
+          const links = contactLinks(home, site, crawlWebsite ? 6 : 3);
           const pages = await Promise.all(links.map((u) => getCached(u)));
-          pagesHtml = pages.filter(Boolean);
-          for (const html of pages) {
-            if (ownEmail(emails, site)) break;
+          pagesHtml.push(...pages.filter(Boolean));
+        }
+        if (email) {
+          emails = extractEmails(home, site);
+          for (const html of pagesHtml) {
+            if (emails.length >= MAX_EMAILS) break;
             emails = addEmails(emails, html, site);
+          }
+        }
+        if (crawlWebsite && !r.phone) {
+          for (const html of [home, ...pagesHtml]) {
+            const phones = extractPhones(html);
+            if (phones.length) {
+              r.phone = phones[0];
+              r.phone_source = 'website';
+              break;
+            }
           }
         }
       }
       if (!theirs) skippedNotTheirs += 1;
 
       if (email) {
-        let kept = emails;
-        let host = '';
-        if (verifyEmails && emails.length) {
-          const checked = [];
-          for (const e of emails) {
-            const domain = e.slice(e.lastIndexOf('@') + 1);
-            const h = await mxHost(domain, mxCache);
-            if (h === 'nxdomain') continue;
-            checked.push(e);
-            if (!host) host = h;
-          }
-          kept = checked;
-          r.email_host = host;
-        }
-        r.emails = kept.join(', ');
+        const checked = verifyEmails
+          ? await validateEmailList(emails, { mxCache })
+          : { emails: emails.join(', '), emailStatus: emails.length ? 'unverified' : 'no_email', emailValid: null, emailHost: '' };
+        r.emails = checked.emails;
+        r.email_status = checked.emailStatus;
+        r.email_valid = checked.emailValid;
+        r.email_host = checked.emailHost;
+      } else if (r.email_valid === undefined) {
+        r.email_valid = null;
+        r.email_status = r.emails ? 'unverified' : 'disabled';
       }
 
       if (socials) {

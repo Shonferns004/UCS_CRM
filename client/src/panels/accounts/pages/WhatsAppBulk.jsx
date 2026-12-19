@@ -395,7 +395,7 @@ export default function WhatsAppBulk() {
     }
   };
 
-  // ── Extractor Leads mode ────────────────────────────────────────────────
+  // ── Saved Leads mode ────────────────────────────────────────────────
   const loadExtractorLeads = async () => {
     setExtractorLoading(true);
     try {
@@ -426,7 +426,7 @@ export default function WhatsAppBulk() {
         extractorUsage === 'used' ? [] : fresh.slice(0, sendLimit).map((lead) => lead.id),
       );
     } catch (e) {
-      toast('error', e?.message || 'Failed to load extractor leads');
+      toast('error', e?.message || 'Failed to load saved leads');
     } finally {
       setExtractorLoading(false);
     }
@@ -460,7 +460,7 @@ export default function WhatsAppBulk() {
     }));
     setRecipients(dedupeByPhone(rows));
     setSelectedRecipients([]);
-    toast('success', `${rows.length} extractor lead(s) added to recipients`);
+    toast('success', `${rows.length} saved lead(s) added to recipients`);
   };
 
   // ── Drag-paint selection ────────────────────────────────────────────────
@@ -835,7 +835,7 @@ export default function WhatsAppBulk() {
       <div style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
         <button className={`wa-btn ${mode === 'sheet' ? 'wa-btn-primary' : 'wa-btn-outline'}`} onClick={() => setMode('sheet')}>Sheet Upload</button>
         <button className={`wa-btn ${mode === 'station' ? 'wa-btn-primary' : 'wa-btn-outline'}`} onClick={() => setMode('station')}>Station / Donor</button>
-        <button className={`wa-btn ${mode === 'extractor' ? 'wa-btn-primary' : 'wa-btn-outline'}`} onClick={() => setMode('extractor')}>Extractor Leads</button>
+        <button className={`wa-btn ${mode === 'extractor' ? 'wa-btn-primary' : 'wa-btn-outline'}`} onClick={() => setMode('extractor')}>Saved Leads</button>
       </div>
 
       {mode === 'sheet' && (
@@ -903,7 +903,7 @@ export default function WhatsAppBulk() {
         <section className="wa-form" style={{ marginBottom: 12, background: '#fff', borderRadius: 16, padding: 20, boxShadow: '0 1px 3px rgba(20,30,60,.10)' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 16, flexWrap: 'wrap', paddingBottom: 16, borderBottom: '1px solid #eef1f6' }}>
             <div>
-              <div style={{ fontSize: 16, fontWeight: 700, color: '#111827' }}>Extractor Leads</div>
+              <div style={{ fontSize: 16, fontWeight: 700, color: '#111827' }}>Saved Leads</div>
               <div style={{ fontSize: 12, color: '#5B6070', marginTop: 3 }}>
                 Unused leads load automatically. A number messaged once is used for every NGO.
               </div>

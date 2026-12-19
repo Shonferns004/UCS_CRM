@@ -328,10 +328,10 @@ export async function emailValidationStatus(ownerScope = null) {
   if (ownerScope) { params.push(ownerScope); ownerClause = ` AND ${leadVisibilitySql('', '$2')}`; }
   const { rows } = await db._pool.query(
     `SELECT
-        COUNT(*) FILTER (WHERE email IS NOT NULL AND email <> '')::int AS with_email,
-        COUNT(*) FILTER (WHERE email IS NOT NULL AND email <> '' AND email_valid IS TRUE)::int AS valid,
-        COUNT(*) FILTER (WHERE email IS NOT NULL AND email <> '' AND email_valid IS FALSE)::int AS invalid,
-        COUNT(*) FILTER (WHERE email IS NOT NULL AND email <> '' AND email_valid IS NULL)::int AS pending
+        COUNT(DISTINCT lower(email)) FILTER (WHERE email IS NOT NULL AND email <> '')::int AS with_email,
+        COUNT(DISTINCT lower(email)) FILTER (WHERE email IS NOT NULL AND email <> '' AND email_valid IS TRUE)::int AS valid,
+        COUNT(DISTINCT lower(email)) FILTER (WHERE email IS NOT NULL AND email <> '' AND email_valid IS FALSE)::int AS invalid,
+        COUNT(DISTINCT lower(email)) FILTER (WHERE email IS NOT NULL AND email <> '' AND email_valid IS NULL)::int AS pending
        FROM extractor_leads
       WHERE workspace_id = $1${ownerClause}`,
     params,

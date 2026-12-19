@@ -138,6 +138,14 @@ export async function ingestCaptureBatch({ batch, userId = null }) {
   const client = await db._pool.connect();
   try {
     await client.query('BEGIN');
+    // Serialize capture ingestion for this workspace so two parallel scrapes
+    // by different users cannot both pass the duplicate checks and insert the
+    // same business at the same time. Phone-number dedupe also has a unique
+    // index behind it as a second line of defence.
+    await client.query(
+      'SELECT pg_advisory_xact_lock(hashtext($1))',
+      [`extractor_ingest:${WORKSPACE}`],
+    );
 
     await client.query(
       `INSERT INTO extractor_capture_batches

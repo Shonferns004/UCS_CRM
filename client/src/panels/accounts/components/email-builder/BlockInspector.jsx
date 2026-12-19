@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { SOCIAL_PLATFORMS, richTextToHtml } from './blocks';
 
 function Field({ label, children, span }) {
@@ -149,6 +149,35 @@ function ImageField({ label, value, alt, onSrcChange, onUpload, uploading }) {
   const isLogo = /logo/i.test(String(label || ''));
   const isEmbedded = /^data:image\//i.test(String(value || ''));
   const urlValue = isEmbedded ? '' : (value || '');
+  const isPublicLink = /^https?:\/\//i.test(urlValue);
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (!copied) return undefined;
+    const timer = setTimeout(() => setCopied(false), 1800);
+    return () => clearTimeout(timer);
+  }, [copied]);
+
+  const copyLink = async () => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(urlValue);
+      } else {
+        const el = document.createElement('textarea');
+        el.value = urlValue;
+        el.style.position = 'fixed';
+        el.style.opacity = '0';
+        document.body.appendChild(el);
+        el.select();
+        document.execCommand('copy');
+        document.body.removeChild(el);
+      }
+      setCopied(true);
+    } catch {
+      setCopied(false);
+    }
+  };
+
   return (
     <Field label={label}>
       <div className="eb-image-picker">
@@ -167,6 +196,11 @@ function ImageField({ label, value, alt, onSrcChange, onUpload, uploading }) {
             }}
           />
         </label>
+        {isPublicLink ? (
+          <button type="button" className="be-link-btn" onClick={copyLink}>
+            {copied ? 'Copied' : 'Copy link'}
+          </button>
+        ) : null}
         {value ? <button type="button" className="be-link-btn be-danger-link" onClick={() => onSrcChange('')}>Remove</button> : null}
       </div>
       <input

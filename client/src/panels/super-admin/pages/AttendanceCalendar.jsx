@@ -1,6 +1,7 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useLayoutEffect, useRef } from 'react'
+import { createPortal } from 'react-dom'
 import { api } from '../api/auth'
-import { ChevronLeft, ChevronRight, CalendarCheck } from 'lucide-react'
+import { ChevronLeft, ChevronRight, CalendarCheck, Clock } from 'lucide-react'
 
 // Status -> colour mapping (UFS sage mockup)
 const STATUS_STYLES = {
@@ -35,6 +36,10 @@ const IST_OFFSET = 5.5 * 60 * 60 * 1000
 function ClockPicker({ value, onChange }) {
   const [open, setOpen] = useState(false)
   const [step, setStep] = useState('hour')
+  const [pos, setPos] = useState({ left: 0, top: 0, width: 244 })
+  const triggerRef = useRef(null)
+  const panelRef = useRef(null)
+
   const parse = () => {
     const [h, m] = (value || '').split(':').map(Number)
     const hh = Number.isFinite(h) && value ? h : null
@@ -63,44 +68,122 @@ function ClockPicker({ value, onChange }) {
     if (hh24 == null) return
     commit(hh24 < 12 ? hh24 + 12 : hh24 - 12, mm)
   }
+
+  // Keep the clock panel inside the viewport instead of letting the modal's
+  // overflow clip it. It renders through a portal because the modal header
+  // animation/transform makes a fixed child behave like an absolute one.
+  useLayoutEffect(() => {
+    if (!open) return undefined
+    const place = () => {
+      const trigger = triggerRef.current
+      const panel = panelRef.current
+      if (!trigger || !panel) return
+      const rect = trigger.getBoundingClientRect()
+      const width = Math.min(248, Math.max(232, rect.width))
+      const height = panel.offsetHeight || 300
+      const gap = 8
+      const below = rect.bottom + gap
+      const above = rect.top - gap - height
+      const fitsBelow = below + height <= window.innerHeight - 8
+      const fitsAbove = above >= 8
+      const top = fitsBelow || !fitsAbove ? below : above
+      setPos({
+        left: Math.max(8, Math.min(rect.left + (rect.width - width) / 2, window.innerWidth - width - 8)),
+        top: Math.max(8, Math.min(top, window.innerHeight - height - 8)),
+        width,
+      })
+    }
+    place()
+    const raf = window.requestAnimationFrame(place)
+    window.addEventListener('resize', place)
+    window.addEventListener('scroll', place, true)
+    return () => {
+      window.cancelAnimationFrame(raf)
+      window.removeEventListener('resize', place)
+      window.removeEventListener('scroll', place, true)
+    }
+  }, [open, step])
+
+  useEffect(() => {
+    if (!open) return undefined
+    const onDown = (e) => {
+      if (panelRef.current?.contains(e.target)) return
+      if (triggerRef.current?.contains(e.target)) return
+      setOpen(false)
+    }
+    const onKey = (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        e.stopImmediatePropagation()
+        setOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('touchstart', onDown, { passive: true })
+    window.addEventListener('keydown', onKey, true)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('touchstart', onDown)
+      window.removeEventListener('keydown', onKey, true)
+    }
+  }, [open])
+
   const marks = step === 'hour'
     ? [12, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
     : [0, 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55]
   const selectedMark = step === 'hour' ? hh12 : mm
-  return (
-    <div style={{ position: 'relative' }}>
-      <button type="button" onClick={() => { setOpen(!open); setStep('hour') }}
-        style={{ width: '100%', textAlign: 'left', padding: '6px 8px', border: '1px solid #d7dce5', borderRadius: 8, background: '#fff', fontSize: 13, cursor: 'pointer' }}>
-        {value || '--:--'}
-      </button>
-      {open && (
-        <div style={{ position: 'absolute', zIndex: 30, top: '100%', marginTop: 6, background: '#fff', border: '1px solid #e3e8f0', borderRadius: 12, boxShadow: '0 12px 32px rgba(15,23,42,.16)', padding: 12, width: 220 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
-            <div style={{ display: 'flex', gap: 6 }}>
-              <button type="button" onClick={() => setStep('hour')} style={{ border: 'none', background: step === 'hour' ? '#eaf1ff' : 'transparent', color: step === 'hour' ? '#2B5FB3' : '#555', fontWeight: 700, borderRadius: 6, padding: '2px 8px', cursor: 'pointer' }}>{hh12 != null ? String(hh12).padStart(2, '0') : '--'}</button>
-              <span>:</span>
-              <button type="button" onClick={() => setStep('minute')} style={{ border: 'none', background: step === 'minute' ? '#eaf1ff' : 'transparent', color: step === 'minute' ? '#2B5FB3' : '#555', fontWeight: 700, borderRadius: 6, padding: '2px 8px', cursor: 'pointer' }}>{String(mm).padStart(2, '0')}</button>
-            </div>
-            <button type="button" onClick={toggleAmPm} style={{ border: '1px solid #d7dce5', background: '#fff', borderRadius: 6, padding: '2px 8px', fontSize: 11, fontWeight: 700, cursor: 'pointer' }}>{ampm}</button>
-          </div>
-          <div style={{ position: 'relative', width: 196, height: 196, borderRadius: '50%', background: '#f6f8fc', margin: '0 auto' }}>
-            {marks.map((n, i) => {
-              const angle = (i / 12) * 2 * Math.PI - Math.PI / 2
-              const x = 98 + 78 * Math.cos(angle)
-              const y = 98 + 78 * Math.sin(angle)
-              const active = selectedMark === n
-              return (
-                <button key={n} type="button" onClick={() => (step === 'hour' ? pickHour(n) : pickMinute(n))}
-                  style={{ position: 'absolute', left: x - 15, top: y - 15, width: 30, height: 30, borderRadius: '50%', border: 'none', background: active ? '#2F80D9' : 'transparent', color: active ? '#fff' : '#334', fontWeight: 600, cursor: 'pointer' }}>
-                  {step === 'minute' ? String(n).padStart(2, '0') : n}
-                </button>
-              )
-            })}
-            <div style={{ position: 'absolute', left: 92, top: 92, width: 12, height: 12, borderRadius: '50%', background: '#2F80D9' }} />
-          </div>
-          <button type="button" onClick={() => { onChange(''); setOpen(false) }} style={{ marginTop: 8, border: 'none', background: 'none', color: '#B3392B', fontSize: 12, cursor: 'pointer' }}>Clear</button>
+
+  const panel = open ? createPortal(
+    <div ref={panelRef} className="vd-clock-pop" role="dialog" aria-label="Choose time"
+      style={{ left: pos.left, top: pos.top, width: pos.width }}>
+      <div className="vd-clock-pop-head">
+        <div className="vd-clock-display">
+          <button type="button" className={step === 'hour' ? 'is-active' : ''} onClick={() => setStep('hour')} aria-label="Edit hours">
+            {hh12 != null ? String(hh12).padStart(2, '0') : '--'}
+          </button>
+          <span>:</span>
+          <button type="button" className={step === 'minute' ? 'is-active' : ''} onClick={() => setStep('minute')} aria-label="Edit minutes">
+            {String(mm).padStart(2, '0')}
+          </button>
         </div>
-      )}
+        <button type="button" className="vd-clock-ampm" onClick={toggleAmPm} disabled={hh24 == null} aria-label="Toggle AM or PM">
+          {ampm}
+        </button>
+      </div>
+      <div className="vd-clock-face">
+        {marks.map((n, i) => {
+          const angle = (i / 12) * 2 * Math.PI - Math.PI / 2
+          const x = 88 + 70 * Math.cos(angle)
+          const y = 88 + 70 * Math.sin(angle)
+          const active = selectedMark === n
+          return (
+            <button key={n} type="button"
+              className={`vd-clock-mark${active ? ' is-active' : ''}`}
+              style={{ left: x - 15, top: y - 15 }}
+              onClick={() => (step === 'hour' ? pickHour(n) : pickMinute(n))}>
+              {step === 'minute' ? String(n).padStart(2, '0') : n}
+            </button>
+          )
+        })}
+        <span className="vd-clock-center" aria-hidden="true" />
+      </div>
+      <div className="vd-clock-pop-foot">
+        <span className="vd-clock-hint">{step === 'hour' ? 'Pick an hour' : 'Pick minutes'}</span>
+        <button type="button" className="vd-clock-clear" onClick={() => { onChange(''); setOpen(false); setStep('hour') }}>Clear</button>
+      </div>
+    </div>,
+    document.body,
+  ) : null
+
+  return (
+    <div className="vd-clock-wrap">
+      <button ref={triggerRef} type="button" className={`vd-clock-trigger${open ? ' is-open' : ''}`}
+        onClick={() => { setOpen((o) => !o); setStep('hour') }}
+        aria-haspopup="dialog" aria-expanded={open}>
+        <span>{value || '--:--'}</span>
+        <Clock size={14} aria-hidden="true" />
+      </button>
+      {panel}
     </div>
   )
 }

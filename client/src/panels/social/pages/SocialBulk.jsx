@@ -24,7 +24,7 @@ const WA_MAIN_TABS = [
   { id: 'whatsapp', label: 'Chat', icon: 'chat' },
 ]
 const SOURCES = [
-  { value: 'extractor', label: 'Extractor Leads' },
+  { value: 'extractor', label: 'Saved Leads' },
   { value: 'donors', label: 'Donors' },
   { value: 'beneficiaries', label: 'Beneficiaries' },
   { value: 'all', label: 'Donors + Beneficiaries' },
@@ -120,6 +120,7 @@ function BulkEmailComposer({ prefill }) {
   const [subcategory, setSubcategory] = useState('')
   const [emailValidationStats, setEmailValidationStats] = useState(null)
   const [selectedTemplateId, setSelectedTemplateId] = useState('')
+  const [templateLoading, setTemplateLoading] = useState(false)
   const [subject, setSubject] = useState('')
   const [body, setBody] = useState('')
   const [htmlBody, setHtmlBody] = useState('')
@@ -137,6 +138,7 @@ function BulkEmailComposer({ prefill }) {
   const [showSenderPassword, setShowSenderPassword] = useState(false)
   const [canManageEmail, setCanManageEmail] = useState(false)
   const fileRef = useRef(null)
+  const templateReqRef = useRef(0)
 
   useEffect(() => {
     let alive = true
@@ -172,10 +174,10 @@ function BulkEmailComposer({ prefill }) {
     apiGet('/accounts/bulk-email/templates').then((data) => {
       setTemplates(Array.isArray(data?.templates) ? data.templates : [])
     }).catch(() => {})
-    apiGet('/accounts/extractor/emails/validate/status').then((data) => {
+    apiGet('/social/maps-scraper/emails/validate/status').then((data) => {
       setEmailValidationStats(data?.counts || null)
     }).catch(() => {})
-    apiGet('/accounts/extractor/folders').then((data) => {
+    apiGet('/maps-folders').then((data) => {
       const list = Array.isArray(data?.folders) ? data.folders : []
       setFolders([...list].sort((a, b) => (Number(b.leadCount) || 0) - (Number(a.leadCount) || 0)))
     }).catch(() => {})
@@ -189,7 +191,7 @@ function BulkEmailComposer({ prefill }) {
     }
     let cancelled = false
     const qs = folderId ? `?folderId=${encodeURIComponent(folderId)}` : ''
-    apiGet(`/accounts/extractor/subcategories${qs}`)
+    apiGet(`/maps-folders/subcategories${qs}`)
       .then((data) => {
         if (!cancelled) setSubcategories(Array.isArray(data?.subcategories) ? data.subcategories : [])
       })
@@ -203,6 +205,7 @@ function BulkEmailComposer({ prefill }) {
     setBody(prefill.body || '')
     setHtmlBody(prefill.html || '')
     setSelectedTemplateId(prefill.id ? String(prefill.id) : '')
+    setTemplateLoading(false)
   }, [prefill?.nonce]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
@@ -285,16 +288,31 @@ function BulkEmailComposer({ prefill }) {
 
   const applyTemplate = async (id) => {
     setSelectedTemplateId(id)
+    const reqId = ++templateReqRef.current
     const summary = templates.find((t) => String(t.id) === String(id))
-    if (!summary) { setHtmlBody(''); return }
+    if (!id || !summary) {
+      setTemplateLoading(false)
+      setHtmlBody('')
+      return
+    }
+    setTemplateLoading(true)
+    setError('')
+    setSubject('')
+    setBody('')
+    setHtmlBody('')
     try {
       const template = summary.has_design || summary.has_html
         ? await apiGet(`/accounts/bulk-email/templates/${summary.id}`)
         : summary
+      if (templateReqRef.current !== reqId) return
       setSubject(template.subject || '')
       setBody(template.body || '')
       setHtmlBody(template.has_design ? (template.html || '') : '')
-    } catch (e) { setError(e?.message || 'Could not load the template.') }
+    } catch (e) {
+      if (templateReqRef.current === reqId) setError(e?.message || 'Could not load the template.')
+    } finally {
+      if (templateReqRef.current === reqId) setTemplateLoading(false)
+    }
   }
 
   const resetSenderForm = () => {
@@ -804,14 +822,46 @@ function BulkEmailComposer({ prefill }) {
             <span className="bulk-sender-hint">Showing templates linked to {companyName(selectedCompanyId) || 'this company / NGO'}.</span>
           )}
         </div>
-        <div className="bulk-field">
-          <span>SUBJECT</span>
-          <input className="bulk-input" value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="e.g. An update from Being Sevak" />
-        </div>
-        <div className="bulk-field">
-          <span>BODY</span>
-          <textarea className="bulk-input bulk-textarea bulk-email-body" rows={5} value={body} onChange={(e) => setBody(e.target.value)} placeholder="Write your message..." />
-        </div>
+        {selectedTemplateId ? (
+          <div className="bulk-field bulk-tpl-preview-field">
+            <span>TEMPLATE PREVIEW</span>
+            {templateLoading ? (
+              <div className="bulk-tpl-preview-loading" role="status" aria-live="polite">
+                Loading template preview…
+              </div>
+            ) : (
+              <div className="bulk-tpl-preview">
+                <div className="bulk-tpl-preview-bar">
+                  <span className="bulk-tpl-preview-subject">{subject || 'No subject'}</span>
+                  <span className="bulk-tpl-preview-kind">{htmlBody ? 'HTML DESIGN' : 'PLAIN TEXT'}</span>
+                </div>
+                {htmlBody ? (
+                  <iframe
+                    className="bulk-tpl-preview-frame"
+                    title="Selected template preview"
+                    srcDoc={htmlBody}
+                    sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
+                  />
+                ) : (
+                  <div className="bulk-tpl-preview-body">
+                    {body || 'No body text in this template.'}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        ) : (
+          <>
+            <div className="bulk-field">
+              <span>SUBJECT</span>
+              <input className="bulk-input" value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="e.g. An update from Being Sevak" />
+            </div>
+            <div className="bulk-field">
+              <span>BODY</span>
+              <textarea className="bulk-input bulk-textarea bulk-email-body" rows={5} value={body} onChange={(e) => setBody(e.target.value)} placeholder="Write your message..." />
+            </div>
+          </>
+        )}
         <div className="bulk-email-actions">
           <input ref={fileRef} type="file" multiple hidden onChange={(e) => { const list = Array.from(e.target.files || []); if (list.length) setAttachments((prev) => [...prev, ...list]); e.target.value = '' }} />
           <button type="button" className="bulk-btn-soft" onClick={() => fileRef.current?.click()}>Attach files{attachments.length ? ` (${attachments.length})` : ''}</button>
