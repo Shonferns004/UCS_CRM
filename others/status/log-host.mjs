@@ -1,9 +1,13 @@
 // In-memory log host for one service.
 //
 // Runs the service, keeps its stdout/stderr in a ring buffer in RAM, and
-// serves the buffer at http://127.0.0.1:<logPort>/log. Nothing is written to
-// disk, so the dashboard terminals are the only place logs exist.
+// serves the buffer at http://127.0.0.1:<logPort>/log. The backend's output is
+// also appended to others/status/backend-console.txt so a crash stack survives
+// a restart of this host (the in-memory buffer alone is wiped on restart).
 import http from 'http';
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
 import { spawn } from 'child_process';
 import { SERVICE_DEFS } from './service-defs.mjs';
 
@@ -16,12 +20,22 @@ if (!def) {
 
 const MAX_LINES = 500;
 const lines = [];
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const CONSOLE_FILE = name === 'backend' ? path.join(HERE, 'backend-console.txt') : null;
+
+function persist(line) {
+  if (!CONSOLE_FILE) return;
+  try {
+    fs.appendFileSync(CONSOLE_FILE, `[${new Date().toISOString()}] ${line}\n`);
+  } catch { /* best effort */ }
+}
 
 function add(text) {
   const clean = String(text).replace(/\u001b\[[0-9;?]*[A-Za-z]/g, '').replace(/\r/g, '');
   for (const line of clean.split('\n')) {
     if (!line.trim()) continue;
     lines.push(line);
+    persist(line);
   }
   if (lines.length > MAX_LINES) lines.splice(0, lines.length - MAX_LINES);
 }

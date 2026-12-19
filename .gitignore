@@ -16,6 +16,7 @@ others/hr form/dist/
 others/submitted form/dist/
 *.log
 backend/backend-log.txt
+others/status/*-console.txt
 .DS_Store
 backend/private-key.json
 backend/credentials/
