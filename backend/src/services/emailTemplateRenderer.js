@@ -59,7 +59,7 @@ function safeColor(value, fallback) {
 
 function safeAlign(value, fallback = 'left') {
   const text = String(value || '').trim().toLowerCase();
-  return ['left', 'center', 'right'].includes(text) ? text : fallback;
+  return ['left', 'center', 'right', 'justify'].includes(text) ? text : fallback;
 }
 
 function safeFont(value) {
@@ -104,8 +104,21 @@ function richInline(escapedLine) {
 
 const RICH_TAG_MAP = {
   b: 'strong', strong: 'strong', i: 'em', em: 'em', u: 'u', s: 's', strike: 's',
-  br: 'br', div: 'div', p: 'p', ul: 'ul', ol: 'ol', li: 'li', a: 'a',
+  br: 'br', div: 'div', p: 'p', ul: 'ul', ol: 'ol', li: 'li', a: 'a', blockquote: 'blockquote', span: 'span',
 };
+
+function pickSafeInlineStyle(tag) {
+  const match = String(tag || '').match(/\bstyle\s*=\s*("([^"]*)"|'([^']*)')/i);
+  if (!match) return '';
+  const raw = match[2] ?? match[3] ?? '';
+  const safe = String(raw)
+    .split(';')
+    .map((part) => part.trim())
+    .filter((part) => /^(margin-left|padding-left|text-align|color|display|width)\s*:/i.test(part))
+    .filter((part) => !/[<>"']|expression|url\(/i.test(part))
+    .join('; ');
+  return safe ? ` style="${escapeAttr(safe)}"` : '';
+}
 
 function sanitizeRichHtml(value) {
   let out = String(value || '')
@@ -125,9 +138,13 @@ function sanitizeRichHtml(value) {
       if (!href) return '';
       return `<a href="${escapeAttr(href)}" target="_blank" rel="noopener noreferrer" style="color:#0369a1;text-decoration:underline;">`;
     }
-    if (target === 'ul' || target === 'ol') return `<${target} style="margin:8px 0;padding-left:22px;">`;
+    if (target === 'ul') return '<ul style="margin:8px 0;padding-left:22px;list-style-type:disc;">';
+    if (target === 'ol') return '<ol style="margin:8px 0;padding-left:22px;list-style-type:decimal;">';
     if (target === 'li') return '<li style="margin:3px 0;">';
-    if (target === 'p') return '<p style="margin:0 0 10px;">';
+    if (target === 'span') return `<span${pickSafeInlineStyle(tag)}>`;
+    if (target === 'p') return `<p style="margin:0 0 10px;${pickSafeInlineStyle(tag).replace(/^ style="/, '').replace(/"$/, '')}">`;
+    if (target === 'div') return `<div${pickSafeInlineStyle(tag)}>`;
+    if (target === 'blockquote') return '<blockquote style="margin:8px 0;padding-left:0;border:0;">';
     return `<${target}>`;
   });
   return out;
@@ -142,7 +159,8 @@ function richTextToHtml(value) {
   let listItems = [];
   const flushList = () => {
     if (!listItems.length) return;
-    parts.push(`<${listType} style="margin:8px 0;padding-left:22px;">${listItems.map((item) => `<li style="margin:3px 0;">${richInline(item)}</li>`).join('')}</${listType}>`);
+    const listStyle = listType === 'ul' ? 'disc' : 'decimal';
+    parts.push(`<${listType} style="margin:8px 0;padding-left:22px;list-style-type:${listStyle};">${listItems.map((item) => `<li style="margin:3px 0;">${richInline(item)}</li>`).join('')}</${listType}>`);
     listItems = [];
     listType = '';
   };
@@ -245,8 +263,9 @@ function renderHeading(block, settings) {
   const align = safeAlign(block.align, 'left');
   const size = clamp(block.size, 16, 40, 26);
   const color = safeColor(block.color, settings.textColor);
+  const family = safeFont(block.fontFamily || settings.fontFamily);
   return `<tr><td class="eb-pad" style="padding:24px 32px 8px;text-align:${align};">`
-    + `<h1 style="margin:0;font-family:${settings.fontFamily};font-size:${size}px;line-height:1.25;font-weight:700;color:${color};">${richTextToHtml(text)}</h1>`
+    + `<h1 style="margin:0;font-family:${family};font-size:${size}px;line-height:1.25;font-weight:700;color:${color};">${richTextToHtml(text)}</h1>`
     + '</td></tr>';
 }
 
@@ -256,8 +275,9 @@ function renderText(block, settings) {
   const align = safeAlign(block.align, 'left');
   const size = clamp(block.size, 10, 24, 15);
   const color = safeColor(block.color, settings.textColor);
+  const family = safeFont(block.fontFamily || settings.fontFamily);
   return `<tr><td class="eb-pad" style="padding:8px 32px;text-align:${align};">`
-    + `<div style="font-family:${settings.fontFamily};font-size:${size}px;line-height:1.65;color:${color};white-space:normal;">${richTextToHtml(text)}</div>`
+    + `<div style="font-family:${family};font-size:${size}px;line-height:1.65;color:${color};white-space:normal;">${richTextToHtml(text)}</div>`
     + '</td></tr>';
 }
 
@@ -289,11 +309,13 @@ function renderImageText(block, settings) {
   const imgCell = img
     ? `<td class="eb-stack" width="45%" valign="top" style="width:45%;">${href ? `<a href="${escapeAttr(href)}" target="_blank" style="text-decoration:none;">${img}</a>` : img}</td>`
     : '';
+  const family = safeFont(block.fontFamily || settings.fontFamily);
+  const color = safeColor(block.color, settings.textColor);
   const headingHtml = heading
-    ? `<h2 style="margin:0 0 8px;font-family:${settings.fontFamily};font-size:19px;line-height:1.3;font-weight:700;color:${settings.textColor};">${richTextToHtml(heading)}</h2>`
+    ? `<h2 style="margin:0 0 8px;font-family:${family};font-size:19px;line-height:1.3;font-weight:700;color:${color};">${richTextToHtml(heading)}</h2>`
     : '';
   const textHtml = text
-    ? `<div style="font-family:${settings.fontFamily};font-size:14px;line-height:1.65;color:${settings.textColor};">${richTextToHtml(text)}</div>`
+    ? `<div style="font-family:${family};font-size:14px;line-height:1.65;color:${color};">${richTextToHtml(text)}</div>`
     : '';
   const textCell = `<td class="eb-stack" width="${img ? '55' : '100'}%" valign="top" style="width:${img ? '55' : '100'}%;${block.imagePosition === 'right' ? 'padding-right:18px;' : img ? 'padding-left:18px;' : ''}">${headingHtml}${textHtml}</td>`;
   const cells = block.imagePosition === 'right' ? `${textCell}${imgCell}` : `${imgCell}${textCell}`;
@@ -402,8 +424,9 @@ function renderFooter(block, settings) {
   const align = safeAlign(block.align, 'center');
   const size = clamp(block.size, 9, 16, 11.5);
   const color = safeColor(block.color, settings.footerColor);
+  const family = safeFont(block.fontFamily || settings.fontFamily);
   return `<tr><td class="eb-pad" style="padding:20px 32px 28px;text-align:${align};">`
-    + `<div style="font-family:${settings.fontFamily};font-size:${size}px;line-height:1.6;color:${color};">${richTextToHtml(text)}</div>`
+    + `<div style="font-family:${family};font-size:${size}px;line-height:1.6;color:${color};">${richTextToHtml(text)}</div>`
     + '</td></tr>';
 }
 

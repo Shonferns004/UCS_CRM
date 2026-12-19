@@ -31,7 +31,9 @@ import {
   verifyUnsubscribeToken,
 } from '../services/bulkEmailUnsubscribe.js';
 import {
+  deleteCloudinaryImage,
   isCloudinaryConfigured,
+  listCloudinaryImages,
   uploadImageToCloudinary,
 } from '../services/cloudinaryService.js';
 import { pollBulkEmailReplies } from '../services/bulkEmailReplyImporter.js';
@@ -420,6 +422,33 @@ export async function previewTemplate(req, res) {
     });
   } catch (error) {
     return res.status(400).json({ message: error.message });
+  }
+}
+
+export async function listAssets(req, res) {
+  try {
+    if (!isCloudinaryConfigured()) {
+      return res.status(400).json({ message: 'Cloudinary is not configured on the server.' });
+    }
+    const assets = await listCloudinaryImages({ maxResults: req.query.limit });
+    return res.json({ assets, provider: 'cloudinary' });
+  } catch (error) {
+    return res.status(502).json({ message: error?.message || 'Could not load image gallery.' });
+  }
+}
+
+export async function deleteAsset(req, res) {
+  try {
+    if (!isCloudinaryConfigured()) {
+      return res.status(400).json({ message: 'Cloudinary is not configured on the server.' });
+    }
+    const publicId = req.body?.publicId || req.query?.publicId;
+    const result = await deleteCloudinaryImage(publicId);
+    return res.json({ ok: true, ...result });
+  } catch (error) {
+    const message = error?.message || 'Could not delete image.';
+    const status = /required|outside/i.test(message) ? 400 : 502;
+    return res.status(status).json({ message });
   }
 }
 

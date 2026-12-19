@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { SOCIAL_PLATFORMS, richTextToHtml } from './blocks';
+import ImageGalleryModal from './ImageGalleryModal';
 
 function Field({ label, children, span }) {
   return (
@@ -16,6 +17,7 @@ function AlignSelect({ value, onChange }) {
       <option value="left">Left</option>
       <option value="center">Center</option>
       <option value="right">Right</option>
+      <option value="justify">Justify</option>
     </select>
   );
 }
@@ -137,46 +139,13 @@ function RichTextArea({ value, onChange }) {
         onBlur={emit}
         onPaste={onPaste}
       />
-      <div className="eb-token-row">
-        <button type="button" className="eb-token-btn" onMouseDown={(e) => e.preventDefault()} onClick={() => insertToken('{{Name}}')}>+ Name</button>
-        <button type="button" className="eb-token-btn" onMouseDown={(e) => e.preventDefault()} onClick={() => insertToken('{{Email}}')}>+ Email</button>
-      </div>
     </div>
   );
 }
 
-function ImageField({ label, value, alt, onSrcChange, onUpload, uploading }) {
+function ImageField({ label, value, alt, onAltChange, onSrcChange, onUpload, uploading, hideRemove = false }) {
   const isLogo = /logo/i.test(String(label || ''));
-  const isEmbedded = /^data:image\//i.test(String(value || ''));
-  const urlValue = isEmbedded ? '' : (value || '');
-  const isPublicLink = /^https?:\/\//i.test(urlValue);
-  const [copied, setCopied] = useState(false);
-
-  useEffect(() => {
-    if (!copied) return undefined;
-    const timer = setTimeout(() => setCopied(false), 1800);
-    return () => clearTimeout(timer);
-  }, [copied]);
-
-  const copyLink = async () => {
-    try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(urlValue);
-      } else {
-        const el = document.createElement('textarea');
-        el.value = urlValue;
-        el.style.position = 'fixed';
-        el.style.opacity = '0';
-        document.body.appendChild(el);
-        el.select();
-        document.execCommand('copy');
-        document.body.removeChild(el);
-      }
-      setCopied(true);
-    } catch {
-      setCopied(false);
-    }
-  };
+  const [galleryOpen, setGalleryOpen] = useState(false);
 
   return (
     <Field label={label}>
@@ -196,19 +165,34 @@ function ImageField({ label, value, alt, onSrcChange, onUpload, uploading }) {
             }}
           />
         </label>
-        {isPublicLink ? (
-          <button type="button" className="be-link-btn" onClick={copyLink}>
-            {copied ? 'Copied' : 'Copy link'}
-          </button>
+        <button
+          type="button"
+          className="be-btn-small eb-gallery-btn"
+          onClick={() => setGalleryOpen(true)}
+          title="Pick from Cloudinary gallery"
+        >
+          Gallery
+        </button>
+        {value && !hideRemove ? <button type="button" className="be-link-btn be-danger-link" onClick={() => onSrcChange('')}>Remove</button> : null}
+        {onAltChange ? (
+          <label className="eb-image-alt">
+            <span>Alt text</span>
+            <input
+              className="be-input"
+              value={alt || ''}
+              onChange={(e) => onAltChange(e.target.value)}
+              placeholder={isLogo ? 'NGO logo' : 'Alt text'}
+              aria-label={label ? `${label} alt text` : 'Alt text'}
+            />
+          </label>
         ) : null}
-        {value ? <button type="button" className="be-link-btn be-danger-link" onClick={() => onSrcChange('')}>Remove</button> : null}
       </div>
-      <input
-        className="be-input"
-        value={urlValue}
-        onChange={(e) => onSrcChange(e.target.value)}
-        placeholder={isEmbedded ? 'Embedded image — visible everywhere (upload or paste URL to replace)' : 'https://... or upload above'}
-        aria-label={alt || label}
+      <ImageGalleryModal
+        open={galleryOpen}
+        currentUrl={value || ''}
+        onClose={() => setGalleryOpen(false)}
+        onPick={(url) => onSrcChange(url)}
+        onDeleted={(url) => { if (String(value || '') === String(url)) onSrcChange(''); }}
       />
     </Field>
   );
@@ -232,6 +216,7 @@ export default function BlockInspector({ block, onChange, onUpload, uploading })
       label={label}
       value={block[field] || ''}
       alt={block.alt}
+      onAltChange={(value) => patch({ alt: value })}
       uploading={uploading}
       onSrcChange={(src) => patch({ [field]: src })}
       onUpload={(file) => onUpload(file, (url) => patch({ [field]: url }))}
@@ -243,9 +228,6 @@ export default function BlockInspector({ block, onChange, onUpload, uploading })
       return (
         <>
           {imageSrc('src', 'Logo image')}
-          <Field label="Alt text">
-            <input className="be-input" value={block.alt || ''} onChange={(e) => patch({ alt: e.target.value })} />
-          </Field>
           <div className="eb-inspector-row">
             <Field label="Width (px)">
               <input className="be-input" type="number" min="40" max="320" value={block.width ?? 150} onChange={(e) => patch({ width: Number(e.target.value) })} />
@@ -254,9 +236,6 @@ export default function BlockInspector({ block, onChange, onUpload, uploading })
               <AlignSelect value={block.align} onChange={(align) => patch({ align })} />
             </Field>
           </div>
-          <Field label="Link (optional)">
-            <input className="be-input" value={block.href || ''} onChange={(e) => patch({ href: e.target.value })} placeholder="https://..." />
-          </Field>
         </>
       );
 
@@ -264,12 +243,6 @@ export default function BlockInspector({ block, onChange, onUpload, uploading })
       return (
         <>
           {imageSrc('src', 'Header image')}
-          <Field label="Alt text">
-            <input className="be-input" value={block.alt || ''} onChange={(e) => patch({ alt: e.target.value })} />
-          </Field>
-          <Field label="Link (optional)">
-            <input className="be-input" value={block.href || ''} onChange={(e) => patch({ href: e.target.value })} placeholder="https://..." />
-          </Field>
         </>
       );
 
@@ -309,14 +282,8 @@ export default function BlockInspector({ block, onChange, onUpload, uploading })
       return (
         <>
           {imageSrc('src', 'Image')}
-          <Field label="Alt text">
-            <input className="be-input" value={block.alt || ''} onChange={(e) => patch({ alt: e.target.value })} />
-          </Field>
           <Field label="Caption (optional)">
             <input className="be-input" value={block.caption || ''} onChange={(e) => patch({ caption: e.target.value })} />
-          </Field>
-          <Field label="Link (optional)">
-            <input className="be-input" value={block.href || ''} onChange={(e) => patch({ href: e.target.value })} placeholder="https://..." />
           </Field>
           <div className="eb-inspector-row">
             <Field label="Width (px)">
@@ -333,11 +300,6 @@ export default function BlockInspector({ block, onChange, onUpload, uploading })
       return (
         <>
           {imageSrc('src', 'Image')}
-          <Field label="Alt text">
-            <input className="be-input" value={block.alt || ''} onChange={(e) => patch({ alt: e.target.value })} />
-          </Field>
-          {textWithTokens('heading', 'Heading')}
-          {textWithTokens('text', 'Text')}
           <div className="eb-inspector-row">
             <Field label="Image position">
               <select className="be-select" value={block.imagePosition || 'left'} onChange={(e) => patch({ imagePosition: e.target.value })}>
@@ -345,10 +307,8 @@ export default function BlockInspector({ block, onChange, onUpload, uploading })
                 <option value="right">Right</option>
               </select>
             </Field>
-            <Field label="Link (optional)">
-              <input className="be-input" value={block.href || ''} onChange={(e) => patch({ href: e.target.value })} placeholder="https://..." />
-            </Field>
           </div>
+          <div className="eb-inspector-hint">Heading and text edit directly on the canvas — select the block to use the formatting toolbar above it.</div>
         </>
       );
 
@@ -360,34 +320,48 @@ export default function BlockInspector({ block, onChange, onUpload, uploading })
       };
       const removeImage = (index) => patch({ images: images.filter((_, i) => i !== index) });
       return (
-        <>
-          {images.map((img, index) => (
-            <div key={index} className="eb-panel" style={{ boxShadow: 'none', marginBottom: 10 }}>
-              <div className="eb-panel-title">
-                <span>Image {index + 1}</span>
-                <button type="button" className="be-link-btn be-danger-link" onClick={() => removeImage(index)}>Remove</button>
-              </div>
-              <ImageField
-                label="Image"
-                value={img.src || ''}
-                uploading={uploading}
-                onSrcChange={(src) => updateImage(index, { src })}
-                onUpload={(file) => onUpload(file, (url) => updateImage(index, { src: url }))}
-              />
-              <Field label="Caption (optional)">
-                <input className="be-input" value={img.caption || ''} onChange={(e) => updateImage(index, { caption: e.target.value })} />
-              </Field>
-              <Field label="Link (optional)">
-                <input className="be-input" value={img.href || ''} onChange={(e) => updateImage(index, { href: e.target.value })} placeholder="https://..." />
-              </Field>
+        <div className="eb-gallery-settings">
+          {images.length === 0 ? (
+            <div className="eb-social-empty">No images yet. Add up to 6 images.</div>
+          ) : (
+            <div className="eb-gallery-grid">
+              {images.map((img, index) => (
+                <div key={index} className="eb-gallery-card">
+                  <div className="eb-gallery-card-head">
+                    <span className="eb-gallery-num">{String(index + 1).padStart(2, '0')}</span>
+                    <span className="eb-gallery-title">Image {index + 1}</span>
+                    <button
+                      type="button"
+                      className="eb-gallery-remove"
+                      title={`Remove image ${index + 1}`}
+                      aria-label={`Remove image ${index + 1}`}
+                      onClick={() => removeImage(index)}
+                    >×</button>
+                  </div>
+                  <ImageField
+                    label="Image"
+                    value={img.src || ''}
+                    uploading={uploading}
+                    hideRemove
+                    onSrcChange={(src) => updateImage(index, { src })}
+                    onUpload={(file) => onUpload(file, (url) => updateImage(index, { src: url }))}
+                  />
+                  <label className="eb-gallery-caption">
+                    <span>Caption (optional)</span>
+                    <input className="be-input" value={img.caption || ''} onChange={(e) => updateImage(index, { caption: e.target.value })} placeholder="Optional caption" />
+                  </label>
+                </div>
+              ))}
             </div>
-          ))}
+          )}
           {images.length < 6 ? (
-            <button type="button" className="be-link-btn" onClick={() => patch({ images: [...images, { src: '', alt: '', caption: '', href: '' }] })}>
-              + Add image
-            </button>
+            <button
+              type="button"
+              className="eb-gallery-add"
+              onClick={() => patch({ images: [...images, { src: '', alt: '', caption: '', href: '' }] })}
+            >+ Add image</button>
           ) : null}
-        </>
+        </div>
       );
     }
 
@@ -440,40 +414,60 @@ export default function BlockInspector({ block, onChange, onUpload, uploading })
         patch({ items: next });
       };
       return (
-        <>
-          {items.map((item, index) => (
-            <div key={index} className="eb-panel" style={{ boxShadow: 'none', marginBottom: 10 }}>
-              <div className="eb-panel-title">
-                <span>Link {index + 1}</span>
-                <button type="button" className="be-link-btn be-danger-link" onClick={() => patch({ items: items.filter((_, i) => i !== index) })}>Remove</button>
-              </div>
-              <div className="eb-inspector-row">
-                <Field label="Platform">
-                  <select
-                    className="be-select"
-                    value={item.platform || 'facebook'}
-                    onChange={(e) => {
-                      const platform = e.target.value;
-                      const label = SOCIAL_PLATFORMS.find((p) => p.value === platform)?.label || '';
-                      updateItem(index, { platform, label });
-                    }}
-                  >
-                    {SOCIAL_PLATFORMS.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
-                  </select>
-                </Field>
-                <Field label="Label">
-                  <input className="be-input" value={item.label || ''} onChange={(e) => updateItem(index, { label: e.target.value })} />
-                </Field>
-              </div>
-              <Field label="URL">
-                <input className="be-input" value={item.url || ''} onChange={(e) => updateItem(index, { url: e.target.value })} placeholder="https://..." />
-              </Field>
+        <div className="eb-social-settings">
+          {items.length === 0 ? (
+            <div className="eb-social-empty">No social links yet. Add one below.</div>
+          ) : (
+            <div className="eb-social-grid">
+              {items.map((item, index) => (
+                <div key={index} className="eb-social-card">
+                  <div className="eb-social-head">
+                    <span className="eb-social-num">{String(index + 1).padStart(2, '0')}</span>
+                    <span className="eb-social-title">{item.label || SOCIAL_PLATFORMS.find((p) => p.value === item.platform)?.label || `Link ${index + 1}`}</span>
+                    <button
+                      type="button"
+                      className="eb-social-remove"
+                      title="Remove social link"
+                      aria-label={`Remove social link ${index + 1}`}
+                      onClick={() => patch({ items: items.filter((_, i) => i !== index) })}
+                    >×</button>
+                  </div>
+                  <div className="eb-social-two">
+                    <label className="eb-social-field">
+                      <span>Platform</span>
+                      <select
+                        className="be-select"
+                        value={item.platform || 'facebook'}
+                        onChange={(e) => {
+                          const platform = e.target.value;
+                          const label = SOCIAL_PLATFORMS.find((p) => p.value === platform)?.label || '';
+                          updateItem(index, { platform, label });
+                        }}
+                      >
+                        {SOCIAL_PLATFORMS.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
+                      </select>
+                    </label>
+                    <label className="eb-social-field">
+                      <span>Label</span>
+                      <input className="be-input" value={item.label || ''} onChange={(e) => updateItem(index, { label: e.target.value })} placeholder="Display label" />
+                    </label>
+                  </div>
+                  <label className="eb-social-field">
+                    <span>URL</span>
+                    <input className="be-input" value={item.url || ''} onChange={(e) => updateItem(index, { url: e.target.value })} placeholder="https://..." />
+                  </label>
+                </div>
+              ))}
             </div>
-          ))}
-          <button type="button" className="be-link-btn" onClick={() => patch({ items: [...items, { platform: 'facebook', label: 'Facebook', url: '' }] })}>
+          )}
+          <button
+            type="button"
+            className="eb-social-add"
+            onClick={() => patch({ items: [...items, { platform: 'facebook', label: 'Facebook', url: '' }] })}
+          >
             + Add social link
           </button>
-        </>
+        </div>
       );
     }
 
