@@ -264,6 +264,36 @@ async function ensureIndexes() {
     CREATE UNIQUE INDEX IF NOT EXISTS extractor_leads_row_hash_idx
       ON extractor_leads (row_hash)
   `);
+  await db._pool.query(`DROP INDEX IF EXISTS extractor_leads_workspace_phone_unique_idx`);
+  // Remove any legacy duplicate phone rows (keeping the oldest lead) before
+  // enforcing phone uniqueness at the database level.
+  await db._pool.query(`
+    WITH ranked AS (
+      SELECT id, row_hash,
+             ROW_NUMBER() OVER (
+               PARTITION BY workspace_id, regexp_replace(COALESCE(phone_e164, ''), '[^0-9]', '', 'g')
+               ORDER BY captured_at ASC NULLS LAST, created_at ASC, id ASC
+             ) AS rn
+        FROM extractor_leads
+       WHERE regexp_replace(COALESCE(phone_e164, ''), '[^0-9]', '', 'g') <> ''
+    ),
+    dupes AS (
+      SELECT id, row_hash FROM ranked WHERE rn > 1
+    ),
+    del_items AS (
+      DELETE FROM extractor_capture_batch_items bi
+       USING dupes d
+       WHERE bi.row_hash = d.row_hash
+    )
+    DELETE FROM extractor_leads l
+     USING dupes d
+     WHERE l.id = d.id
+  `);
+  await db._pool.query(`
+    CREATE UNIQUE INDEX IF NOT EXISTS extractor_leads_workspace_phone_unique_idx
+      ON extractor_leads (workspace_id, regexp_replace(COALESCE(phone_e164, ''), '[^0-9]', '', 'g'))
+      WHERE regexp_replace(COALESCE(phone_e164, ''), '[^0-9]', '', 'g') <> ''
+  `);
   await db._pool.query(`
     CREATE INDEX IF NOT EXISTS extractor_leads_workspace_created_idx
       ON extractor_leads (workspace_id, created_at DESC)

@@ -25,7 +25,7 @@ const SOURCES = [
   { value: 'donors', label: 'Donors' },
   { value: 'beneficiaries', label: 'Beneficiaries' },
   { value: 'all', label: 'Donors + Beneficiaries' },
-  { value: 'extractor', label: 'Extractor Leads' },
+  { value: 'extractor', label: 'Saved Leads' },
   { value: 'manual', label: 'Manual emails' },
 ];
 
@@ -990,7 +990,7 @@ mediaFiles.forEach((m) => form.append('attachments', m.file));
               </span>
               {source === 'extractor' && !loading && (
                 <span className="be-recipient-hint">
-                  Only extractor leads whose email passed SMTP verification appear here. Use Validate emails in Extractor if empty; duplicate emails count once.
+                  Only saved Maps Scraper leads whose email passed validation appear here; duplicate emails count once.
                 </span>
               )}
             </div>

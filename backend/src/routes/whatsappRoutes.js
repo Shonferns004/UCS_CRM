@@ -29,7 +29,7 @@ import { getStations, getDonorsByStation, getAccessibleNgos } from '../controlle
 import {
   listExtractorBulkLeads,
   markExtractorBulkLeads,
-} from '../controllers/extractorBulkController.js';
+} from '../controllers/savedLeadsBulkController.js';
 import { authenticateRole } from '../middleware/authMiddleware.js';
 
 const router = Router();

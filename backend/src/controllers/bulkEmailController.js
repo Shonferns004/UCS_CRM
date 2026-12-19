@@ -30,6 +30,10 @@ import {
   recordUnsubscribe,
   verifyUnsubscribeToken,
 } from '../services/bulkEmailUnsubscribe.js';
+import {
+  isCloudinaryConfigured,
+  uploadImageToCloudinary,
+} from '../services/cloudinaryService.js';
 import { pollBulkEmailReplies } from '../services/bulkEmailReplyImporter.js';
 import {
   createSender as createSenderRecord,
@@ -425,6 +429,29 @@ export async function uploadAsset(req, res) {
     if (!EMAIL_IMAGE_TYPES.has(req.file.mimetype)) {
       return res.status(400).json({ message: 'Only PNG, JPG, WEBP or GIF images are allowed' });
     }
+
+    // Preferred path: host the image on Cloudinary and return its public URL so
+    // the email builder gets a permanent https link that works in every inbox.
+    if (isCloudinaryConfigured()) {
+      try {
+        const uploaded = await uploadImageToCloudinary(req.file);
+        return res.status(201).json({
+          path: uploaded.url,
+          url: uploaded.url,
+          relativeUrl: uploaded.url,
+          name: req.file.originalname,
+          type: req.file.mimetype,
+          size: uploaded.bytes,
+          provider: 'cloudinary',
+          publicId: uploaded.publicId,
+          width: uploaded.width,
+          height: uploaded.height,
+        });
+      } catch (error) {
+        return res.status(502).json({ message: error?.message || 'Could not upload image to Cloudinary' });
+      }
+    }
+
     const ext = EMAIL_IMAGE_EXT[req.file.mimetype] || 'png';
     const fileName = `email_${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${ext}`;
     await fs.promises.mkdir(EMAIL_ASSET_DIR, { recursive: true });
@@ -445,6 +472,7 @@ export async function uploadAsset(req, res) {
       name: req.file.originalname,
       type: req.file.mimetype,
       size: req.file.size,
+      provider: 'local',
     });
   } catch (error) {
     return res.status(500).json({ message: error.message || 'Could not save the image' });

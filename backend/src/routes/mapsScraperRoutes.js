@@ -1,5 +1,7 @@
 import { Router } from 'express';
 import { authenticateRole } from '../middleware/authMiddleware.js';
+import { extractorOwnerScope } from '../utils/socialAccess.js';
+import { emailValidationStatus } from '../extractor/emailValidator.js';
 import {
   cancelJob,
   createJob,
@@ -9,7 +11,7 @@ import {
   getRows,
   getSummaryStats,
   listJobs,
-  saveToExtractor,
+  saveToFolder,
 } from '../controllers/mapsScraperController.js';
 
 // In-process Google Maps scraper for the Social Media panel (and admins).
@@ -33,11 +35,15 @@ const safe = (fn) => (req, res, next) =>
 
 router.get('/summary', guard, safe(getSummaryStats));
 router.get('/jobs', guard, safe(listJobs));
+router.get('/emails/validate/status', guard, safe(async (req, res) => {
+  const ownerScope = await extractorOwnerScope(req.user);
+  return res.json(await emailValidationStatus(ownerScope));
+}));
 router.post('/jobs', guard, safe(createJob));
 router.get('/jobs/:id', guard, safe(getJob));
 router.get('/jobs/:id/rows', guard, safe(getRows));
 router.get('/jobs/:id/export', guard, safe(exportRows));
-router.post('/jobs/:id/save-to-extractor', guard, safe(saveToExtractor));
+router.post('/jobs/:id/save-to-folder', guard, safe(saveToFolder));
 router.post('/jobs/:id/cancel', guard, safe(cancelJob));
 router.delete('/jobs/:id', guard, safe(deleteJob));
 

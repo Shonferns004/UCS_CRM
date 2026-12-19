@@ -21,6 +21,7 @@ export const ensureMapsScraperSchema = async () => {
     error           TEXT,
     row_count       INTEGER NOT NULL DEFAULT 0,
     saved_folder_id UUID,
+    target_folder_id UUID,
     saved_at        TIMESTAMPTZ,
     created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     started_at      TIMESTAMPTZ,
@@ -82,6 +83,7 @@ export const ensureMapsScraperSchema = async () => {
     ['progress', "JSONB NOT NULL DEFAULT '{}'::jsonb"],
     ['row_count', 'INTEGER NOT NULL DEFAULT 0'],
     ['saved_folder_id', 'UUID'],
+    ['target_folder_id', 'UUID'],
     ['saved_at', 'TIMESTAMPTZ'],
     ['started_at', 'TIMESTAMPTZ'],
     ['finished_at', 'TIMESTAMPTZ'],
@@ -99,8 +101,17 @@ export const ensureMapsScraperSchema = async () => {
     ['filtered_out', 'BOOLEAN NOT NULL DEFAULT FALSE'],
     ['intent_score', 'INTEGER'],
     ['email_host', 'TEXT'],
+    ['email_valid', 'BOOLEAN'],
+    ['email_status', 'TEXT'],
   ];
   for (const [name, type] of rowColumns) {
     await db._pool.query(`ALTER TABLE maps_scrape_job_rows ADD COLUMN IF NOT EXISTS ${name} ${type}`);
   }
+  // Leads captured before email validation existed still carry their emails;
+  // label them Unverified (a later validation pass can upgrade them to Valid).
+  await db._pool.query(
+    `UPDATE maps_scrape_job_rows
+        SET email_status = 'unverified'
+      WHERE email_status IS NULL AND emails IS NOT NULL AND btrim(emails) <> ''`,
+  ).catch(() => {});
 };

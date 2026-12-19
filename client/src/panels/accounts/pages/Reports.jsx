@@ -5,7 +5,6 @@ import {
 import * as XLSX from 'xlsx';
 import { apiGet, apiPut, apiPost, apiGetBlob } from '../api/auth';
 import useAccessCode from '../components/AccessGate';
-import ExtractorReport from './extractor/ExtractorReport';
 
 const currency = n => n != null ? '\u20B9' + Number(n).toLocaleString('en-IN') : '\u20B90';
 const round2 = n => Math.round((Number(n) || 0) * 100) / 100;
@@ -1133,14 +1132,6 @@ export default function Reports() {
                   boxShadow: viewTab === 'team' ? '0 1px 3px rgba(0,0,0,.12)' : 'none'
                 }}
               >Team-wise Collection</button>
-              <button
-                onClick={() => setViewTab('extractor')}
-                style={{
-                  padding: '7px 18px', borderRadius: 7, fontSize: 13, fontWeight: 600, cursor: 'pointer', border: 'none',
-                  background: viewTab === 'extractor' ? '#fff' : 'transparent', color: viewTab === 'extractor' ? '#1f6f3f' : '#6b7280',
-                  boxShadow: viewTab === 'extractor' ? '0 1px 3px rgba(0,0,0,.12)' : 'none'
-                }}
-              >Extractor Report</button>
             </div>
           </div>
 
@@ -1615,10 +1606,6 @@ export default function Reports() {
               </>
             ) : null}
           </div>
-
-          {viewTab === 'extractor' && (
-            <ExtractorReport from={reportFrom} to={reportTo} />
-          )}
 
           <div className="no-print" style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, flexWrap: 'wrap' }}>
             <button className="btn" onClick={exportCsv} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>

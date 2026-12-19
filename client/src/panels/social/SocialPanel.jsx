@@ -26,11 +26,10 @@ const SocialTickets = lazy(() => import('./pages/SocialTickets'))
 const EventReports = lazy(() => import('../event-head/pages/EventReports'))
 // Outreach & growth tools reused from the Accounts panel so the social team
 // works from one workspace: bulk email, WhatsApp bulk, Google Ads/Analytics
-// (incl. GA4) and the lead extractor all point at the same live data.
+// (incl. GA4) and the Maps Scraper all point at the same live data.
 const SocialBulk = lazy(() => import('./pages/SocialBulk'))
 const MetaAdsPage = lazy(() => import('./pages/SocialMetaAds'))
 const SocialGoogleAds = lazy(() => import('./pages/SocialGoogleAds'))
-const SocialExtractor = lazy(() => import('./pages/SocialExtractor'))
 const SocialMapsScraper = lazy(() => import('./pages/SocialMapsScraper'))
 const SocialSettings = lazy(() => import('./pages/SocialSettings'))
 const SocialAccess = lazy(() => import('./pages/SocialAccess'))
@@ -40,6 +39,7 @@ const SocialAccess = lazy(() => import('./pages/SocialAccess'))
 // planner (borrowed from the Event Manager workspace) and community.
 
 const NAV = [
+  { id: 'maps-scraper', path: '/social/maps-scraper', label: 'Scrapper', icon: 'scrapper' },
   { id: 'calendar', path: '/social/calendar', label: 'Calendar', icon: 'calendar' },
   { id: 'planner', path: '/social/planner', label: 'Monthly Planner', icon: 'planner' },
   { id: 'suggest-programmes', path: '/social/suggest-programmes', label: 'Suggest Programmes', icon: 'sparkle' },
@@ -51,8 +51,6 @@ const NAV = [
   ] },
   { id: 'google-ads', path: '/social/google-ads', label: 'Google Analytics', icon: 'analytics' },
   { id: 'meta-ads', path: '/social/meta-ads', label: 'Meta Ads', icon: 'meta' },
-  { id: 'extractor', path: '/social/extractor', label: 'Extractor', icon: 'extractor' },
-  { id: 'maps-scraper', path: '/social/maps-scraper', label: 'Maps Scraper', icon: 'map' },
   { id: 'chat', path: '/social/chat', label: 'Community', icon: 'chat' },
   { id: 'tickets', path: '/social/tickets', label: 'Tickets', icon: 'ticket' },
   { id: 'access', path: '/social/access', label: 'Account Access', icon: 'access', headOnly: true },
@@ -76,8 +74,8 @@ const ICONS = {
   send: <svg className="ss-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>,
   analytics: <svg className="ss-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>,
   meta: <svg className="ss-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="m9 9 5 12 2-5 5-2z"/><path d="M5 4v3M3.5 5.5h3M20 3v2M19 4h2"/></svg>,
-  extractor: <svg className="ss-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><circle cx="10.5" cy="10.5" r="6.5"/><line x1="20.5" y1="20.5" x2="15.2" y2="15.2"/><line x1="8" y1="10.5" x2="13" y2="10.5"/><line x1="10.5" y1="8" x2="10.5" y2="13"/></svg>,
   map: <svg className="ss-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M12 21s-6-5.2-6-10a6 6 0 1 1 12 0c0 4.8-6 10-6 10z"/><circle cx="12" cy="11" r="2.2"/></svg>,
+  scrapper: <svg className="ss-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="1" fill="currentColor" stroke="none"/><line x1="12" y1="2" x2="12" y2="5.5"/><line x1="12" y1="18.5" x2="12" y2="22"/><line x1="2" y1="12" x2="5.5" y2="12"/><line x1="18.5" y1="12" x2="22" y2="12"/></svg>,
   help: <svg className="ss-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>,
   access: <svg className="ss-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>,
   logout: <svg className="ss-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>,
@@ -345,7 +343,7 @@ export default function SocialPanel() {
           }}
         >
           <Routes>
-            <Route index element={<Navigate to="calendar" replace />} />
+            <Route index element={<Navigate to="maps-scraper" replace />} />
             <Route path="daily-report" element={<SocialDailyReport />} />
             <Route path="calendar" element={
               <Suspense fallback={<div style={{ padding: 8, color: 'var(--ink-soft)', fontSize: 13 }}>Loading calendar…</div>}>
@@ -403,11 +401,6 @@ export default function SocialPanel() {
             <Route path="meta-ads" element={
               <Suspense fallback={<div style={{ padding: 8, color: 'var(--ink-soft)', fontSize: 13 }}>Loading Meta Ads…</div>}>
                 <MetaAdsPage />
-              </Suspense>
-            } />
-            <Route path="extractor" element={
-              <Suspense fallback={<div style={{ padding: 8, color: 'var(--ink-soft)', fontSize: 13 }}>Loading extractor…</div>}>
-                <SocialExtractor />
               </Suspense>
             } />
             <Route path="maps-scraper" element={
