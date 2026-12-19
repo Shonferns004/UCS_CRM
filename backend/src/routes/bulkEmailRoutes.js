@@ -25,6 +25,8 @@ import {
   updateSender,
   updateTemplate,
   uploadAsset,
+  listAssets,
+  deleteAsset,
 } from '../controllers/bulkEmailController.js';
 import {
   bulk,
@@ -81,6 +83,8 @@ router.post('/templates', roles, handleUpload, createTemplate);
 router.put('/templates/:id', roles, handleUpload, updateTemplate);
 router.delete('/templates/:id', roles, deleteTemplate);
 router.post('/assets', roles, handleImageUpload, uploadAsset);
+router.get('/assets', roles, listAssets);
+router.delete('/assets', roles, deleteAsset);
 router.get('/logs', roles, listLogs);
 router.get('/replies', roles, listReplies);
 router.post('/replies/poll', roles, pollReplies);

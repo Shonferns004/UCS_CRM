@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { apiGet, apiPost, apiPut } from '../../api/auth';
+import {
+  Columns2, Heading1, Image as ImageIcon, Minus, MousePointerClick,
+  PanelBottom, ImagePlus, Text as TextIcon,
+} from 'lucide-react';
 import BuilderCanvas from './BuilderCanvas';
 import BlockInspector from './BlockInspector';
 import PreviewPane from './PreviewPane';
@@ -7,6 +11,16 @@ import { BLOCK_MENU, createBlock, createDefaultDesign, DEFAULT_SETTINGS } from '
 import './emailBuilder.css';
 
 const SAMPLE = { name: 'Sample Donor', email: 'donor@example.com' };
+const BLOCK_ICONS = {
+  header: ImageIcon,
+  heading: Heading1,
+  text: TextIcon,
+  image: ImagePlus,
+  imageText: Columns2,
+  button: MousePointerClick,
+  divider: Minus,
+  footer: PanelBottom,
+};
 
 function designFromTemplate(template) {
   const design = createDefaultDesign();
@@ -258,52 +272,18 @@ export default function EmailBuilder({ templateId, onSaved, onCancel }) {
                     }}
                     onClick={() => insertBlock(item.type, design.blocks.length)}
                   >
-                    {item.label}
-                    <small>{item.hint}</small>
+                    {(() => {
+                      const BlockIcon = BLOCK_ICONS[item.type] || TextIcon;
+                      return (
+                        <>
+                          <span className="eb-palette-ico" aria-hidden="true"><BlockIcon size={15} /></span>
+                          <span className="eb-palette-text">{item.label}</span>
+                          <span className="eb-palette-plus" aria-hidden="true">+</span>
+                        </>
+                      );
+                    })()}
                   </button>
                 ))}
-              </div>
-            </section>
-
-            <section className="eb-panel">
-              <h3 className="eb-panel-title">Template style</h3>
-              <div className="eb-settings-grid">
-                <label className="eb-inspector-field">
-                  <span>Page background</span>
-                  <input type="color" value={design.settings.backgroundColor || DEFAULT_SETTINGS.backgroundColor} onChange={(e) => updateSettings({ backgroundColor: e.target.value })} />
-                </label>
-                <label className="eb-inspector-field">
-                  <span>Content background</span>
-                  <input type="color" value={design.settings.contentBackground || DEFAULT_SETTINGS.contentBackground} onChange={(e) => updateSettings({ contentBackground: e.target.value })} />
-                </label>
-                <label className="eb-inspector-field">
-                  <span>Text color</span>
-                  <input type="color" value={design.settings.textColor || DEFAULT_SETTINGS.textColor} onChange={(e) => updateSettings({ textColor: e.target.value })} />
-                </label>
-                <label className="eb-inspector-field">
-                  <span>Link color</span>
-                  <input type="color" value={design.settings.linkColor || DEFAULT_SETTINGS.linkColor} onChange={(e) => updateSettings({ linkColor: e.target.value })} />
-                </label>
-                <label className="eb-inspector-field eb-span-2">
-                  <span>Content width (px)</span>
-                  <input
-                    className="be-input"
-                    type="number"
-                    min="320"
-                    max="720"
-                    value={design.settings.width || 600}
-                    onChange={(e) => updateSettings({ width: Number(e.target.value) })}
-                  />
-                </label>
-                <label className="eb-inspector-field eb-span-2">
-                  <span>Font family</span>
-                  <select className="be-select" value={design.settings.fontFamily || DEFAULT_SETTINGS.fontFamily} onChange={(e) => updateSettings({ fontFamily: e.target.value })}>
-                    <option value="'Segoe UI', Arial, Helvetica, sans-serif">System sans-serif</option>
-                    <option value="Arial, Helvetica, sans-serif">Arial</option>
-                    <option value="Georgia, 'Times New Roman', serif">Georgia serif</option>
-                    <option value="Tahoma, Verdana, sans-serif">Tahoma / Verdana</option>
-                  </select>
-                </label>
               </div>
             </section>
           </div>
@@ -313,40 +293,43 @@ export default function EmailBuilder({ templateId, onSaved, onCancel }) {
             selectedId={selectedId}
             onSelect={setSelectedId}
             onInsert={insertBlock}
+            onUpdate={(id, patch) => updateDesign((current) => ({
+              ...current,
+              blocks: current.blocks.map((block) => (block.id === id ? { ...block, ...patch } : block)),
+            }))}
             onMove={moveBlock}
             onDuplicate={duplicateBlock}
             onDelete={deleteBlock}
+            settingsPanel={selectedBlock ? (
+              <section className="eb-panel eb-block-settings-panel">
+                <BlockInspector
+                  block={selectedBlock}
+                  onChange={(next) => {
+                    updateDesign((current) => ({
+                      ...current,
+                      blocks: current.blocks.map((block) => (block.id === next.id ? next : block)),
+                    }));
+                  }}
+                  onUpload={uploadImage}
+                  uploading={uploading}
+                />
+              </section>
+            ) : null}
           />
 
-          <div>
-            <section className="eb-panel">
-              <h3 className="eb-panel-title">
-                <span>{selectedBlock ? 'Block settings' : 'Block settings'}</span>
-                {selectedBlock ? <span style={{ textTransform: 'none', letterSpacing: 0 }}>{selectedBlock.type}</span> : null}
-              </h3>
-              <BlockInspector
-                block={selectedBlock}
-                onChange={(next) => {
-                  updateDesign((current) => ({
-                    ...current,
-                    blocks: current.blocks.map((block) => (block.id === next.id ? next : block)),
-                  }));
-                }}
-                onUpload={uploadImage}
-                uploading={uploading}
+          {!loadingTemplate ? (
+            <div className="eb-builder-preview">
+              <PreviewPane
+                html={previewHtml}
+                loading={previewLoading}
+                error={previewError}
+                device={device}
+                onDeviceChange={setDevice}
+                sample={sample}
+                onSampleChange={setSample}
               />
-            </section>
-
-            <PreviewPane
-              html={previewHtml}
-              loading={previewLoading}
-              error={previewError}
-              device={device}
-              onDeviceChange={setDevice}
-              sample={sample}
-              onSampleChange={setSample}
-            />
-          </div>
+            </div>
+          ) : null}
         </div>
       )}
     </div>

@@ -7,17 +7,14 @@ function newId() {
 }
 
 export const BLOCK_MENU = [
-  { type: 'logo', label: 'Logo', hint: 'NGO logo' },
   { type: 'header', label: 'Header image', hint: 'Full-width banner' },
   { type: 'heading', label: 'Heading', hint: 'Section title' },
   { type: 'text', label: 'Text', hint: 'Paragraph copy' },
   { type: 'image', label: 'Image', hint: 'Single photo' },
   { type: 'imageText', label: 'Image + Text', hint: 'Two-column row' },
-  { type: 'gallery', label: 'Gallery', hint: '2-3 images' },
   { type: 'button', label: 'Button', hint: 'Donate / website link' },
   { type: 'social', label: 'Social links', hint: 'Facebook, Instagram...' },
   { type: 'divider', label: 'Divider', hint: 'Horizontal rule' },
-  { type: 'spacer', label: 'Spacer', hint: 'Vertical gap' },
   { type: 'footer', label: 'Footer', hint: 'Contact / signature' },
 ];
 
@@ -52,7 +49,7 @@ export function createBlock(type) {
     case 'heading':
       return { id, type, text: 'A message from Being Sevak', align: 'left', size: 26, color: '#1f2937' };
     case 'text':
-      return { id, type, text: 'Dear {{Name}},\n\nThank you for being part of our journey. Your support helps us serve more communities every day.', align: 'left', size: 15, color: '#1f2937' };
+      return { id, type, text: '', align: 'left', size: 15, color: '#1f2937' };
     case 'image':
       return { id, type, src: '', alt: '', caption: '', href: '', align: 'center', width: 520 };
     case 'imageText':
@@ -79,12 +76,10 @@ export function createDefaultDesign() {
     version: 1,
     settings: { ...DEFAULT_SETTINGS },
     blocks: [
-      createBlock('logo'),
       createBlock('header'),
       createBlock('heading'),
       createBlock('text'),
       createBlock('button'),
-      createBlock('social'),
       createBlock('footer'),
     ],
   };
@@ -108,7 +103,20 @@ const richInlinePreview = (line) => String(line)
 
 const PREVIEW_TAG_MAP = {
   b: 'strong', strong: 'strong', i: 'em', em: 'em', u: 'u', s: 's', strike: 's',
-  br: 'br', div: 'div', p: 'p', ul: 'ul', ol: 'ol', li: 'li', a: 'a',
+  br: 'br', div: 'div', p: 'p', ul: 'ul', ol: 'ol', li: 'li', a: 'a', blockquote: 'blockquote', span: 'span',
+};
+
+const pickSafeInlineStyle = (tag) => {
+  const match = tag.match(/\bstyle\s*=\s*("([^"]*)"|'([^']*)')/i);
+  if (!match) return '';
+  const raw = match[2] ?? match[3] ?? '';
+  const safe = String(raw)
+    .split(';')
+    .map((part) => part.trim())
+    .filter((part) => /^(margin-left|padding-left|text-align|color|display|width)\s*:/i.test(part))
+    .filter((part) => !/[<>"']|expression|url\(/i.test(part))
+    .join('; ');
+  return safe ? ` style="${escapePreview(safe)}"` : '';
 };
 
 export function sanitizePreviewHtml(value) {
@@ -129,6 +137,11 @@ export function sanitizePreviewHtml(value) {
       if (!/^(https?:\/\/|mailto:|tel:)/i.test(href)) return '';
       return `<a href="${escapePreview(href)}" target="_blank" rel="noopener noreferrer">`;
     }
+    if (target === 'ul') return '<ul style="margin:8px 0;padding-left:22px;list-style-type:disc;">';
+    if (target === 'ol') return '<ol style="margin:8px 0;padding-left:22px;list-style-type:decimal;">';
+    if (target === 'li') return '<li style="margin:3px 0;">';
+    if (target === 'div' || target === 'p' || target === 'span') return `<${target}${pickSafeInlineStyle(tag)}>`;
+    if (target === 'blockquote') return '<blockquote style="margin:8px 0;padding-left:0;border:0;">';
     return `<${target}>`;
   });
   return out;
@@ -145,7 +158,8 @@ export function richTextToHtml(value) {
   let textBuffer = [];
   const flushList = () => {
     if (!listItems.length) return;
-    parts.push(`<${listType}>${listItems.map((item) => `<li>${richInlinePreview(item)}</li>`).join('')}</${listType}>`);
+    const listStyle = listType === 'ul' ? 'disc' : 'decimal';
+    parts.push(`<${listType} style="margin:8px 0;padding-left:22px;list-style-type:${listStyle};">${listItems.map((item) => `<li>${richInlinePreview(item)}</li>`).join('')}</${listType}>`);
     listItems = [];
     listType = '';
   };

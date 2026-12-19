@@ -84,6 +84,8 @@ function Icon({ name, size = 17 }) {
     case 'save': return <svg {...c}><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
     case 'folder': return <svg {...c}><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
     case 'chat': return <svg {...c}><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+    case 'search': return <svg {...c}><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+    case 'add': return <svg {...c}><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
     default: return null
   }
 }
@@ -121,6 +123,7 @@ function BulkEmailComposer({ prefill }) {
   const [emailValidationStats, setEmailValidationStats] = useState(null)
   const [selectedTemplateId, setSelectedTemplateId] = useState('')
   const [templateLoading, setTemplateLoading] = useState(false)
+  const [emailPreviewOpen, setEmailPreviewOpen] = useState(false)
   const [subject, setSubject] = useState('')
   const [body, setBody] = useState('')
   const [htmlBody, setHtmlBody] = useState('')
@@ -139,6 +142,10 @@ function BulkEmailComposer({ prefill }) {
   const [canManageEmail, setCanManageEmail] = useState(false)
   const fileRef = useRef(null)
   const templateReqRef = useRef(0)
+  const emailPreviewBodyRef = useRef(null)
+  const emailPreviewFrameRef = useRef(null)
+  const [emailPreviewFit, setEmailPreviewFit] = useState({ baseW: 760, baseH: 500, scale: 1, width: 760, height: 500 })
+  const [emailPreviewZoom, setEmailPreviewZoom] = useState(1)
 
   useEffect(() => {
     let alive = true
@@ -207,6 +214,57 @@ function BulkEmailComposer({ prefill }) {
     setSelectedTemplateId(prefill.id ? String(prefill.id) : '')
     setTemplateLoading(false)
   }, [prefill?.nonce]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!emailPreviewOpen) return undefined
+    const onKey = (e) => { if (e.key === 'Escape') setEmailPreviewOpen(false) }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [emailPreviewOpen])
+
+  // Fit the full HTML email inside the modal without any scrollbars: measure
+  // its natural content size, then scale the iframe down uniformly.
+  const fitEmailPreviewFrame = () => {
+    const frame = emailPreviewFrameRef.current
+    const body = emailPreviewBodyRef.current
+    if (!frame || !body) return
+    let doc
+    try { doc = frame.contentDocument } catch { return }
+    if (!doc) return
+    const docEl = doc.documentElement
+    const docBody = doc.body
+    const baseW = Math.max(720, docEl?.scrollWidth || 0, docBody?.scrollWidth || 0)
+    const baseH = Math.max(260, docEl?.scrollHeight || 0, docBody?.scrollHeight || 0)
+    const availW = Math.max(160, body.clientWidth - 24)
+    const availH = Math.max(160, body.clientHeight - 20)
+    const scale = Math.min(1, availW / baseW, availH / baseH)
+    setEmailPreviewFit({
+      baseW,
+      baseH,
+      scale,
+      width: Math.max(1, Math.round(baseW * scale)),
+      height: Math.max(1, Math.round(baseH * scale)),
+    })
+  }
+
+  useEffect(() => {
+    if (!emailPreviewOpen) return
+    setEmailPreviewZoom(1)
+  }, [emailPreviewOpen, selectedTemplateId])
+
+  useEffect(() => {
+    if (!emailPreviewOpen || !htmlBody) return undefined
+    setEmailPreviewFit({ baseW: 760, baseH: 500, scale: 1, width: 760, height: 500 })
+    const raf = window.requestAnimationFrame(fitEmailPreviewFrame)
+    const timer = window.setTimeout(fitEmailPreviewFrame, 180)
+    window.addEventListener('resize', fitEmailPreviewFrame)
+    return () => {
+      window.cancelAnimationFrame(raf)
+      window.clearTimeout(timer)
+      window.removeEventListener('resize', fitEmailPreviewFrame)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [emailPreviewOpen, htmlBody, templateLoading])
 
   useEffect(() => {
     if (senderId) localStorage.setItem('bulkEmail.senderId', senderId)
@@ -823,32 +881,53 @@ function BulkEmailComposer({ prefill }) {
           )}
         </div>
         {selectedTemplateId ? (
-          <div className="bulk-field bulk-tpl-preview-field">
-            <span>TEMPLATE PREVIEW</span>
-            {templateLoading ? (
-              <div className="bulk-tpl-preview-loading" role="status" aria-live="polite">
-                Loading template preview…
+          <div className="bulk-email-preview-wrap">
+            <div className="bulk-label-row">
+              <span>TEMPLATE PREVIEW</span>
+              <div className="bulk-preview-head-actions">
+                <span className="bulk-tag">{htmlBody ? 'HTML DESIGN' : 'PLAIN TEXT'}</span>
+                <button
+                  type="button"
+                  className="bulk-btn-soft bulk-preview-open-btn"
+                  disabled={templateLoading}
+                  onClick={() => setEmailPreviewOpen(true)}
+                >Full preview</button>
               </div>
-            ) : (
-              <div className="bulk-tpl-preview">
-                <div className="bulk-tpl-preview-bar">
-                  <span className="bulk-tpl-preview-subject">{subject || 'No subject'}</span>
-                  <span className="bulk-tpl-preview-kind">{htmlBody ? 'HTML DESIGN' : 'PLAIN TEXT'}</span>
+            </div>
+            <div className="bulk-email-preview-body">
+              {templateLoading ? (
+                <div className="bulk-email-preview-loading" role="status" aria-live="polite">
+                  Loading template preview…
                 </div>
-                {htmlBody ? (
-                  <iframe
-                    className="bulk-tpl-preview-frame"
-                    title="Selected template preview"
-                    srcDoc={htmlBody}
-                    sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
-                  />
-                ) : (
-                  <div className="bulk-tpl-preview-body">
-                    {body || 'No body text in this template.'}
+              ) : (
+                <div className="bulk-email-preview-viewport">
+                  <div className={`bulk-email-paper${htmlBody ? ' is-html' : ''}`}>
+                    {htmlBody ? (
+                      <iframe
+                        className="bulk-email-paper-frame"
+                        title="Selected template preview"
+                        srcDoc={htmlBody}
+                        sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
+                        tabIndex={-1}
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <>
+                        <div className="bulk-email-paper-subject">{subject || 'No subject'}</div>
+                        <div className="bulk-email-paper-text">{body || 'No body text in this template.'}</div>
+                      </>
+                    )}
                   </div>
-                )}
-              </div>
-            )}
+                </div>
+              )}
+              <div className="bulk-email-preview-fade" />
+              <button
+                type="button"
+                className="bulk-email-preview-more"
+                disabled={templateLoading}
+                onClick={() => setEmailPreviewOpen(true)}
+              >View full template preview →</button>
+            </div>
           </div>
         ) : (
           <>
@@ -871,6 +950,82 @@ function BulkEmailComposer({ prefill }) {
         </div>
       </section>
     </div>
+
+    {emailPreviewOpen && selectedTemplateId && (
+      <div className="bulk-email-preview-overlay" onClick={() => setEmailPreviewOpen(false)}>
+        <div className="bulk-email-preview-modal" role="dialog" aria-modal="true" aria-label="Template full preview" onClick={(e) => e.stopPropagation()}>
+          <div className="bulk-email-preview-modal-head">
+            <div>
+              <h3>Template Preview</h3>
+              <p>{templates.find((t) => String(t.id) === String(selectedTemplateId))?.name || 'Email template'}</p>
+            </div>
+            <div className="bulk-email-preview-head-actions">
+              {htmlBody && !templateLoading && (
+                <div className="bulk-email-preview-zoom" role="group" aria-label="Preview zoom controls">
+                  <button
+                    type="button"
+                    className="bulk-email-preview-zoombtn"
+                    onClick={() => setEmailPreviewZoom((z) => Math.max(0.5, Math.round((z - 0.25) * 100) / 100))}
+                    disabled={emailPreviewZoom <= 0.5}
+                    aria-label="Zoom out"
+                    title="Zoom out"
+                  >−</button>
+                  <button
+                    type="button"
+                    className="bulk-email-preview-zoomval"
+                    onClick={() => setEmailPreviewZoom(1)}
+                    title="Reset zoom to fit"
+                  >{Math.round(emailPreviewZoom * 100)}%</button>
+                  <button
+                    type="button"
+                    className="bulk-email-preview-zoombtn"
+                    onClick={() => setEmailPreviewZoom((z) => Math.min(3, Math.round((z + 0.25) * 100) / 100))}
+                    disabled={emailPreviewZoom >= 3}
+                    aria-label="Zoom in"
+                    title="Zoom in"
+                  >+</button>
+                </div>
+              )}
+              <button type="button" className="bulk-btn-soft" onClick={() => setEmailPreviewOpen(false)}>Close</button>
+            </div>
+          </div>
+          <div className="bulk-email-preview-modal-body" ref={emailPreviewBodyRef}>
+            {templateLoading ? (
+              <div className="bulk-email-preview-loading">Loading template preview…</div>
+            ) : htmlBody ? (
+              <div className="bulk-email-preview-stage">
+                <div
+                  className="bulk-email-preview-fit"
+                  style={{
+                    width: Math.max(1, Math.round(emailPreviewFit.baseW * emailPreviewFit.scale * emailPreviewZoom)),
+                    height: Math.max(1, Math.round(emailPreviewFit.baseH * emailPreviewFit.scale * emailPreviewZoom)),
+                  }}
+                >
+                  <iframe
+                    ref={emailPreviewFrameRef}
+                    className="bulk-email-preview-modal-frame"
+                    title="Full template preview"
+                    srcDoc={htmlBody}
+                    sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
+                    onLoad={fitEmailPreviewFrame}
+                    style={{
+                      width: emailPreviewFit.baseW,
+                      height: emailPreviewFit.baseH,
+                      transform: `scale(${emailPreviewFit.scale * emailPreviewZoom})`,
+                    }}
+                  />
+                </div>
+              </div>
+            ) : (
+              <div className="bulk-email-paper is-full">
+                <div className="bulk-email-paper-subject">{subject || 'No subject'}</div>
+                <div className="bulk-email-paper-text">{body || 'No body text in this template.'}</div>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    )}
     </>
   )
 }
@@ -1369,12 +1524,152 @@ function EmailTemplatesPanel({ onUse, onOpenBuilder, refreshKey, canManage = fal
   )
 }
 
-/* ------------------------------ Email Builder ------------------------------ */
-function EmailBuilderPanel({ builderTemplateId, onCancel, onSaved }) {
+/* ------------------------------ Email Template Library ------------------------------ */
+function EmailTemplateLibrary({ refreshKey, activeId, canManage, onEdit, onNew, onUse }) {
+  const me = getUser('ucs') || {}
+  const myNames = [me.name, me.email, me.login_id]
+    .map((value) => String(value ?? '').trim().toLowerCase())
+    .filter(Boolean)
+  const canEditTemplate = (template) => {
+    if (canManage) return true
+    const createdBy = String(template?.created_by ?? '').trim().toLowerCase()
+    return Boolean(createdBy && myNames.includes(createdBy))
+  }
+  const [templates, setTemplates] = useState([])
+  const [companies, setCompanies] = useState([])
+  const [ngos, setNgos] = useState([])
+  const [query, setQuery] = useState('')
+  const [companyFilter, setCompanyFilter] = useState('')
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+
+  const load = useCallback(async () => {
+    setLoading(true)
+    setError('')
+    try {
+      const data = await apiGet('/accounts/bulk-email/templates')
+      setTemplates(Array.isArray(data?.templates) ? data.templates : [])
+    } catch (e) {
+      setError(e?.message || 'Could not load templates.')
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  useEffect(() => { load() }, [load, refreshKey])
+  useEffect(() => {
+    apiGet('/social-settings/companies').then((d) => setCompanies(Array.isArray(d?.companies) ? d.companies : [])).catch(() => {})
+    apiGet('/social-settings/ngos').then((d) => setNgos(Array.isArray(d?.ngos) ? d.ngos : [])).catch(() => {})
+  }, [])
+
+  const entityOptions = useMemo(() => ([
+    ...companies.map((c) => ({ id: c.id, name: c.name })),
+    ...ngos.map((n) => ({ id: n.id, name: n.name })),
+  ]), [companies, ngos])
+  const entityName = (id) => entityOptions.find((e) => String(e.id) === String(id))?.name || ''
+
+  const visibleTemplates = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    return templates.filter((t) => {
+      if (companyFilter && String(t.company_id || '') !== String(companyFilter)) return false
+      if (!q) return true
+      return `${t.name || ''} ${t.subject || ''} ${entityName(t.company_id)}`.toLowerCase().includes(q)
+    })
+  }, [templates, query, companyFilter, entityOptions])
+
+  const remove = async (template) => {
+    if (!window.confirm(`Delete template "${template.name}"?`)) return
+    try {
+      await apiDelete(`/accounts/bulk-email/templates/${template.id}`)
+      await load()
+      toast('success', 'Template deleted.')
+    } catch (e) { setError(e?.message || 'Could not delete the template.') }
+  }
+
+  const use = async (template) => {
+    try {
+      const full = template.has_design || template.has_html
+        ? await apiGet(`/accounts/bulk-email/templates/${template.id}`)
+        : template
+      onUse?.(full)
+    } catch (e) { setError(e?.message || 'Could not load the template.') }
+  }
+
   return (
-    <div className="bulk-card bulk-builder-card">
+    <section className="bulk-card bulk-tpl-library" aria-label="Saved Email Templates">
+      <div className="bulk-tpl-library-head">
+        <div className="bulk-tpl-library-title">
+          <h2>Saved templates</h2>
+          <p>{visibleTemplates.length} template{visibleTemplates.length === 1 ? '' : 's'} available — pick one to edit in the builder</p>
+        </div>
+        <div className="bulk-tpl-library-tools">
+          <label className="bulk-tpl-library-search">
+            <Icon name="search" size={14} />
+            <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search templates..." aria-label="Search templates" />
+          </label>
+          <select className="bulk-input bulk-select" value={companyFilter} onChange={(e) => setCompanyFilter(e.target.value)} aria-label="Filter templates by company or NGO">
+            <option value="">All companies &amp; NGOs</option>
+            {companies.length > 0 && (
+              <optgroup label="Companies">
+                {companies.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </optgroup>
+            )}
+            {ngos.length > 0 && (
+              <optgroup label="NGOs">
+                {ngos.map((n) => <option key={n.id} value={n.id}>{n.name}{n.code ? ` (${n.code})` : ''}</option>)}
+              </optgroup>
+            )}
+          </select>
+          <button type="button" className="bulk-btn-soft" onClick={load} disabled={loading}><Icon name="refresh" size={14} /> Refresh</button>
+          <button type="button" className="bulk-btn-primary" onClick={onNew}><Icon name="add" size={15} /> New template</button>
+        </div>
+      </div>
+      {error && <div className="bulk-inline-error">{error}</div>}
+      {loading ? (
+        <div className="bulk-tpl-library-empty">Loading templates...</div>
+      ) : visibleTemplates.length === 0 ? (
+        <div className="bulk-tpl-library-empty">{templates.length === 0 ? 'No templates yet. Create your first one in the builder below.' : 'No templates match this filter.'}</div>
+      ) : (
+        <div className="bulk-tpl-library-grid">
+          {visibleTemplates.map((t) => {
+            const active = activeId && String(t.id) === String(activeId)
+            const editable = canEditTemplate(t)
+            return (
+              <article key={t.id} className={`bulk-tpl-item${active ? ' is-active' : ''}`}>
+                <div className="bulk-tpl-item-top">
+                  <span className="bulk-tpl-item-ico"><Icon name="template" size={16} /></span>
+                  <div className="bulk-tpl-item-copy">
+                    <strong title={t.name}>{t.name}</strong>
+                    <span title={t.subject || ''}>{t.subject || 'No subject'}</span>
+                  </div>
+                  <span className={`bulk-soft-pill${t.has_design ? ' is-primary' : ''}`}>{t.has_design ? 'Builder' : 'Simple'}</span>
+                </div>
+                <div className="bulk-tpl-item-meta">
+                  <span>{entityName(t.company_id) || 'No company / NGO'}</span>
+                  <span>Updated {fmtTemplateDate(t.updated_at)}</span>
+                </div>
+                <div className="bulk-tpl-item-actions">
+                  <button type="button" className="bulk-mini-btn is-primary" onClick={() => onEdit(t.id)}>Edit</button>
+                  <button type="button" className="bulk-mini-btn" onClick={() => use(t)}>Use</button>
+                  {editable && (
+                    <button type="button" className="bulk-mini-btn is-danger" onClick={() => remove(t)}>Delete</button>
+                  )}
+                </div>
+              </article>
+            )
+          })}
+        </div>
+      )}
+    </section>
+  )
+}
+
+/* ------------------------------ Email Builder ------------------------------ */
+function EmailBuilderPanel({ builderTemplateId, onCancel, onSaved, resetKey = 0 }) {
+  return (
+    <div className="bulk-card bulk-builder-card" id="bulk-email-builder">
       <EmailBuilder
-        key={builderTemplateId || 'new'}
+        key={`${builderTemplateId || 'new'}-${resetKey}`}
         templateId={builderTemplateId}
         onCancel={onCancel}
         onSaved={onSaved}
@@ -1673,7 +1968,7 @@ export default function SocialBulk({ channel = 'email' }) {
   const [tab, setTab] = useState(isWhatsApp ? 'whatsapp-bulk' : 'email')
   const [templatePrefill, setTemplatePrefill] = useState(null)
   const [builderTemplateId, setBuilderTemplateId] = useState(null)
-  const [builderOpen, setBuilderOpen] = useState(false)
+  const [builderNonce, setBuilderNonce] = useState(0)
   const [templatesVersion, setTemplatesVersion] = useState(0)
   const [canManageBulk, setCanManageBulk] = useState(false)
 
@@ -1687,7 +1982,6 @@ export default function SocialBulk({ channel = 'email' }) {
 
   useEffect(() => {
     setTab(isWhatsApp ? 'whatsapp-bulk' : 'email')
-    setBuilderOpen(false)
     setBuilderTemplateId(null)
   }, [isWhatsApp])
 
@@ -1702,7 +1996,7 @@ export default function SocialBulk({ channel = 'email' }) {
       className={`bulk-main-tab${tab === t.id ? ' is-active' : ''}`}
       onClick={() => {
         setTab(t.id)
-        if (t.id !== 'templates') { setBuilderOpen(false); setBuilderTemplateId(null) }
+        if (t.id !== 'templates') setBuilderTemplateId(null)
       }}
     >
       <Icon name={t.icon} size={18} />
@@ -1736,23 +2030,33 @@ export default function SocialBulk({ channel = 'email' }) {
 
       {!isWhatsApp && tab === 'templates' && (
         <div className="bulk-email-panel">
-          {!builderOpen ? (
-            <EmailTemplatesPanel
-              refreshKey={templatesVersion}
-              canManage={canManageBulk}
-              onUse={(template) => {
-                setTemplatePrefill({ id: template.id, subject: template.subject, body: template.body, html: template.has_design ? (template.html || '') : '', nonce: Date.now() })
-                setTab('email')
-              }}
-              onOpenBuilder={(id) => { setBuilderTemplateId(id); setBuilderOpen(true) }}
-            />
-          ) : (
-            <EmailBuilderPanel
-              builderTemplateId={builderTemplateId}
-              onCancel={() => { setBuilderOpen(false); setBuilderTemplateId(null) }}
-              onSaved={() => { setBuilderOpen(false); setBuilderTemplateId(null); setTemplatesVersion((v) => v + 1) }}
-            />
-          )}
+          <EmailTemplateLibrary
+            refreshKey={templatesVersion}
+            activeId={builderTemplateId}
+            canManage={canManageBulk}
+            onEdit={(id) => {
+              setBuilderTemplateId(String(id))
+              setBuilderNonce((n) => n + 1)
+              window.setTimeout(() => document.getElementById('bulk-email-builder')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60)
+            }}
+            onNew={() => {
+              setBuilderTemplateId(null)
+              setBuilderNonce((n) => n + 1)
+              window.setTimeout(() => document.getElementById('bulk-email-builder')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60)
+            }}
+            onUse={(template) => {
+              setTemplatePrefill({ id: template.id, subject: template.subject, body: template.body, html: template.has_design ? (template.html || '') : '', nonce: Date.now() })
+              setTab('email')
+            }}
+          />
+          <EmailBuilderPanel
+            builderTemplateId={builderTemplateId}
+            resetKey={builderNonce}
+            onSaved={() => {
+              setTemplatesVersion((v) => v + 1)
+              toast('success', 'Template saved.')
+            }}
+          />
         </div>
       )}
 
