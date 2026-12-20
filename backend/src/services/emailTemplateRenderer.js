@@ -76,6 +76,9 @@ function safeHref(value) {
   if (/^www\./i.test(url) || /^[a-z0-9-]+(\.[a-z0-9-]+)+([/?#].*)?$/i.test(url)) {
     url = `https://${url}`;
   }
+  if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(url)) {
+    return `mailto:${url}`;
+  }
   if (/^(https?:\/\/|mailto:|tel:)/i.test(url)) return url;
   return '';
 }

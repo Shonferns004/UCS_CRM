@@ -114,6 +114,7 @@ const progressPct = (job) => {
 export default function SocialMapsScraper() {
   const [jobs, setJobs] = useState([])
   const [stats, setStats] = useState(null)
+  const [kpiPeriods, setKpiPeriods] = useState({})
   const [folders, setFolders] = useState([])
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -357,18 +358,54 @@ export default function SocialMapsScraper() {
   const setField = (key, value) => setForm((f) => ({ ...f, [key]: value }))
   const setQuery = (patch) => setRowQuery((q) => ({ ...q, ...patch }))
 
-  const totalPublished = stats?.totalLeads ?? 0
-  const savedWithEmail = stats?.savedWithEmail ?? 0
-  const savedWithPhone = stats?.savedWithPhone ?? 0
-  const validEmails = stats?.validEmails ?? 0
-  const whatsappValid = stats?.whatsappValid ?? 0
-  const kpis = useMemo(() => ([
-    { label: 'Total Leads Scraped', value: totalPublished, pill: 'all scrapes', icon: 'map', hint: 'Kept after filters, across every scrape' },
-    { label: 'Valid Emails', value: validEmails, pill: pct(validEmails, savedWithEmail), icon: 'mail', hint: `${savedWithEmail} found · ${stats?.invalidEmails ?? 0} invalid` },
-    { label: 'WhatsApp Valid', value: whatsappValid, pill: pct(whatsappValid, savedWithPhone), icon: 'phone', hint: `${savedWithPhone} saved · ${stats?.whatsappInvalid ?? 0} not on WA` },
-    { label: 'Social Profiles', value: stats?.withSocial ?? 0, pill: pct(stats?.withSocial, totalPublished), icon: 'users', hint: 'Instagram, Facebook, LinkedIn & more' },
-    { label: 'Scrapes Run', value: stats?.jobs ?? 0, pill: stats?.activeJobs ? `${stats.activeJobs} running` : 'idle', icon: 'trending', hint: 'Up to 3 scrapes run in parallel' },
-  ]), [stats, totalPublished, savedWithEmail, savedWithPhone, validEmails, whatsappValid])
+  const kpis = useMemo(() => {
+    const cards = [
+      { id: 'leads', label: 'Total Leads Scraped', icon: 'map' },
+      { id: 'emails', label: 'Valid Emails', icon: 'mail' },
+      { id: 'whatsapp', label: 'WhatsApp Valid', icon: 'phone' },
+      { id: 'social', label: 'Social Profiles', icon: 'users' },
+      { id: 'jobs', label: 'Scrapes Run', icon: 'trending' },
+    ]
+    return cards.map((card) => {
+      const period = kpiPeriods[card.id] || 'all'
+      const s = period === 'today' ? (stats?.today || {}) : (stats || {})
+      const total = s.totalLeads ?? 0
+      const withEmail = s.savedWithEmail ?? 0
+      const withPhone = s.savedWithPhone ?? 0
+      const valid = s.validEmails ?? 0
+      const waValid = s.whatsappValid ?? 0
+      if (card.id === 'leads') {
+        return {
+          ...card, period, value: total,
+          pill: period === 'today' ? 'today' : 'all scrapes',
+          hint: period === 'today' ? "Today's scraped leads after filters" : 'Kept after filters, across every scrape',
+        }
+      }
+      if (card.id === 'emails') {
+        return {
+          ...card, period, value: valid, pill: pct(valid, withEmail),
+          hint: `${withEmail} found · ${s.invalidEmails ?? 0} invalid`,
+        }
+      }
+      if (card.id === 'whatsapp') {
+        return {
+          ...card, period, value: waValid, pill: pct(waValid, withPhone),
+          hint: `${withPhone} saved · ${s.whatsappInvalid ?? 0} not on WA`,
+        }
+      }
+      if (card.id === 'social') {
+        return {
+          ...card, period, value: s.withSocial ?? 0, pill: pct(s.withSocial, total),
+          hint: 'Instagram, Facebook, LinkedIn & more',
+        }
+      }
+      return {
+        ...card, period, value: s.jobs ?? 0,
+        pill: s.activeJobs ? `${s.activeJobs} running` : 'idle',
+        hint: 'Up to 3 scrapes run in parallel',
+      }
+    })
+  }, [stats, kpiPeriods])
 
   const startScrape = async () => {
     setError(''); setNotice('')
@@ -497,7 +534,24 @@ export default function SocialMapsScraper() {
       <section className="mp-kpis" aria-label="Maps scraper summary">
         {kpis.map((k) => (
           <article key={k.label} className="mp-kpi">
-            <div className="mp-kpi-top"><span>{k.label}</span><Icon name={k.icon} size={16} /></div>
+            <div className="mp-kpi-top">
+              <span>{k.label}</span>
+              <div className="mp-kpi-top-right">
+                <span className="mp-kpi-period" role="group" aria-label={`${k.label} period`}>
+                  <button
+                    type="button"
+                    className={k.period === 'today' ? 'is-active' : ''}
+                    onClick={() => setKpiPeriods((p) => ({ ...p, [k.id]: 'today' }))}
+                  >Today</button>
+                  <button
+                    type="button"
+                    className={k.period === 'all' ? 'is-active' : ''}
+                    onClick={() => setKpiPeriods((p) => ({ ...p, [k.id]: 'all' }))}
+                  >All</button>
+                </span>
+                <Icon name={k.icon} size={16} />
+              </div>
+            </div>
             <div className="mp-kpi-value">
               <strong>{k.value}</strong>
               <span className="mp-pill is-green">{k.pill}</span>

@@ -12,6 +12,7 @@ export async function ensureWhatsAppAccountSchema() {
     'template_language TEXT DEFAULT \'en\'',
     'hr_letter_template TEXT',
     'hr_warning_template TEXT',
+    'wallet_balance NUMERIC(12,2)',
   ];
   for (const column of columns) {
     await db._pool.query(`ALTER TABLE whatsapp_accounts ADD COLUMN IF NOT EXISTS ${column}`);

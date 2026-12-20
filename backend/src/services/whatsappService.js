@@ -202,7 +202,7 @@ async function uploadMediaToMeta(account, mediaUrl, mediaType = 'image') {
   return uploadBufferToMeta(account, loaded.buffer, loaded.contentType, loaded.fileName);
 }
 
-export async function sendTemplateMessage(to, templateName, parameters, lang = 'en', account, headerImageUrl = null, headerFormat = 'IMAGE', parameterNames = null) {
+export async function sendTemplateMessage(to, templateName, parameters, lang = 'en', account, headerImageUrl = null, headerFormat = 'IMAGE', parameterNames = null, buttonParameters = []) {
   if (!config.enabled && !account) throw new Error('WhatsApp not configured');
 
   const resolved = account || await resolveAccount();
@@ -234,6 +234,19 @@ export async function sendTemplateMessage(to, templateName, parameters, lang = '
         return entry;
       }),
     });
+  }
+  if (Array.isArray(buttonParameters) && buttonParameters.length > 0) {
+    for (const param of buttonParameters) {
+      const index = Number(param?.index);
+      const text = String(param?.text ?? '').trim();
+      if (!Number.isInteger(index) || index < 0 || !text) continue;
+      components.push({
+        type: 'button',
+        sub_type: String(param?.subType || 'url').toLowerCase(),
+        index: String(index),
+        parameters: [{ type: 'text', text }],
+      });
+    }
   }
 
   const templatePayload = {

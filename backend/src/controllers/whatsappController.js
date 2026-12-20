@@ -781,7 +781,7 @@ export async function getAccountHealth(req, res) {
 
     let meta = {};
     try {
-      const r = await fetch(`https://graph.facebook.com/v18.0/${account.phone_number_id}?fields=quality_rating,verified_name,display_phone_number`, {
+      const r = await fetch(`https://graph.facebook.com/v23.0/${account.phone_number_id}?fields=quality_rating,verified_name,display_phone_number,messaging_limit_tier,name_status,platform_type,throughput,code_verification_status`, {
         headers: { Authorization: `Bearer ${account.access_token}` },
       });
       meta = await r.json();
@@ -800,8 +800,15 @@ export async function getAccountHealth(req, res) {
     return res.json({
       account: { id: account.id, name: account.name, project: account.project },
       quality: meta.quality_rating || 'N/A',
+      qualityRating: meta.quality_rating || null,
+      messagingLimit: meta.messaging_limit_tier || null,
+      nameStatus: meta.name_status || null,
+      platformType: meta.platform_type || null,
+      throughput: meta.throughput?.level || null,
+      codeVerificationStatus: meta.code_verification_status || null,
       verifiedName: meta.verified_name || account.name,
       displayPhone: meta.display_phone_number || null,
+      metaError: meta.error ? (meta.error.message || String(meta.error)) : null,
       usage: { sent: sentToday, failed: failedToday, total: (usage || []).length },
     });
   } catch (error) {
@@ -1330,7 +1337,7 @@ export async function resumeCampaign(req, res) {
 
 export async function sendBulkTemplate(req, res) {
   try {
-    const { accountId, to, templateName, templateLang, parameters, parameterNames, headerImageUrl, headerFormat, recipientName, campaignId } = req.body || {};
+    const { accountId, to, templateName, templateLang, parameters, parameterNames, buttonParameters, headerImageUrl, headerFormat, recipientName, campaignId } = req.body || {};
     const waCheck = await canUseWaAccount(req, accountId);
     if (waCheck.scope.restricted && (!accountId || !waCheck.ok)) {
       return res.status(403).json({ success: false, message: 'Select a WhatsApp account assigned to you.' });
@@ -1342,6 +1349,7 @@ export async function sendBulkTemplate(req, res) {
       templateLang,
       parameters,
       parameterNames,
+      buttonParameters,
       headerImageUrl,
       headerFormat,
       recipientName,

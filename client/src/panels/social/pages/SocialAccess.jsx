@@ -1,20 +1,17 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
-  Check, FileText, Lock, Mail, MessageCircle, Pencil, Plus, RefreshCw, Save, Trash2, Users, X,
+  Check, ChevronDown, Lock, Mail, MessageCircle, Pencil, Plus, RefreshCw, Save, Trash2, Users, X,
 } from 'lucide-react'
 import { toast } from '../../../components/Toast'
 import {
   createEmailSender,
-  createEmailTemplateForm,
   createWhatsAppAccount,
   deleteEmailSender,
-  deleteEmailTemplate,
   deleteWhatsAppAccount,
   fetchSocialAccess,
   fetchSocialAccounts,
   fetchSocialTeam,
-  listEmailTemplates,
   setSocialAccountMembers,
   testEmailSender,
   updateEmailSender,
@@ -42,14 +39,31 @@ const EMPTY_WA = {
 const EMPTY_SENDER = {
   display_name: '', email: '', app_password: '', smtp_host: 'smtp.gmail.com', smtp_port: 465, is_active: true,
 }
-const EMPTY_TEMPLATE = { name: '', subject: '', body: '' }
 
 function initials(name) {
   return String(name || '?').trim().split(/\s+/).slice(0, 2).map((p) => p[0]).join('').toUpperCase()
 }
 
 function MemberPicker({ team, selected, onChange, disabled }) {
-  const selectedSet = useMemo(() => new Set(selected), [selected])
+  const [open, setOpen] = useState(false)
+  const rootRef = useRef(null)
+  const selectedSet = useMemo(() => new Set((selected || []).map(String)), [selected])
+
+  useEffect(() => {
+    if (!open) return undefined
+    const onDown = (event) => {
+      if (rootRef.current && !rootRef.current.contains(event.target)) setOpen(false)
+    }
+    const onKey = (event) => { if (event.key === 'Escape') setOpen(false) }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [open])
+  useEffect(() => { if (disabled) setOpen(false) }, [disabled])
+
   const toggle = (id) => {
     const next = new Set(selectedSet)
     if (next.has(id)) next.delete(id)
@@ -59,27 +73,48 @@ function MemberPicker({ team, selected, onChange, disabled }) {
   if (!team.length) {
     return <div className="sacc-muted">No Social/Digital team members found. Add members under Super Admin &gt; Volunteers with a Social/Digital department.</div>
   }
+  const selectedMembers = team.filter((m) => selectedSet.has(String(m.id)))
   return (
-    <div className="sacc-members" role="group" aria-label="Assign to team members">
-      {team.map((m) => {
-        const checked = selectedSet.has(m.id)
-        return (
-          <label key={m.id} className={`sacc-member${checked ? ' is-checked' : ''}`}>
-            <input
-              type="checkbox"
-              checked={checked}
-              disabled={disabled}
-              onChange={() => toggle(m.id)}
-            />
-            <span className="sacc-member-avatar">{initials(m.name)}</span>
-            <span className="sacc-member-text">
-              <span className="sacc-member-name">{m.name}</span>
-              <span className="sacc-member-dept">{m.department || 'Team'}</span>
-            </span>
-            {checked && <Check size={14} className="sacc-member-tick" aria-hidden="true" />}
-          </label>
-        )
-      })}
+    <div className={`sacc-mselect${open ? ' is-open' : ''}`} ref={rootRef}>
+      <button
+        type="button"
+        className="sacc-mselect-trigger"
+        disabled={disabled}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <span className={`sacc-mselect-value${selectedMembers.length ? '' : ' is-placeholder'}`}>
+          {selectedMembers.length ? selectedMembers.map((m) => m.name).join(', ') : 'Select team members'}
+        </span>
+        <span className="sacc-mselect-count">{selectedMembers.length}</span>
+        <ChevronDown size={15} className="sacc-mselect-arrow" aria-hidden="true" />
+      </button>
+      {open && (
+        <div className="sacc-mselect-menu" role="listbox" aria-multiselectable="true">
+          {team.map((m) => {
+            const id = String(m.id)
+            const checked = selectedSet.has(id)
+            return (
+              <button
+                type="button"
+                key={m.id}
+                role="option"
+                aria-selected={checked}
+                className={`sacc-mselect-option${checked ? ' is-selected' : ''}`}
+                onClick={() => toggle(id)}
+              >
+                <span className="sacc-mselect-check">{checked && <Check size={12} strokeWidth={3} />}</span>
+                <span className="sacc-member-avatar">{initials(m.name)}</span>
+                <span className="sacc-member-text">
+                  <span className="sacc-member-name">{m.name}</span>
+                  <span className="sacc-member-dept">{m.department || 'Team'}</span>
+                </span>
+              </button>
+            )
+          })}
+        </div>
+      )}
     </div>
   )
 }
@@ -89,12 +124,12 @@ export default function SocialAccess() {
   const [access, setAccess] = useState(null)
   const [team, setTeam] = useState([])
   const [accounts, setAccounts] = useState({ whatsapp: [], emails: [] })
-  const [templates, setTemplates] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [tab, setTab] = useState('whatsapp')
   const [drafts, setDrafts] = useState({})
   const [savingId, setSavingId] = useState('')
+  const saveChainRef = useRef({})
 
   const [waFormOpen, setWaFormOpen] = useState(false)
   const [waEditing, setWaEditing] = useState(null)
@@ -106,24 +141,18 @@ export default function SocialAccess() {
   const [senderForm, setSenderForm] = useState(EMPTY_SENDER)
   const [senderSaving, setSenderSaving] = useState(false)
 
-  const [tplForm, setTplForm] = useState(EMPTY_TEMPLATE)
-  const [tplFiles, setTplFiles] = useState([])
-  const [tplSaving, setTplSaving] = useState(false)
-
   const loadAll = useCallback(async () => {
     setLoading(true)
     setError('')
     try {
-      const [teamRes, accountRes, templateRes] = await Promise.all([
+      const [teamRes, accountRes] = await Promise.all([
         fetchSocialTeam(),
         fetchSocialAccounts(),
-        listEmailTemplates().catch(() => ({ templates: [] })),
       ])
       setTeam(Array.isArray(teamRes?.members) ? teamRes.members : [])
       const wa = Array.isArray(accountRes?.whatsapp) ? accountRes.whatsapp : []
       const emails = Array.isArray(accountRes?.emails) ? accountRes.emails : []
       setAccounts({ whatsapp: wa, emails })
-      setTemplates(Array.isArray(templateRes?.templates) ? templateRes.templates : Array.isArray(templateRes) ? templateRes : [])
       const nextDrafts = {}
       for (const acc of wa) nextDrafts[`whatsapp:${acc.id}`] = (acc.assigned_user_ids || []).map(String)
       for (const s of emails) nextDrafts[`email:${s.id}`] = (s.assigned_user_ids || []).map(String)
@@ -154,15 +183,21 @@ export default function SocialAccess() {
     setDrafts((prev) => ({ ...prev, [`${type}:${id}`]: userIds }))
   }
 
-  const saveMembers = async (type, id) => {
+  const saveMembers = (type, id, userIds) => {
+    setDraft(type, id, userIds)
     const key = `${type}:${id}`
-    setSavingId(key)
-    try {
-      await setSocialAccountMembers(type, id, draftFor(type, id))
-      toast('success', 'Assignments saved.')
-    } catch (e) {
-      toast('error', e?.message || 'Could not save assignments.')
-    } finally { setSavingId('') }
+    const chain = saveChainRef.current
+    const previous = chain[key] || Promise.resolve()
+    chain[key] = previous.catch(() => {}).then(async () => {
+      setSavingId(key)
+      try {
+        await setSocialAccountMembers(type, id, userIds)
+      } catch (e) {
+        toast('error', e?.message || 'Could not save assignments.')
+      } finally {
+        setSavingId((prev) => (prev === key ? '' : prev))
+      }
+    })
   }
 
   /* ---------------- WhatsApp account form ---------------- */
@@ -235,7 +270,7 @@ export default function SocialAccess() {
     setSenderForm({
       display_name: sender.display_name || '',
       email: sender.email || '',
-      app_password: '',
+      app_password: sender.app_password || '',
       smtp_host: sender.smtp_host || 'smtp.gmail.com',
       smtp_port: sender.smtp_port || 465,
       is_active: sender.is_active !== false,
@@ -253,7 +288,7 @@ export default function SocialAccess() {
       smtp_port: Number(senderForm.smtp_port) || 465,
       is_active: senderForm.is_active,
     }
-    if (senderForm.app_password.trim()) payload.app_password = senderForm.app_password.trim()
+    if (senderEditing && senderForm.app_password.trim() === String(senderEditing.app_password || '').trim()) { /* unchanged */ } else if (senderForm.app_password.trim()) payload.app_password = senderForm.app_password.trim()
     setSenderSaving(true)
     try {
       if (senderEditing) await updateEmailSender(senderEditing.id, payload)
@@ -280,37 +315,6 @@ export default function SocialAccess() {
       if (res?.ok) toast('success', res.message || 'Login verified.')
       else toast('error', res?.message || 'Login failed.')
     } catch (e) { toast('error', e?.message || 'Could not test the sender.') }
-  }
-
-  /* ---------------- Templates ---------------- */
-  const saveTemplate = async () => {
-    if (!tplForm.name.trim()) return toast('error', 'Template name is required.')
-    if (!tplForm.subject.trim()) return toast('error', 'Template subject is required.')
-    if (!tplForm.body.trim()) return toast('error', 'Template body is required.')
-    const fd = new FormData()
-    fd.append('name', tplForm.name.trim())
-    fd.append('subject', tplForm.subject.trim())
-    fd.append('body', tplForm.body)
-    for (const file of tplFiles) fd.append('attachments', file)
-    setTplSaving(true)
-    try {
-      await createEmailTemplateForm(fd)
-      toast('success', 'Email template created.')
-      setTplForm(EMPTY_TEMPLATE)
-      setTplFiles([])
-      const res = await listEmailTemplates().catch(() => ({ templates: [] }))
-      setTemplates(Array.isArray(res?.templates) ? res.templates : [])
-    } catch (e) {
-      toast('error', e?.message || 'Could not create the template.')
-    } finally { setTplSaving(false) }
-  }
-  const removeTemplate = async (tpl) => {
-    if (!window.confirm(`Delete template "${tpl.name}"?`)) return
-    try {
-      await deleteEmailTemplate(tpl.id)
-      toast('success', 'Template deleted.')
-      setTemplates((prev) => prev.filter((t) => t.id !== tpl.id))
-    } catch (e) { toast('error', e?.message || 'Could not delete the template.') }
   }
 
   if (access && !access.can_manage) {
@@ -349,9 +353,6 @@ export default function SocialAccess() {
         </button>
         <button type="button" role="tab" aria-selected={tab === 'email'} className={`sacc-tab${tab === 'email' ? ' is-active' : ''}`} onClick={() => setTab('email')}>
           <Mail size={15} /> Email Senders <span className="sacc-count">{emailCount}</span>
-        </button>
-        <button type="button" role="tab" aria-selected={tab === 'templates'} className={`sacc-tab${tab === 'templates' ? ' is-active' : ''}`} onClick={() => setTab('templates')}>
-          <FileText size={15} /> Email Templates <span className="sacc-count">{templates.length}</span>
         </button>
       </div>
 
@@ -410,42 +411,29 @@ export default function SocialAccess() {
             <div className="sacc-empty">No WhatsApp accounts yet. Add the first one above, then assign it to team members.</div>
           )}
 
-          <div className="sacc-cards">
+          <div className="sacc-list">
             {accounts.whatsapp.map((acc) => {
               const key = `whatsapp:${acc.id}`
               const busy = savingId === key
               return (
-                <article key={acc.id} className="sacc-card">
-                  <div className="sacc-card-top">
-                    <div>
+                <article key={acc.id} className="sacc-row">
+                  <div className="sacc-row-main">
+                    <div className="sacc-row-title">
                       <h3>{acc.name || 'WhatsApp account'}</h3>
-                      <div className="sacc-meta">
-                        <span className={`sacc-pill${acc.is_active ? ' is-on' : ' is-off'}`}>{acc.is_active ? 'Active' : 'Inactive'}</span>
-                        {acc.is_default && <span className="sacc-pill is-default">Default</span>}
-                        <span>Project: {acc.project || '—'}</span>
-                        <span>Phone ID: {acc.phone_number_id || '—'}</span>
-                      </div>
+                      <span className={`sacc-pill${acc.is_active ? ' is-on' : ' is-off'}`}>{acc.is_active ? 'Active' : 'Inactive'}</span>
+                      {acc.is_default && <span className="sacc-pill is-default">Default</span>}
                     </div>
-                    <div className="sacc-card-actions">
-                      <button type="button" className="sacc-icon-btn" title="Edit" aria-label={`Edit ${acc.name}`} onClick={() => openEditWa(acc)}><Pencil size={15} /></button>
-                      <button type="button" className="sacc-icon-btn is-danger" title="Delete" aria-label={`Delete ${acc.name}`} onClick={() => removeWa(acc)}><Trash2 size={15} /></button>
+                    <div className="sacc-meta">
+                      <span>Project: {acc.project || '?'}</span>
+                      <span>Phone ID: {acc.phone_number_id || '?'}</span>
                     </div>
                   </div>
-                  <MemberPicker
-                    team={team}
-                    selected={draftFor('whatsapp', acc.id)}
-                    onChange={(ids) => setDraft('whatsapp', acc.id, ids)}
-                    disabled={busy}
-                  />
-                  <div className="sacc-card-foot">
-                    <span className="sacc-foot-note">
-                      {draftFor('whatsapp', acc.id).length
-                        ? `Visible to ${draftFor('whatsapp', acc.id).length} member${draftFor('whatsapp', acc.id).length > 1 ? 's' : ''} + head`
-                        : 'Head only — not assigned to anyone yet'}
-                    </span>
-                    <button type="button" className="sacc-btn is-primary" onClick={() => saveMembers('whatsapp', acc.id)} disabled={busy}>
-                      <Save size={14} /> {busy ? 'Saving…' : 'Save assignment'}
-                    </button>
+                  <div className="sacc-row-assign">
+                    <MemberPicker
+                      team={team}
+                      selected={draftFor('whatsapp', acc.id)}
+                      onChange={(ids) => saveMembers('whatsapp', acc.id, ids)}
+                    />
                   </div>
                 </article>
               )
@@ -475,8 +463,8 @@ export default function SocialAccess() {
                 <label className="sacc-field"><span>Email address *</span>
                   <input type="email" value={senderForm.email} onChange={(e) => setSenderForm((f) => ({ ...f, email: e.target.value }))} placeholder="name@gmail.com" />
                 </label>
-                <label className="sacc-field"><span>App password {senderEditing ? '(leave blank to keep)' : '*'}</span>
-                  <input type="password" value={senderForm.app_password} onChange={(e) => setSenderForm((f) => ({ ...f, app_password: e.target.value }))} autoComplete="off" />
+                <label className="sacc-field"><span>App password {senderEditing ? '(current shown)' : '*'}</span>
+                  <input type={senderEditing ? 'text' : 'password'} value={senderForm.app_password} onChange={(e) => setSenderForm((f) => ({ ...f, app_password: e.target.value }))} autoComplete="off" />
                 </label>
                 <label className="sacc-field"><span>SMTP host</span>
                   <input value={senderForm.smtp_host} onChange={(e) => setSenderForm((f) => ({ ...f, smtp_host: e.target.value }))} placeholder="smtp.gmail.com" />
@@ -499,42 +487,27 @@ export default function SocialAccess() {
             <div className="sacc-empty">No email senders yet. Add one above, then assign it to team members.</div>
           )}
 
-          <div className="sacc-cards">
+          <div className="sacc-list">
             {accounts.emails.map((sender) => {
               const key = `email:${sender.id}`
               const busy = savingId === key
               return (
-                <article key={sender.id} className="sacc-card">
-                  <div className="sacc-card-top">
-                    <div>
+                <article key={sender.id} className="sacc-row">
+                  <div className="sacc-row-main">
+                    <div className="sacc-row-title">
                       <h3>{sender.email}</h3>
-                      <div className="sacc-meta">
-                        <span className={`sacc-pill${sender.is_active ? ' is-on' : ' is-off'}`}>{sender.is_active ? 'Active' : 'Inactive'}</span>
-                        {sender.display_name && <span>{sender.display_name}</span>}
-                        <span>{sender.smtp_host}:{sender.smtp_port}</span>
-                      </div>
+                      <span className={`sacc-pill${sender.is_active ? ' is-on' : ' is-off'}`}>{sender.is_active ? 'Active' : 'Inactive'}</span>
                     </div>
-                    <div className="sacc-card-actions">
-                      <button type="button" className="sacc-btn is-soft is-tiny" onClick={() => testSender(sender)}>Test</button>
-                      <button type="button" className="sacc-icon-btn" title="Edit" aria-label={`Edit ${sender.email}`} onClick={() => openEditSender(sender)}><Pencil size={15} /></button>
-                      <button type="button" className="sacc-icon-btn is-danger" title="Delete" aria-label={`Delete ${sender.email}`} onClick={() => removeSender(sender)}><Trash2 size={15} /></button>
+                    <div className="sacc-meta">
+                      {sender.display_name && <span>{sender.display_name}</span>}
                     </div>
                   </div>
-                  <MemberPicker
-                    team={team}
-                    selected={draftFor('email', sender.id)}
-                    onChange={(ids) => setDraft('email', sender.id, ids)}
-                    disabled={busy}
-                  />
-                  <div className="sacc-card-foot">
-                    <span className="sacc-foot-note">
-                      {draftFor('email', sender.id).length
-                        ? `Visible to ${draftFor('email', sender.id).length} member${draftFor('email', sender.id).length > 1 ? 's' : ''} + head`
-                        : 'Head only — not assigned to anyone yet'}
-                    </span>
-                    <button type="button" className="sacc-btn is-primary" onClick={() => saveMembers('email', sender.id)} disabled={busy}>
-                      <Save size={14} /> {busy ? 'Saving…' : 'Save assignment'}
-                    </button>
+                  <div className="sacc-row-assign">
+                    <MemberPicker
+                      team={team}
+                      selected={draftFor('email', sender.id)}
+                      onChange={(ids) => saveMembers('email', sender.id, ids)}
+                    />
                   </div>
                 </article>
               )
@@ -543,59 +516,6 @@ export default function SocialAccess() {
         </section>
       )}
 
-      {/* ---------------- Email templates ---------------- */}
-      {tab === 'templates' && (
-        <section className="sacc-section">
-          <div className="sacc-section-bar">
-            <div className="sacc-section-title"><FileText size={16} /> Shared templates the team can use when sending from their assigned email.</div>
-          </div>
-
-          <div className="sacc-form-card">
-            <div className="sacc-form-head"><strong>Make an Email Template</strong></div>
-            <div className="sacc-grid is-single">
-              <label className="sacc-field"><span>Template name *</span>
-                <input value={tplForm.name} onChange={(e) => setTplForm((f) => ({ ...f, name: e.target.value }))} placeholder="e.g. Diwali Donor Appeal" />
-              </label>
-              <label className="sacc-field"><span>Subject *</span>
-                <input value={tplForm.subject} onChange={(e) => setTplForm((f) => ({ ...f, subject: e.target.value }))} placeholder="e.g. Celebrate Diwali with Being Sevak" />
-              </label>
-              <label className="sacc-field"><span>Body *</span>
-                <textarea rows={6} value={tplForm.body} onChange={(e) => setTplForm((f) => ({ ...f, body: e.target.value }))} placeholder="Write the email body…" />
-              </label>
-              <label className="sacc-field"><span>Attachments (optional)</span>
-                <input type="file" multiple onChange={(e) => setTplFiles(Array.from(e.target.files || []))} />
-              </label>
-            </div>
-            <div className="sacc-form-actions">
-              <button type="button" className="sacc-btn is-soft" onClick={() => { setTplForm(EMPTY_TEMPLATE); setTplFiles([]) }}>Clear</button>
-              <button type="button" className="sacc-btn is-primary" onClick={saveTemplate} disabled={tplSaving}>
-                <Save size={14} /> {tplSaving ? 'Saving…' : 'Create template'}
-              </button>
-            </div>
-          </div>
-
-          <div className="sacc-cards">
-            {templates.map((tpl) => (
-              <article key={tpl.id} className="sacc-card">
-                <div className="sacc-card-top">
-                  <div>
-                    <h3>{tpl.name}</h3>
-                    <div className="sacc-meta">
-                      <span>{tpl.subject || 'No subject'}</span>
-                      {tpl.created_by && <span>by {tpl.created_by}</span>}
-                      {Number(tpl.attachment_count) > 0 && <span>{tpl.attachment_count} attachment(s)</span>}
-                    </div>
-                  </div>
-                  <div className="sacc-card-actions">
-                    <button type="button" className="sacc-icon-btn is-danger" title="Delete template" aria-label={`Delete ${tpl.name}`} onClick={() => removeTemplate(tpl)}><Trash2 size={15} /></button>
-                  </div>
-                </div>
-              </article>
-            ))}
-            {!templates.length && <div className="sacc-empty">No email templates yet. Create one above.</div>}
-          </div>
-        </section>
-      )}
     </div>
   )
 }

@@ -13,6 +13,10 @@ const apiGet = (p) => api(p, { _prefix: 'ucs' })
 const apiPost = (p, b, timeout) => api(p, { method: 'POST', body: JSON.stringify(b ?? {}), _prefix: 'ucs', timeout })
 const apiForm = (p, method, form) => api(p, { method, body: form, _prefix: 'ucs', timeout: 300000 })
 const apiDelete = (p) => api(p, { method: 'DELETE', _prefix: 'ucs' })
+const apiGetBlob = async (p) => {
+  const res = await api(p, { _prefix: 'ucs', raw: true })
+  return res.blob()
+}
 
 const EMAIL_MAIN_TABS = [
   { id: 'email', label: 'Bulk Email', icon: 'mail' },
@@ -81,6 +85,7 @@ function Icon({ name, size = 17 }) {
     case 'edit': return <svg {...c}><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>
     case 'inbox': return <svg {...c}><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.5 5h13L22 12v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-6z"/></svg>
     case 'refresh': return <svg {...c}><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.5 9a9 9 0 0 1 14.9-3.4L23 10"/><path d="M20.5 15a9 9 0 0 1-14.9 3.4L1 14"/></svg>
+    case 'download': return <svg {...c}><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
     case 'save': return <svg {...c}><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
     case 'folder': return <svg {...c}><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
     case 'chat': return <svg {...c}><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
@@ -381,6 +386,11 @@ function BulkEmailComposer({ prefill }) {
     setShowSenderForm(false)
   }
 
+  const closeSenderFormToList = () => {
+    resetSenderForm()
+    if (senders.length > 0) setShowSenderList(true)
+  }
+
   const sendersForCompany = useMemo(
     () => (selectedCompanyId ? senders.filter((s) => String(s.company_id || '') === String(selectedCompanyId)) : senders),
     [senders, selectedCompanyId],
@@ -421,12 +431,12 @@ function BulkEmailComposer({ prefill }) {
       company_id: sender.company_id || '',
       display_name: sender.display_name || '',
       email: sender.email || '',
-      app_password: '',
+      app_password: sender.app_password || '',
       provider: senderProviderFromHost(sender.smtp_host),
       smtp_host: sender.smtp_host || 'smtp.gmail.com',
       smtp_port: sender.smtp_port || 465,
     })
-    setShowSenderPassword(false)
+    setShowSenderPassword(true)
     setSenderError('')
     setSenderNotice('')
     setShowSenderForm(true)
@@ -455,7 +465,10 @@ function BulkEmailComposer({ prefill }) {
         smtp_host: host,
         smtp_port: port,
       }
-      if (password.trim()) payload.app_password = password
+      const originalPassword = isEdit
+        ? (senders.find((s) => String(s.id) === String(editingSenderId))?.app_password || '')
+        : ''
+      if (password.trim() && password.trim() !== originalPassword.trim()) payload.app_password = password
       const saved = isEdit
         ? await api('/accounts/bulk-email/senders/' + editingSenderId, { method: 'PUT', body: JSON.stringify(payload), _prefix: 'ucs', timeout: 120000 })
         : await apiPost('/accounts/bulk-email/senders', payload, 120000)
@@ -463,6 +476,7 @@ function BulkEmailComposer({ prefill }) {
       if (saved?.company_id) setSelectedCompanyId(String(saved.company_id))
       await loadSenders(saved?.id)
       if (saved?.id) setSenderId(String(saved.id))
+      setShowSenderList(true)
       toast('success', isEdit ? 'Sender updated.' : 'Sender added.')
     } catch (e) {
       setSenderError(e?.message || `Could not ${isEdit ? 'update' : 'add'} the sender.`)
@@ -738,9 +752,17 @@ function BulkEmailComposer({ prefill }) {
                   {showSenderForm ? 'Close' : '+ Add sender'}
                 </button>
               )}
-              {canManageEmail && sendersForCompany.length > 0 && (
-                <button type="button" className="bulk-link-btn" onClick={() => setShowSenderList((v) => !v)}>
-                  {showSenderList ? 'Hide list' : `Manage (${sendersForCompany.length})`}
+              {canManageEmail && senders.length > 0 && (
+                <button
+                  type="button"
+                  className="bulk-link-btn"
+                  onClick={() => {
+                    if (showSenderList) { setShowSenderList(false); return }
+                    resetSenderForm()
+                    setShowSenderList(true)
+                  }}
+                >
+                  {showSenderList ? 'Hide list' : `Manage (${senders.length})`}
                 </button>
               )}
             </div>
@@ -753,18 +775,35 @@ function BulkEmailComposer({ prefill }) {
           {senderError && <div className="bulk-inline-error">{senderError}</div>}
           {senderNotice && <div className="bulk-sender-notice">{senderNotice}</div>}
 
-          {showSenderList && sendersForCompany.length > 0 && (
-            <div className="bulk-sender-list">
+          {showSenderList && senders.length > 0 && (
+            <div className="bulk-mail-modal-overlay" onClick={() => setShowSenderList(false)}>
+              <div
+                className="bulk-mail-modal"
+                style={{ width: 'min(720px, 94vw)' }}
+                role="dialog"
+                aria-modal="true"
+                aria-label="Manage email senders"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="bulk-mail-modal-head">
+                  <div>
+                    <h3>Manage email senders</h3>
+                    <p style={{ margin: '1px 0 0', fontSize: 11, color: 'var(--bk-ink-soft)' }}>{senders.length} sender{senders.length === 1 ? '' : 's'} configured across all companies</p>
+                  </div>
+                  <button type="button" className="bulk-btn-soft" onClick={() => setShowSenderList(false)}>Close</button>
+                </div>
+                <div className="bulk-mail-modal-body">
+                  <div className="bulk-sender-list" style={{ marginTop: 0 }}>
               {!canManageEmail && (
                 <div className="bulk-sender-hint">Your assigned email accounts. Only the Digital Head can change them.</div>
               )}
-              {sendersForCompany.map((sender) => {
+              {senders.map((sender) => {
                 const test = senderTest?.id === sender.id ? senderTest : null
                 return (
                   <div key={sender.id} className="bulk-sender-row">
                     <div className="bulk-sender-row-text">
                       <strong>{sender.email}</strong>
-                      <span>{companyName(sender.company_id) ? `${companyName(sender.company_id)} · ` : ''}{sender.display_name || 'No display name'} · {sender.smtp_host || 'smtp.gmail.com'}:{sender.smtp_port || 465} · Password ••••••••</span>
+                      <span>Company: {companyName(sender.company_id) || 'No company'}</span>
                     </div>
                     {canManageEmail && (
                       <div className="bulk-sender-row-actions">
@@ -779,16 +818,37 @@ function BulkEmailComposer({ prefill }) {
                   </div>
                 )
               })}
+                  </div>
+                </div>
+              </div>
             </div>
           )}
 
           {canManageEmail && showSenderForm && (
-            <div className="bulk-sender-panel">
-              {editingSenderId && (
-                <div className="bulk-sender-hint">Editing {senderForm.email}. Leave the password blank to keep the current one.</div>
-              )}
-              <label className="bulk-field">
-                <span>COMPANY / NGO</span>
+            <div className="bulk-mail-modal-overlay" onClick={() => closeSenderFormToList()}>
+              <div
+                className="bulk-mail-modal"
+                style={{ width: 'min(720px, 94vw)' }}
+                role="dialog"
+                aria-modal="true"
+                aria-label={editingSenderId ? 'Edit email sender' : 'Add email sender'}
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="bulk-mail-modal-head">
+                  <div>
+                    <h3>{editingSenderId ? 'Edit email sender' : 'Add email sender'}</h3>
+                    <p style={{ margin: '1px 0 0', fontSize: 11, color: 'var(--bk-ink-soft)' }}>
+                      {editingSenderId
+                        ? `Editing ${senderForm.email}. Current password is shown below; edit it to change it.`
+                        : 'Add a sender email account for bulk campaigns.'}
+                    </p>
+                  </div>
+                  <button type="button" className="bulk-btn-soft" onClick={closeSenderFormToList}>Close</button>
+                </div>
+                <div className="bulk-mail-modal-body">
+                  <div className="bulk-sender-panel" style={{ marginTop: 0, padding: 0, border: 'none', background: 'transparent' }}>
+                <label className="bulk-field">
+                  <span>COMPANY / NGO</span>
                 <select
                   className="bulk-input bulk-select"
                   value={senderForm.company_id}
@@ -865,7 +925,10 @@ function BulkEmailComposer({ prefill }) {
               <div className="bulk-sender-hint">{senderProviderPreset(senderForm.provider).hint}</div>
               <div className="bulk-sender-form-foot">
                 <button type="button" className="bulk-btn-primary" onClick={saveSender} disabled={senderSaving}>{senderSaving ? 'Saving…' : editingSenderId ? 'Update sender' : 'Save sender'}</button>
-                <button type="button" className="bulk-btn-soft" onClick={resetSenderForm}>Cancel</button>
+                <button type="button" className="bulk-btn-soft" onClick={closeSenderFormToList}>Cancel</button>
+              </div>
+                  </div>
+                </div>
               </div>
             </div>
           )}
@@ -1313,11 +1376,7 @@ function EmailTemplatesPanel({ onUse, onOpenBuilder, refreshKey, canManage = fal
   const myNames = [me.name, me.email, me.login_id]
     .map((value) => String(value ?? '').trim().toLowerCase())
     .filter(Boolean)
-  const canEditTemplate = (template) => {
-    if (canManage) return true
-    const createdBy = String(template?.created_by ?? '').trim().toLowerCase()
-    return Boolean(createdBy && myNames.includes(createdBy))
-  }
+  const canEditTemplate = () => true
   const [templates, setTemplates] = useState([])
   const [companies, setCompanies] = useState([])
   const [ngos, setNgos] = useState([])
@@ -1530,11 +1589,7 @@ function EmailTemplateLibrary({ refreshKey, activeId, canManage, onEdit, onNew, 
   const myNames = [me.name, me.email, me.login_id]
     .map((value) => String(value ?? '').trim().toLowerCase())
     .filter(Boolean)
-  const canEditTemplate = (template) => {
-    if (canManage) return true
-    const createdBy = String(template?.created_by ?? '').trim().toLowerCase()
-    return Boolean(createdBy && myNames.includes(createdBy))
-  }
+  const canEditTemplate = () => true
   const [templates, setTemplates] = useState([])
   const [companies, setCompanies] = useState([])
   const [ngos, setNgos] = useState([])
@@ -1630,34 +1685,45 @@ function EmailTemplateLibrary({ refreshKey, activeId, canManage, onEdit, onNew, 
       ) : visibleTemplates.length === 0 ? (
         <div className="bulk-tpl-library-empty">{templates.length === 0 ? 'No templates yet. Create your first one in the builder below.' : 'No templates match this filter.'}</div>
       ) : (
-        <div className="bulk-tpl-library-grid">
-          {visibleTemplates.map((t) => {
-            const active = activeId && String(t.id) === String(activeId)
-            const editable = canEditTemplate(t)
-            return (
-              <article key={t.id} className={`bulk-tpl-item${active ? ' is-active' : ''}`}>
-                <div className="bulk-tpl-item-top">
-                  <span className="bulk-tpl-item-ico"><Icon name="template" size={16} /></span>
-                  <div className="bulk-tpl-item-copy">
-                    <strong title={t.name}>{t.name}</strong>
-                    <span title={t.subject || ''}>{t.subject || 'No subject'}</span>
-                  </div>
-                  <span className={`bulk-soft-pill${t.has_design ? ' is-primary' : ''}`}>{t.has_design ? 'Builder' : 'Simple'}</span>
-                </div>
-                <div className="bulk-tpl-item-meta">
-                  <span>{entityName(t.company_id) || 'No company / NGO'}</span>
-                  <span>Updated {fmtTemplateDate(t.updated_at)}</span>
-                </div>
-                <div className="bulk-tpl-item-actions">
-                  <button type="button" className="bulk-mini-btn is-primary" onClick={() => onEdit(t.id)}>Edit</button>
-                  <button type="button" className="bulk-mini-btn" onClick={() => use(t)}>Use</button>
-                  {editable && (
-                    <button type="button" className="bulk-mini-btn is-danger" onClick={() => remove(t)}>Delete</button>
-                  )}
-                </div>
-              </article>
-            )
-          })}
+        <div className="bulk-table-scroll">
+          <table className="bulk-clean-table bulk-tpl-table">
+            <thead>
+              <tr>
+                <th>Template</th>
+                <th>Company / NGO</th>
+                <th className="right">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {visibleTemplates.map((t) => {
+                const active = activeId && String(t.id) === String(activeId)
+                const editable = canEditTemplate(t)
+                return (
+                  <tr key={t.id} className={active ? 'is-active' : ''}>
+                    <td>
+                      <div className="bulk-tpl-namecell">
+                        <span className="bulk-tpl-item-ico"><Icon name="template" size={16} /></span>
+                        <div>
+                          <strong title={t.name}>{t.name}</strong>
+                          <span title={t.subject || ''}>{t.subject || 'No subject'}</span>
+                        </div>
+                      </div>
+                    </td>
+                    <td className="bulk-ct-soft">{entityName(t.company_id) || 'No company / NGO'}</td>
+                    <td className="right">
+                      <div className="bulk-template-actions">
+                        <button type="button" className="bulk-mini-btn is-primary" onClick={() => onEdit(t.id)}>Edit</button>
+                        <button type="button" className="bulk-mini-btn" onClick={() => use(t)}>Use</button>
+                        {editable && (
+                          <button type="button" className="bulk-mini-btn is-danger" onClick={() => remove(t)}>Delete</button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
         </div>
       )}
     </section>
@@ -1698,6 +1764,7 @@ function EmailMailboxPanel() {
   const [selectedIds, setSelectedIds] = useState(new Set())
   const [detail, setDetail] = useState(null)
   const [detailLoading, setDetailLoading] = useState(false)
+  const [downloadingAttachment, setDownloadingAttachment] = useState(-1)
   const [composeOpen, setComposeOpen] = useState(false)
   const [compose, setCompose] = useState({ to: '', subject: '', text: '' })
   const [composeSending, setComposeSending] = useState(false)
@@ -1790,6 +1857,27 @@ function EmailMailboxPanel() {
     finally { setDetailLoading(false) }
   }
 
+  const downloadMailAttachment = async (attachment, index, messageId = detail?.id) => {
+    if (!messageId || downloadingAttachment !== -1) return
+    setDownloadingAttachment(index)
+    setError('')
+    try {
+      const blob = await apiGetBlob(`/accounts/bulk-email/mailbox/messages/${messageId}/attachments/${index}`)
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = attachment?.filename || `attachment-${index + 1}`
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+      setTimeout(() => URL.revokeObjectURL(url), 4000)
+    } catch (e) {
+      setError(e?.message || 'Could not download this attachment.')
+    } finally {
+      setDownloadingAttachment(-1)
+    }
+  }
+
   const sendCompose = async () => {
     if (!mailbox) { setComposeError('Select a mailbox first.'); return }
     if (!compose.to.trim()) { setComposeError('To address is required.'); return }
@@ -1878,7 +1966,23 @@ function EmailMailboxPanel() {
                   <div className="bulk-mail-detail-body">{detail.body_text || detail.text || detail.body || detail.snippet || 'No message content.'}</div>
                   {Array.isArray(detail.attachments) && detail.attachments.length > 0 && (
                     <div className="bulk-mail-attachments">
-                      {detail.attachments.map((a, i) => <span key={i} className="bulk-mail-chip">{a.filename || `Attachment ${i + 1}`}</span>)}
+                      {detail.attachments.map((a, i) => {
+                        const idx = Number.isInteger(a?.index) ? a.index : i
+                        const busy = downloadingAttachment === idx
+                        return (
+                          <button
+                            key={idx}
+                            type="button"
+                            className="bulk-mail-chip is-download"
+                            onClick={() => downloadMailAttachment(a, idx, detail.id)}
+                            disabled={downloadingAttachment !== -1}
+                            title={`Download ${a?.filename || `attachment ${idx + 1}`}`}
+                          >
+                            {busy ? <span className="bulk-chip-spin" aria-hidden="true" /> : <Icon name="download" size={12} />}
+                            <span>{a?.filename || `Attachment ${idx + 1}`}</span>
+                          </button>
+                        )
+                      })}
                     </div>
                   )}
                 </>
@@ -1925,7 +2029,23 @@ function EmailMailboxPanel() {
                       </div>
                       {files.length > 0 && (
                         <div className="bulk-mail-attachments">
-                          {files.slice(0, 3).map((file, i) => <span key={i} className="bulk-mail-chip">{file.filename || `Attachment ${i + 1}`}</span>)}
+                          {files.slice(0, 3).map((file, i) => {
+                            const idx = Number.isInteger(file?.index) ? file.index : i
+                            const busy = downloadingAttachment === idx
+                            return (
+                              <button
+                                key={idx}
+                                type="button"
+                                className="bulk-mail-chip is-download"
+                                title={`Download ${file?.filename || `attachment ${idx + 1}`}`}
+                                disabled={downloadingAttachment !== -1}
+                                onClick={(e) => { e.stopPropagation(); downloadMailAttachment(file, idx, row.id) }}
+                              >
+                                {busy ? <span className="bulk-chip-spin" aria-hidden="true" /> : <Icon name="download" size={12} />}
+                                <span>{file.filename || `Attachment ${idx + 1}`}</span>
+                              </button>
+                            )
+                          })}
                         </div>
                       )}
                     </div>

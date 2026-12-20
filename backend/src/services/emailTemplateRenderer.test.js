@@ -53,6 +53,18 @@ test('escapes user text and blocks unsafe urls', () => {
   assert.doesNotMatch(html, /javascript:/);
 });
 
+test('renders two side-by-side buttons when a button URL is a plain email', () => {
+  const { html } = renderEmailTemplate({
+    blocks: [
+      { type: 'button', label: 'Visit Us', url: 'https://example.com', sideBySide: true },
+      { type: 'button', label: 'Email Us', url: 'hello@example.com' },
+    ],
+  });
+  assert.match(html, /Visit Us/);
+  assert.match(html, /Email Us/);
+  assert.match(html, /href="mailto:hello@example\.com"/);
+});
+
 test('personalizes name and email with html escaping', () => {
   const value = 'Hi {{Name}} ({{Email}})';
   assert.equal(applyPersonalization(value, { name: 'Aarav', email: 'aarav@example.com' }), 'Hi Aarav (aarav@example.com)');

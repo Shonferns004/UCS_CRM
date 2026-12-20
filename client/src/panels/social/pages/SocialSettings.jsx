@@ -45,9 +45,22 @@ const WA_PROJECT_OPTIONS = [
 ]
 const EMPTY_WA_ACCOUNT = {
   name: '', project: 'bsct', phone_number_id: '', access_token: '', waba_id: '',
-  template_name: '', is_active: true, is_default: false,
+  template_name: '', is_active: true, is_default: false, wallet_balance: '',
 }
 const AVATAR_TONES = ['is-sage', 'is-blue', 'is-amber', 'is-green', 'is-purple']
+function formatMessagingLimit(tier) {
+  if (!tier) return '—'
+  const key = String(tier).toUpperCase()
+  const map = {
+    TIER_50: '50 / 24h',
+    TIER_250: '250 / 24h',
+    TIER_1K: '1,000 / 24h',
+    TIER_10K: '10,000 / 24h',
+    TIER_100K: '100,000 / 24h',
+    TIER_1M: 'Unlimited',
+  }
+  return map[key] || key.replace(/^TIER_/, '').replace(/_/g, ' ')
+}
 
 function SocialWaAccounts() {
   const navigate = useNavigate()
@@ -55,7 +68,7 @@ function SocialWaAccounts() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [search, setSearch] = useState('')
-  const [quality, setQuality] = useState({})
+  const [healthMap, setHealthMap] = useState({})
   const [revealed, setRevealed] = useState({})
   const [copied, setCopied] = useState('')
   const [formOpen, setFormOpen] = useState(false)
@@ -89,12 +102,12 @@ function SocialWaAccounts() {
       const entries = await Promise.all(accounts.map(async (acc) => {
         try {
           const h = await apiGet(`/whatsapp/accounts/${acc.id}/health`)
-          return [acc.id, h?.quality || h?.quality_rating || acc.quality || acc.quality_rating || 'N/A']
+          return [acc.id, h || null]
         } catch {
-          return [acc.id, acc.quality || acc.quality_rating || 'N/A']
+          return [acc.id, acc.quality_rating ? { quality: acc.quality_rating } : null]
         }
       }))
-      if (!cancelled) setQuality(Object.fromEntries(entries))
+      if (!cancelled) setHealthMap(Object.fromEntries(entries))
     })()
     return () => { cancelled = true }
   }, [accounts])
@@ -146,6 +159,7 @@ function SocialWaAccounts() {
       name: acc.name || '', project: acc.project || '', phone_number_id: acc.phone_number_id || '',
       access_token: '', waba_id: acc.waba_id || '', template_name: acc.template_name || '',
       is_active: acc.is_active !== false, is_default: acc.is_default === true,
+      wallet_balance: acc.wallet_balance === null || acc.wallet_balance === undefined ? '' : String(acc.wallet_balance),
     })
     setCustomProject('')
     setEditing(acc); setShowToken(false); setFormError(''); setFormOpen(true)
@@ -168,6 +182,11 @@ function SocialWaAccounts() {
     if (!form.phone_number_id.trim()) { setFormError('Phone Number ID is required.'); return }
     if (!form.waba_id.trim()) { setFormError('WABA ID is required.'); return }
     if (!editing && !form.access_token.trim()) { setFormError('Access Token is required.'); return }
+    const balanceRaw = String(form.wallet_balance ?? '').trim()
+    const balanceNumber = balanceRaw === '' ? null : Number(balanceRaw)
+    if (balanceNumber !== null && (!Number.isFinite(balanceNumber) || balanceNumber < 0)) {
+      setFormError('Balance left must be 0 or more.'); return
+    }
     setSaving(true); setFormError('')
     try {
       const payload = {
@@ -178,6 +197,7 @@ function SocialWaAccounts() {
         template_name: form.template_name || null,
         is_active: form.is_active,
         is_default: form.is_default,
+        wallet_balance: balanceNumber,
       }
       if (form.access_token.trim()) payload.access_token = form.access_token.trim()
       if (editing) await apiSend(`/whatsapp/accounts/${editing.id}`, 'PUT', payload)
@@ -314,8 +334,15 @@ function SocialWaAccounts() {
       ) : (
         <section className="sset-wa-grid" aria-label="Connected WhatsApp Accounts">
           {filtered.map((acc, index) => {
-            const q = quality[acc.id] || acc.quality_rating || 'N/A'
+            const health = healthMap[acc.id] || {}
+            const q = health.quality || health.qualityRating || acc.quality_rating || 'N/A'
             const qTone = q === 'GREEN' ? 'is-green' : q === 'YELLOW' ? 'is-amber' : q === 'RED' ? 'is-red' : 'is-muted'
+            const balance = acc.wallet_balance
+            const hasBalance = balance !== null && balance !== undefined && balance !== ''
+            const balanceNumber = hasBalance ? Number(balance) : null
+            const balanceLabel = hasBalance && Number.isFinite(balanceNumber)
+              ? `₹${balanceNumber.toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`
+              : 'Not set'
             const phone = acc.phone_number_id || ''
             const waba = acc.waba_id || ''
             const token = acc.access_token || ''
@@ -333,7 +360,7 @@ function SocialWaAccounts() {
                         {acc.is_default && <span className="sset-wa-default">Default</span>}
                         <span>·</span>
                         <span className={`sset-wa-quality ${qTone}`}>
-                          <i />{q === 'N/A' ? 'Quality not available' : `Quality ${q}`}
+                          <i />{q === 'N/A' ? 'Quality unavailable' : `Quality: ${q}`}
                         </span>
                       </div>
                     </div>
@@ -344,6 +371,27 @@ function SocialWaAccounts() {
                 </div>
 
                 <div className="sset-wa-fields">
+                  <div className="sset-wa-metrics">
+                    <div className="sset-wa-metric" title="Meta does not expose prepaid funds via API — enter it here">
+                      <span className="sset-wa-label">Balance left</span>
+                      <strong className={`sset-wa-balance${hasBalance && balanceNumber <= 100 ? ' is-low' : ''}`}>
+                        {balanceLabel}
+                      </strong>
+                      <button type="button" className="sset-link-btn sset-wa-balance-edit" onClick={() => openEdit(acc)}>
+                        {hasBalance ? 'Update balance' : 'Set balance'}
+                      </button>
+                    </div>
+                    <div className="sset-wa-metric">
+                      <span className="sset-wa-label">Quality</span>
+                      <strong className={`sset-wa-metric-quality ${qTone}`}>
+                        {q === 'N/A' ? 'Unavailable' : q}
+                      </strong>
+                    </div>
+                    <div className="sset-wa-metric">
+                      <span className="sset-wa-label">Messaging limit</span>
+                      <strong>{formatMessagingLimit(health.messagingLimit)}</strong>
+                    </div>
+                  </div>
                   <div className="sset-wa-ids">
                     <div className="sset-wa-id-item">
                       <span className="sset-wa-label">Phone number ID</span>
@@ -441,6 +489,10 @@ function SocialWaAccounts() {
                 <label className="sset-field">
                   <span>WABA ID *</span>
                   <input className="sset-input" value={form.waba_id} onChange={(e) => setForm((f) => ({ ...f, waba_id: e.target.value }))} placeholder="WhatsApp Business Account ID" />
+                </label>
+                <label className="sset-field">
+                  <span>BALANCE LEFT (₹)</span>
+                  <input className="sset-input" type="number" min="0" step="0.01" value={form.wallet_balance} onChange={(e) => setForm((f) => ({ ...f, wallet_balance: e.target.value }))} placeholder="e.g. 5000" />
                 </label>
                 <label className="sset-field sset-col-2">
                   <span>ACCESS TOKEN {editing ? '(leave blank to keep)' : '*'}</span>

@@ -168,6 +168,8 @@ const [sending, setSending] = useState(false);
 
   // Sender mailbox picker (bulk_email_senders)
   const [senders, setSenders] = useState([]);
+  const [companies, setCompanies] = useState([]);
+  const [ngos, setNgos] = useState([]);
   const [sendersLoading, setSendersLoading] = useState(true);
   const [senderId, setSenderId] = useState('');
   const [showSenderForm, setShowSenderForm] = useState(false);
@@ -209,6 +211,17 @@ const [sending, setSending] = useState(false);
   }, []);
 
   useEffect(() => { loadSenders(); }, [loadSenders]);
+
+  useEffect(() => {
+    apiGet('/social-settings/companies').then((d) => setCompanies(Array.isArray(d?.companies) ? d.companies : [])).catch(() => {});
+    apiGet('/social-settings/ngos').then((d) => setNgos(Array.isArray(d?.ngos) ? d.ngos : [])).catch(() => {});
+  }, []);
+
+  const senderCompanyName = useCallback((sender) => {
+    if (!sender?.company_id) return 'No company';
+    const match = [...companies, ...ngos].find((c) => String(c.id) === String(sender.company_id));
+    return match?.name || 'No company';
+  }, [companies, ngos]);
 
   useEffect(() => {
     if (senderId) localStorage.setItem(SENDER_STORAGE_KEY, senderId);
@@ -626,17 +639,23 @@ if (!mediaFiles.length) form.append('remove_attachments', 'true');
     setShowSenderForm(false);
   };
 
+  const closeSenderFormToList = () => {
+    resetSenderForm();
+    if (senders.length > 0) setShowSenderList(true);
+  };
+
   const startEditSender = (sender) => {
     setEditingSenderId(sender.id);
     setSenderForm({
       display_name: sender.display_name || '',
       email: sender.email || '',
-      app_password: '',
+      app_password: sender.app_password || '',
       provider: providerFromHost(sender.smtp_host),
       smtp_host: sender.smtp_host || 'smtp.gmail.com',
       smtp_port: sender.smtp_port || 465,
     });
-    setShowSenderPassword(false);
+    setShowSenderPassword(true);
+    setShowSenderList(false);
     setSenderError(null);
     setSenderNotice(null);
     setShowSenderForm(true);
@@ -669,19 +688,21 @@ if (!mediaFiles.length) form.append('remove_attachments', 'true');
         smtp_host: host,
         smtp_port: port,
       };
-      // A blank password on edit means "keep the current one".
-      if (password.trim()) payload.app_password = password;
+      // Only send the password when it was actually changed; otherwise the
+      // backend keeps the current one without re-verifying unchanged creds.
+      const originalPassword = isEdit
+        ? (senders.find((s) => String(s.id) === String(editingSenderId))?.app_password || '')
+        : '';
+      if (password.trim() && password.trim() !== originalPassword.trim()) payload.app_password = password;
 
       const saved = isEdit
         ? await apiPut(`/accounts/bulk-email/senders/${editingSenderId}`, payload)
         : await apiPost('/accounts/bulk-email/senders', payload, 120000);
 
-      setSenderForm(defaultSenderForm());
-      setEditingSenderId(null);
-      setShowSenderPassword(false);
-      setShowSenderForm(false);
+      resetSenderForm();
       await loadSenders();
       if (saved?.id) setSenderId(String(saved.id));
+      setShowSenderList(true);
       setSenderNotice(
         saved?.verified === false
           ? `Sender saved, but the login could not be verified. ${saved?.verify_message || ''}`.trim()
@@ -1040,21 +1061,27 @@ mediaFiles.forEach((m) => form.append('attachments', m.file));
                     type="button"
                     className="be-link-btn"
                     onClick={() => {
-                      if (showSenderForm) {
-                        resetSenderForm();
-                      } else {
-                        setSenderForm(defaultSenderForm());
-                        setEditingSenderId(null);
-                        setShowSenderForm(true);
-                      }
+                      setShowSenderList(false);
+                      setSenderForm(defaultSenderForm());
+                      setEditingSenderId(null);
+                      setShowSenderForm(true);
+                      setShowSenderPassword(false);
                       setSenderError(null);
                       setSenderNotice(null);
                     }}
                   >
-                    {showSenderForm ? 'Close' : '+ Add sender'}
+                    + Add sender
                   </button>
                   {senders.length > 0 && (
-                    <button type="button" className="be-link-btn" onClick={() => setShowSenderList((v) => !v)}>
+                    <button
+                      type="button"
+                      className="be-link-btn"
+                      onClick={() => {
+                        if (showSenderList) { setShowSenderList(false); return; }
+                        resetSenderForm();
+                        setShowSenderList(true);
+                      }}
+                    >
                       {showSenderList ? 'Hide list' : `Manage (${senders.length})`}
                     </button>
                   )}
@@ -1103,16 +1130,32 @@ mediaFiles.forEach((m) => form.append('attachments', m.file));
             {senderNotice && <div className="be-sender-notice">{senderNotice}</div>}
 
             {showSenderList && senders.length > 0 && (
-              <div className="be-sender-list">
+              <div
+                className="be-modal-overlay"
+                role="dialog"
+                aria-modal="true"
+                aria-label="Manage email senders"
+                onClick={(e) => { if (e.target === e.currentTarget) setShowSenderList(false) }}
+              >
+                <div className="be-modal" onClick={(e) => e.stopPropagation()}>
+                  <div className="be-modal-head">
+                    <div className="be-modal-head-text">
+                      <h3>Manage email senders</h3>
+                      <div className="be-modal-sub">{senders.length} sender{senders.length === 1 ? '' : 's'} configured</div>
+                    </div>
+                    <button type="button" className="be-modal-close" onClick={() => setShowSenderList(false)} aria-label="Close">
+                      <X size={18} strokeWidth={2} />
+                    </button>
+                  </div>
+                  <div className="be-modal-body">
+                    <div className="be-sender-list" style={{ marginTop: 0 }}>
                 {senders.map((sender) => {
                   const test = senderTest?.id === sender.id ? senderTest : null;
                   return (
                     <div key={sender.id} className="be-sender-row">
                       <div className="be-sender-row-text">
                         <strong>{sender.email}</strong>
-                        <span>
-                          {sender.display_name || 'No display name'} · {sender.smtp_host || 'smtp.gmail.com'}:{sender.smtp_port || 465} · Password ••••••••
-                        </span>
+                        <span>Company: {senderCompanyName(sender)}</span>
                       </div>
                       <div className="be-sender-row-actions">
                         <button type="button" className="be-link-btn" onClick={() => startEditSender(sender)}>
@@ -1136,16 +1179,36 @@ mediaFiles.forEach((m) => form.append('attachments', m.file));
                     </div>
                   );
                 })}
+                    </div>
+                  </div>
+                </div>
               </div>
             )}
 
             {showSenderForm && (
-              <div className="be-sender-form">
-                {editingSenderId && (
-                  <div className="be-hint" style={{ margin: '0 0 8px' }}>
-                    Editing {senderForm.email}. Leave the password blank to keep the current one.
+              <div
+                className="be-modal-overlay"
+                role="dialog"
+                aria-modal="true"
+                aria-label={editingSenderId ? 'Edit email sender' : 'Add email sender'}
+                onClick={(e) => { if (e.target === e.currentTarget) closeSenderFormToList() }}
+              >
+                <div className="be-modal" onClick={(e) => e.stopPropagation()}>
+                  <div className="be-modal-head">
+                    <div className="be-modal-head-text">
+                      <h3>{editingSenderId ? 'Edit email sender' : 'Add email sender'}</h3>
+                      <div className="be-modal-sub">
+                        {editingSenderId
+                          ? `Editing ${senderForm.email}. Current password is shown below; edit it to change it.`
+                          : 'Add a sender email account for bulk campaigns.'}
+                      </div>
+                    </div>
+                    <button type="button" className="be-modal-close" onClick={closeSenderFormToList} aria-label="Close">
+                      <X size={18} strokeWidth={2} />
+                    </button>
                   </div>
-                )}
+                  <div className="be-modal-body">
+                    <div className="be-sender-form" style={{ marginTop: 0, padding: 0, border: 'none', borderRadius: 0, background: 'transparent' }}>
                 <label className="be-field">
                   <span>Email provider</span>
                   <select
@@ -1214,7 +1277,7 @@ mediaFiles.forEach((m) => form.append('attachments', m.file));
                 </div>
                 <label className="be-field">
                   <span>
-                    {senderPreset.passwordLabel}{editingSenderId ? ' (blank = keep current)' : ''}
+                    {senderPreset.passwordLabel}{editingSenderId ? ' (current shown)' : ''}
                     <button type="button" className="be-link-btn" onClick={() => setShowSenderPassword((v) => !v)}>
                       {showSenderPassword ? 'Hide' : 'Show'}
                     </button>
@@ -1235,7 +1298,10 @@ mediaFiles.forEach((m) => form.append('attachments', m.file));
                   <button type="button" className="be-btn-small" onClick={addSender} disabled={senderSaving}>
                     {senderSaving ? 'Saving…' : editingSenderId ? 'Update sender' : 'Save sender'}
                   </button>
-                  <button type="button" className="be-link-btn" onClick={resetSenderForm}>Cancel</button>
+                  <button type="button" className="be-link-btn" onClick={closeSenderFormToList}>Cancel</button>
+                </div>
+                    </div>
+                  </div>
                 </div>
               </div>
             )}

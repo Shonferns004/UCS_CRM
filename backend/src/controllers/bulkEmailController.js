@@ -46,7 +46,6 @@ import {
 } from '../models/bulkEmailSenderModel.js';
 import {
   isValidSenderEmail,
-  maskSenderPassword,
   normalizeAppPassword,
   normalizeSenderEmail,
   normalizeSmtpHost,
@@ -93,18 +92,35 @@ function actorNames(req) {
     .filter(Boolean);
 }
 
-/**
- * Templates are shared across the team: any team member can create templates,
- * and may edit/delete the templates they created (head/admin can manage all).
- */
-async function rejectIfNotTemplateEditor(req, res, templateId) {
+async function assignedTemplateCompanyIds(req) {
+  const ids = await assignedSenderIdsFor(req.user);
+  if (!Array.isArray(ids) || !ids.length) return [];
+  const { rows } = await db._pool.query(
+    `SELECT DISTINCT company_id::text AS company_id
+       FROM bulk_email_senders
+      WHERE id = ANY($1::bigint[]) AND company_id IS NOT NULL`,
+    [ids],
+  );
+  return rows.map((row) => String(row.company_id));
+}
+
+/** Restricted members see/edit templates they created or templates assigned to their company. */
+async function templateAllowedFor(req, template) {
   const access = await resolveSocialAccess(req.user);
-  if (!access.restricted) return false;
+  if (!access.restricted) return true;
+  if (!template) return false;
+  const createdBy = String(template.created_by ?? '').trim().toLowerCase();
+  if (createdBy && actorNames(req).includes(createdBy)) return true;
+  if (!template.company_id) return false;
+  const companyIds = await assignedTemplateCompanyIds(req);
+  return companyIds.includes(String(template.company_id));
+}
+
+async function rejectIfNotTemplateEditor(req, res, templateId) {
   const template = await getBulkEmailTemplate(templateId);
   if (!template) return false; // let the handler return its normal not-found message
-  const createdBy = String(template.created_by ?? '').trim().toLowerCase();
-  if (createdBy && actorNames(req).includes(createdBy)) return false;
-  res.status(403).json({ message: 'You can only edit or delete templates you created.' });
+  if (await templateAllowedFor(req, template)) return false;
+  res.status(403).json({ message: 'You can only edit or delete your own templates or templates assigned to your company.' });
   return true;
 }
 
@@ -307,7 +323,17 @@ export async function getLog(req, res) {
 
 export async function listTemplates(req, res) {
   try {
-    const templates = await listBulkEmailTemplates();
+    const access = await resolveSocialAccess(req.user);
+    let templates = await listBulkEmailTemplates();
+    if (access.restricted) {
+      const names = actorNames(req);
+      const companyIds = await assignedTemplateCompanyIds(req);
+      templates = (templates || []).filter((t) => {
+        const createdBy = String(t.created_by ?? '').trim().toLowerCase();
+        if (createdBy && names.includes(createdBy)) return true;
+        return Boolean(t.company_id && companyIds.includes(String(t.company_id)));
+      });
+    }
     return res.json({ templates });
   } catch (error) {
     return res.status(500).json({ message: error.message });
@@ -397,6 +423,9 @@ export async function getTemplate(req, res) {
   try {
     const template = await getBulkEmailTemplate(req.params.id);
     if (!template) return res.status(404).json({ message: 'Template not found' });
+    if (!(await templateAllowedFor(req, template))) {
+      return res.status(403).json({ message: 'This template is not assigned to you.' });
+    }
     return res.json(template);
   } catch (error) {
     return res.status(500).json({ message: error.message });
@@ -690,7 +719,6 @@ export async function createSender(req, res) {
 
     return res.status(201).json({
       ...sender,
-      app_password: maskSenderPassword(sender.app_password),
       verified: verification.ok,
       verify_message: verification.message,
     });
@@ -730,7 +758,6 @@ export async function updateSender(req, res) {
 
     return res.json({
       ...sender,
-      app_password: maskSenderPassword(sender.app_password),
       verified: verification.ok,
       verify_message: verification.message,
     });
