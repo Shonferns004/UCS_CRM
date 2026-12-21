@@ -46,6 +46,7 @@ async function getJobStatus(jobId) {
 }
 
 const KEYWORD_STOP = new Set(['the', 'and', 'for', 'with', 'near', 'in', 'at', 'of', 'to']);
+const NON_SCHOOL_CATEGORY_RE = /(driving|motor\s*training|drivers?\s*licen[cs]e|(?:art|music|dance|drama|beauty|bartending|cooking|fashion|martial\s*arts?|sports?|swimming|ballet|language|computer|business)\s+(?:design\s+)?school|training\s+school|coaching|tutoring|test\s+preparation|learning\s+center|after\s+school\s+program|aviation|software|repair|store|shop|restaurant|clinic|hospital|gym|fitness|playground|complex|hostel|apartment|consultant|department|museum|station|company|theat(?:er|re)|parlour|salon|laboratory|diagnostic|dormitory|office|studio)/i;
 
 function normalizeKeywordToken(token) {
   let t = String(token || '').toLowerCase().trim();
@@ -66,6 +67,12 @@ function rowMatchesKeyword(row, businessType) {
     .map(normalizeKeywordToken)
     .filter((token) => token.length >= 3 && !KEYWORD_STOP.has(token));
   if (!tokens.length) return true;
+  if (tokens.length === 1 && tokens[0] === 'school') {
+    const category = String(
+      row?.category_label ?? row?.categoryLabel ?? row?.category ?? row?.categories ?? '',
+    );
+    if (NON_SCHOOL_CATEGORY_RE.test(category)) return false;
+  }
   const haystack = [
     row?.title,
     row?.category,
