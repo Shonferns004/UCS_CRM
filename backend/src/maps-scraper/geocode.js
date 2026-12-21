@@ -51,14 +51,25 @@ const STATION_TYPES = new Set([
 
 export function chooseGeocodeResult(data) {
   if (!Array.isArray(data)) return null;
-  return data.find((item) => {
+  const candidates = data.filter((item) => {
     const kind = String(item?.addresstype || '').toLowerCase();
     const type = String(item?.type || '').toLowerCase();
     return SETTLEMENT_TYPES.has(kind)
       || SETTLEMENT_TYPES.has(type)
       || STATION_TYPES.has(type)
       || STATION_TYPES.has(kind);
-  }) || null;
+  });
+  if (!candidates.length) return null;
+  // Prefer an urban/locality result over a same-named rural village. Example:
+  // "Jogeshwari" returns a village in Washim first, then Jogeshwari station in
+  // Mumbai. The Mumbai locality is what users mean for city searches.
+  const RURAL_TYPES = new Set(['village', 'hamlet', 'isolated_dwelling']);
+  const nonRural = candidates.find((item) => {
+    const kind = String(item?.addresstype || '').toLowerCase();
+    const type = String(item?.type || '').toLowerCase();
+    return !RURAL_TYPES.has(type) && !RURAL_TYPES.has(kind);
+  });
+  return nonRural || candidates[0] || null;
 }
 
 export function isStationGeocode(item) {
@@ -71,64 +82,85 @@ export function isStationGeocode(item) {
  * Resolve a city / place name to { lat, lon, bbox: [south, north, west, east] | null, displayName }.
  * Returns null when nothing matched a settlement-like place (roads, stations etc. are ignored).
  */
-export async function geocodeCity(city) {
-  const query = String(city || '').trim();
-  if (!query) return null;
-  const key = query.toLowerCase();
-  const hit = cache.get(key);
-  if (hit && Date.now() - hit.at < TTL_MS) return hit.value;
-
-  const url = `${NOMINATIM_URL}?q=${encodeURIComponent(query)}&format=json&limit=10&addressdetails=1`;
-  const data = await enqueue(async () => {
-    const res = await fetch(url, {
-      headers: { 'User-Agent': UA, Accept: 'application/json', 'Accept-Language': 'en' },
-      signal: AbortSignal.timeout(15000),
-    });
-    if (!res.ok) throw new Error(`Geocoding service answered HTTP ${res.status}`);
-    return res.json();
-  });
-
-  if (!Array.isArray(data) || !data.length) {
-    cache.set(key, { value: null, at: Date.now() });
-    return null;
+export async function geocodeCity(city, { state = '', district = '', country = 'India' } = {}) {
+  const rawQuery = String(city || '').trim();
+  if (!rawQuery) return null;
+  const statePart = String(state || '').trim();
+  const districtPart = String(district || '').trim();
+  const countryPart = String(country || 'India').trim();
+  const suffix = [statePart, countryPart].filter(Boolean).join(', ');
+  // Try the most specific query first, then fall back so district HQs such as
+  // "Mumbai, Mumbai Suburban" still resolve to Mumbai city when needed.
+  const queries = [];
+  if (districtPart) {
+    queries.push(`${rawQuery}, ${districtPart}${suffix ? `, ${suffix}` : ''}`);
   }
-
-  const accepted = chooseGeocodeResult(data);
-  if (!accepted) {
-    cache.set(key, { value: null, at: Date.now() });
-    return null;
+  if (statePart && districtPart) {
+    queries.push(`${rawQuery}, ${suffix}`);
+  } else if (!districtPart) {
+    queries.push(suffix ? `${rawQuery}, ${suffix}` : rawQuery);
   }
+  if (!queries.includes(rawQuery)) queries.push(rawQuery);
 
-  const coords = normaliseCoords(accepted.lat, accepted.lon);
-  if (!coords) return null;
-  let bbox = null;
-  if (Array.isArray(accepted.boundingbox) && accepted.boundingbox.length === 4) {
-    const [s, n, w, e] = accepted.boundingbox.map(Number);
-    if ([s, n, w, e].every(Number.isFinite) && n > s && e > w) bbox = [s, n, w, e];
-  }
-  if (isStationGeocode(accepted)) {
-    const latN = Number(coords.lat);
-    const lonN = Number(coords.lon);
-    const halfLat = 0.03;
-    const halfLon = 0.035;
-    const stationBox = [
-      Math.max(-90, latN - halfLat),
-      Math.min(90, latN + halfLat),
-      Math.max(-180, lonN - halfLon),
-      Math.min(180, lonN + halfLon),
-    ];
-    if (!bbox || (bbox[1] - bbox[0]) < (halfLat * 2) || (bbox[3] - bbox[2]) < (halfLon * 2)) {
-      bbox = stationBox;
+  for (const query of queries) {
+    const key = query.toLowerCase();
+    const hit = cache.get(key);
+    if (hit && Date.now() - hit.at < TTL_MS) {
+      if (hit.value) return hit.value;
+      continue;
     }
+
+    const url = `${NOMINATIM_URL}?q=${encodeURIComponent(query)}&format=json&limit=10&addressdetails=1`;
+    const data = await enqueue(async () => {
+      const res = await fetch(url, {
+        headers: { 'User-Agent': UA, Accept: 'application/json', 'Accept-Language': 'en' },
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!res.ok) throw new Error(`Geocoding service answered HTTP ${res.status}`);
+      return res.json();
+    });
+
+    if (!Array.isArray(data) || !data.length) {
+      cache.set(key, { value: null, at: Date.now() });
+      continue;
+    }
+    const accepted = chooseGeocodeResult(data);
+    if (!accepted) {
+      cache.set(key, { value: null, at: Date.now() });
+      continue;
+    }
+    const coords = normaliseCoords(accepted.lat, accepted.lon);
+    if (!coords) continue;
+    let bbox = null;
+    if (Array.isArray(accepted.boundingbox) && accepted.boundingbox.length === 4) {
+      const [s, n, w, e] = accepted.boundingbox.map(Number);
+      if ([s, n, w, e].every(Number.isFinite) && n > s && e > w) bbox = [s, n, w, e];
+    }
+    if (isStationGeocode(accepted)) {
+      const latN = Number(coords.lat);
+      const lonN = Number(coords.lon);
+      const halfLat = 0.03;
+      const halfLon = 0.035;
+      const stationBox = [
+        Math.max(-90, latN - halfLat),
+        Math.min(90, latN + halfLat),
+        Math.max(-180, lonN - halfLon),
+        Math.min(180, lonN + halfLon),
+      ];
+      if (!bbox || (bbox[1] - bbox[0]) < (halfLat * 2) || (bbox[3] - bbox[2]) < (halfLon * 2)) {
+        bbox = stationBox;
+      }
+    }
+    const value = {
+      lat: coords.lat,
+      lon: coords.lon,
+      bbox,
+      displayName: String(accepted.display_name || rawQuery).slice(0, 200),
+    };
+    cache.set(key, { value, at: Date.now() });
+    return value;
   }
-  const value = {
-    lat: coords.lat,
-    lon: coords.lon,
-    bbox,
-    displayName: String(accepted.display_name || query).slice(0, 200),
-  };
-  cache.set(key, { value, at: Date.now() });
-  return value;
+  return null;
 }
 
 /**

@@ -12,6 +12,15 @@ test('city lookup accepts railway-station fallback for suburbs like Dahisar/Gore
   assert.equal(isStationGeocode(picked), true);
 });
 
+test('city lookup prefers Mumbai station locality over a same-named rural village', () => {
+  const picked = chooseGeocodeResult([
+    { type: 'village', addresstype: 'village', display_name: 'Jogeshwari, Risod, Washim, Maharashtra, India' },
+    { type: 'stop', addresstype: 'railway', display_name: 'Jogeshwari (Western Line), Mumbai, Maharashtra, India' },
+  ]);
+  assert.match(picked?.display_name || '', /Mumbai/);
+  assert.equal(isStationGeocode(picked), true);
+});
+
 test('city lookup ignores unrelated roads and shops', () => {
   const picked = chooseGeocodeResult([
     { type: 'residential', addresstype: 'highway', display_name: 'Some Road' },

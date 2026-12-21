@@ -82,6 +82,106 @@ function Icon({ name, size = 16 }) {
   }
 }
 
+const MUMBAI_DISTRICT_CITIES = {
+  'Mumbai Suburban': [
+    'Mumbai Suburban', 'Mumbai', 'Andheri', 'Andheri East', 'Andheri West', 'Bandra', 'Bandra East', 'Bandra West',
+    'Bhandup', 'Borivali', 'Borivali East', 'Borivali West', 'Dahisar', 'Dahisar East', 'Dahisar West',
+    'Ghatkopar', 'Ghatkopar East', 'Ghatkopar West', 'Goregaon', 'Goregaon East', 'Goregaon West',
+    'Jogeshwari', 'Jogeshwari East', 'Jogeshwari West', 'Kandivali', 'Kandivali East', 'Kandivali West',
+    'Kurla', 'Malad', 'Malad East', 'Malad West', 'Mulund', 'Mulund East', 'Mulund West', 'Powai', 'Vikhroli',
+  ],
+  'Mumbai City': [
+    'Mumbai City', 'Mumbai', 'Colaba', 'Dadar', 'Worli', 'Fort', 'Byculla', 'Marine Lines', 'Girgaon',
+    'Kalbadevi', 'Tardeo', 'Malabar Hill', 'Lower Parel', 'Parel', 'Mahim', 'Matunga', 'Sion, Mumbai',
+  ],
+  Thane: [
+    'Thane', 'Thane East', 'Thane West', 'Mira Road', 'Bhayandar', 'Kalyan', 'Dombivli', 'Ulhasnagar',
+    'Ambarnath', 'Bhiwandi', 'Badlapur',
+  ],
+  Palghar: [
+    'Palghar', 'Vasai', 'Virar', 'Nallasopara', 'Dahanu', 'Jawhar', 'Mokhada', 'Talasari', 'Wada',
+    'Vikramgad', 'Manor', 'Boisar',
+  ],
+}
+
+function SearchSelect({ value, options, onChange, placeholder, disabled = false, ariaLabel }) {
+  const [open, setOpen] = useState(false)
+  const [query, setQuery] = useState('')
+  const rootRef = useRef(null)
+  const selected = options.find((o) => String(o.value) === String(value)) || null
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    if (!q) return options
+    return options.filter((o) => String(o.label || '').toLowerCase().includes(q))
+  }, [options, query])
+
+  useEffect(() => {
+    if (!open) return undefined
+    const onDown = (e) => { if (rootRef.current && !rootRef.current.contains(e.target)) setOpen(false) }
+    const onKey = (e) => { if (e.key === 'Escape') setOpen(false) }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [open])
+  useEffect(() => { if (!open) setQuery('') }, [open])
+  useEffect(() => { if (disabled) setOpen(false) }, [disabled])
+
+  return (
+    <div className={`mp-combo${open ? ' is-open' : ''}`} ref={rootRef}>
+      <button
+        type="button"
+        className="mp-input mp-select mp-combo-trigger"
+        disabled={disabled}
+        aria-label={ariaLabel}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <span className={selected ? '' : 'is-placeholder'}>{selected?.label || placeholder}</span>
+      </button>
+      {open && (
+        <div className="mp-combo-menu">
+          <div className="mp-combo-search">
+            <Icon name="search" size={13} />
+            <input
+              autoFocus
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search..."
+              aria-label={`Search ${ariaLabel}`}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault()
+                  if (filtered[0]) { onChange(filtered[0].value); setOpen(false) }
+                }
+              }}
+            />
+          </div>
+          <div className="mp-combo-options" role="listbox">
+            {filtered.length === 0 ? (
+              <div className="mp-combo-empty">No matches found</div>
+            ) : filtered.map((o) => (
+              <button
+                key={o.value}
+                type="button"
+                role="option"
+                aria-selected={String(o.value) === String(value)}
+                className={`mp-combo-option${String(o.value) === String(value) ? ' is-selected' : ''}`}
+                onClick={() => { onChange(o.value); setOpen(false) }}
+              >
+                {o.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
 const stageText = (job) => {
   if (!job) return ''
   if (job.status === 'pending') return 'Queued — waiting for the current scrape to finish…'
@@ -116,12 +216,13 @@ export default function SocialMapsScraper() {
   const [stats, setStats] = useState(null)
   const [kpiPeriods, setKpiPeriods] = useState({})
   const [folders, setFolders] = useState([])
+  const [locations, setLocations] = useState({ states: [], citiesByState: {}, districtsByState: {} })
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const toastTimer = useRef(null)
 
   const [form, setForm] = useState({
-    businessType: '', city: '', depth: 5, grid: 3, folderId: '',
+    businessType: '', state: 'MH', district: '', city: '', depth: 5, grid: 3, folderId: '',
     email: true, socials: true, tech: false, verifyEmails: true,
     crawlWebsite: true, emailTargetPercent: 80,
     minRating: 0, minReviews: 0, hasPhone: false, noWebsite: false, hasEmail: false,
@@ -160,6 +261,23 @@ export default function SocialMapsScraper() {
   const resultsSeq = useRef(0)
   const activeJobIdRef = useRef('')
   useEffect(() => { activeJobIdRef.current = activeJobId }, [activeJobId])
+
+  useEffect(() => {
+    let alive = true
+    apiGet('/social/maps-scraper/locations').then((d) => {
+      if (!alive) return
+      const states = Array.isArray(d?.states) ? d.states : []
+      const citiesByState = d?.citiesByState && typeof d.citiesByState === 'object' ? d.citiesByState : {}
+      const districtsByState = d?.districtsByState && typeof d.districtsByState === 'object' ? d.districtsByState : {}
+      setLocations({ states, citiesByState, districtsByState })
+      setForm((f) => {
+        if (f.state && states.some((s) => s.code === f.state)) return f
+        const fallback = states.find((s) => s.code === 'MH')?.code || states[0]?.code || ''
+        return { ...f, state: fallback, district: '', city: '' }
+      })
+    }).catch(() => {})
+    return () => { alive = false }
+  }, [])
 
   const loadJobs = useCallback(async () => {
     const seq = ++jobsSeq.current
@@ -231,6 +349,17 @@ export default function SocialMapsScraper() {
   const selectedFolder = useMemo(
     () => folders.find((f) => String(f.id) === String(form.folderId)) || null,
     [folders, form.folderId],
+  )
+  const cityOptions = useMemo(() => {
+    const all = locations.citiesByState?.[form.state] || []
+    if (form.state === 'MH' && form.district && MUMBAI_DISTRICT_CITIES[form.district]) {
+      return MUMBAI_DISTRICT_CITIES[form.district]
+    }
+    return all
+  }, [locations, form.state, form.district])
+  const districtOptions = useMemo(
+    () => locations.districtsByState?.[form.state] || [],
+    [locations, form.state],
   )
 
   const createFolder = async () => {
@@ -412,13 +541,15 @@ export default function SocialMapsScraper() {
     const businessType = form.businessType.trim()
     const city = form.city.trim()
     if (!businessType) { setError('Enter a business type to search for (for example "dentists" or "coffee shops").'); return }
-    if (!city) { setError('Enter a city or area (for example "Mumbai, Maharashtra").'); return }
+    if (!form.state) { setError('Select a state first.'); return }
+    if (!city) { setError('Select a city from the list.'); return }
     if (!form.folderId) { setError('Create and select a folder to save the leads before starting.'); return }
     if (form.hasEmail && !form.email) { /* hasEmail forces emails on server side */ }
     setStarting(true)
     try {
+      const stateName = locations.states.find((s) => s.code === form.state)?.name || form.state
       const body = {
-        businessType, city,
+        businessType, city, state: stateName, district: form.district.trim(),
         folderId: form.folderId,
         depth: Number(form.depth) || 5,
         grid: Number(form.grid) || 3,
@@ -579,22 +710,46 @@ export default function SocialMapsScraper() {
                 className="mp-input"
                 value={form.businessType}
                 onChange={(e) => setField('businessType', e.target.value)}
-                placeholder="dentists, coffee shops, gyms…"
+                placeholder="dentists, coffee shops, schools…"
                 maxLength={120}
                 onKeyDown={(e) => { if (e.key === 'Enter') startScrape() }}
               />
             </label>
-            <label className="mp-field">
-              <span className="mp-label">Where · City / area</span>
-              <input
-                className="mp-input"
+            <div className="mp-field">
+              <span className="mp-label">Where · State</span>
+              <SearchSelect
+                value={form.state}
+                options={locations.states.map((s) => ({ value: s.code, label: s.name }))}
+                onChange={(val) => setForm((f) => ({ ...f, state: val, district: '', city: '' }))}
+                placeholder={locations.states.length ? 'Select state…' : 'Loading states…'}
+                disabled={!locations.states.length}
+                ariaLabel="State"
+              />
+            </div>
+          </div>
+          <div className="mp-form-row mp-row-2">
+            <div className="mp-field">
+              <span className="mp-label">Where · District</span>
+              <SearchSelect
+                value={form.district}
+                options={districtOptions.map((d) => ({ value: d, label: d }))}
+                onChange={(val) => setForm((f) => ({ ...f, district: val, city: '' }))}
+                placeholder={districtOptions.length ? 'Select district (optional)…' : 'No districts'}
+                disabled={!districtOptions.length}
+                ariaLabel="District"
+              />
+            </div>
+            <div className="mp-field">
+              <span className="mp-label">Where · City / Area</span>
+              <SearchSelect
                 value={form.city}
-                onChange={(e) => setField('city', e.target.value)}
-                placeholder="Mumbai, Maharashtra"
-                maxLength={120}
-                onKeyDown={(e) => { if (e.key === 'Enter') startScrape() }}
+                options={cityOptions.map((c) => ({ value: c, label: c }))}
+                onChange={(val) => setField('city', val)}
+                placeholder={!form.state ? 'Select state first' : cityOptions.length ? 'Select city…' : 'Loading cities…'}
+                disabled={!cityOptions.length}
+                ariaLabel="City"
               />
-            </label>
+            </div>
           </div>
 
           <div className="mp-field">
@@ -842,7 +997,7 @@ export default function SocialMapsScraper() {
                 )}
               </div>
               <div className="mp-results-meta">
-                <span>{activeJob.city}</span>
+                <span>{activeJob.city}{activeJob.params?.district ? `, ${activeJob.params.district}` : ''}{activeJob.params?.state ? `, ${activeJob.params.state}` : ''}</span>
                 <span>·</span>
                 <span>Created {fmtDate(activeJob.createdAt)}</span>
                 {activeJob.finishedAt && <><span>·</span><span>Finished {fmtAgo(activeJob.finishedAt)}</span></>}

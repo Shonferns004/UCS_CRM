@@ -60,11 +60,16 @@ async function assertCampaignAllowed(req, campaignId) {
   return { ok: scope.idSet.has(String(row.account_id || '')), scope, row };
 }
 
+const ASHRAY_RECEIPT_TEMPLATE = 'ashray_recipit_2';
+const LEGACY_ASHRAY_TEMPLATES = new Set(['ashray_receipt', 'aflf_receipt', 'ashray_receipt_2']);
+
 const TEMPLATE_PROJECT_MAP = {
   bsct_receipt_2: 'bsct',
   mann_receipt: 'mann',
   aflf_receipt: 'aflf',
   ashray_receipt: 'aflf',
+  ashray_receipt_2: 'aflf',
+  ashray_recipit_2: 'aflf',
 };
 
 function phoneVariants(phone) {
@@ -373,7 +378,10 @@ export async function sendReceipt(req, res) {
     }
 
     const date = new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
-    const result = await sendReceiptMessage(phone, donorName, amount, receiptNo, date, null, templateName, account, documentId);
+    const receiptTemplateName = donorProject === 'aflf' && LEGACY_ASHRAY_TEMPLATES.has(templateName)
+      ? ASHRAY_RECEIPT_TEMPLATE
+      : templateName;
+    const result = await sendReceiptMessage(phone, donorName, amount, receiptNo, date, null, receiptTemplateName, account, documentId);
     await recordReceiptDelivery({
       receiptId, receiptNo, project: donorProject,
       wamid: whatsappMessageId(result), status: 'accepted',
@@ -481,9 +489,11 @@ export async function sendDirect(req, res) {
     }
 
     const phone = normalizePhone(to);
-    const tpl = templateName || 'bsct_receipt_2';
+    let tpl = templateName || 'bsct_receipt_2';
     const lang = templateLang || 'en';
     const donorProject = project || TEMPLATE_PROJECT_MAP[tpl] || 'bsct';
+    // Ashray receipts moved to the new WABA, where the live template is named ashray_recipit_2.
+    if (donorProject === 'aflf' && LEGACY_ASHRAY_TEMPLATES.has(tpl)) tpl = ASHRAY_RECEIPT_TEMPLATE;
     const account = await resolveAccount(donorProject);
 
     if (!account) {
@@ -501,6 +511,8 @@ export async function sendDirect(req, res) {
       mann_receipt: 'MannCare',
       aflf_receipt: 'Ashray',
       ashray_receipt: 'Ashray',
+      ashray_receipt_2: 'Ashray',
+      ashray_recipit_2: 'Ashray',
     };
 
     const ngoPrefix = ngoMap[tpl] || 'Receipt';

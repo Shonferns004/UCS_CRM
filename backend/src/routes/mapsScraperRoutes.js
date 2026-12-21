@@ -11,6 +11,7 @@ import {
   getRows,
   getSummaryStats,
   listJobs,
+  listLocations,
   saveToFolder,
 } from '../controllers/mapsScraperController.js';
 
@@ -34,6 +35,7 @@ const safe = (fn) => (req, res, next) =>
   });
 
 router.get('/summary', guard, safe(getSummaryStats));
+router.get('/locations', guard, safe(listLocations));
 router.get('/jobs', guard, safe(listJobs));
 router.get('/emails/validate/status', guard, safe(async (req, res) => {
   const ownerScope = await extractorOwnerScope(req.user);
