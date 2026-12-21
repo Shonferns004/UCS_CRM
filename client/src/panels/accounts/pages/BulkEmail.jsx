@@ -18,6 +18,8 @@ import {
 import { apiDelete, apiGet, apiGetBlob, apiPost, apiPut } from '../api/auth';
 import EmailBuilder from '../components/email-builder/EmailBuilder';
 import BulkMailbox from '../components/BulkMailbox';
+import { isFailedMailRow } from '../utils/mailboxFolders';
+import { parseRecipientLines, parseRecipientSheetFile } from '../utils/recipientList';
 import { useRealtime } from '../../../hooks/useRealtime';
 import './bulkEmail.css';
 
@@ -52,6 +54,13 @@ const TABS = [
 
 const EMAIL_RE = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
 const SENDER_STORAGE_KEY = 'bulkEmail.senderId';
+const SENDER_RECIPIENT_LIMIT = 180;
+function bulkLogSenders(log) {
+  const plan = Array.isArray(log?.sender_plan) ? log.sender_plan : [];
+  const emails = plan.map((item) => item?.email).filter(Boolean);
+  if (emails.length) return [...new Set(emails)];
+  return log?.sender_email ? [log.sender_email] : [];
+}
 
 // Bulk senders are no longer Gmail-only. A preset only prefills the SMTP
 // server; every field stays editable so any provider can be used.
@@ -110,16 +119,7 @@ function defaultSenderForm() {
 }
 
 function parseManualEmails(value) {
-  const found = String(value || '').match(EMAIL_RE) || [];
-  const seen = new Set();
-  const out = [];
-  for (const raw of found) {
-    const email = raw.trim().toLowerCase();
-    if (!email || seen.has(email)) continue;
-    seen.add(email);
-    out.push({ email, name: null });
-  }
-  return out;
+  return parseRecipientLines(value);
 }
 
 function initialsFor(value) {
@@ -133,7 +133,11 @@ function initialsFor(value) {
 export default function BulkEmail({ initialTab = 'bulk', embedded = false } = {}) {
   const [source, setSource] = useState('extractor');
   const [search, setSearch] = useState('');
+  const [manualMode, setManualMode] = useState('write');
   const [manualText, setManualText] = useState('');
+  const [manualSheetRecipients, setManualSheetRecipients] = useState([]);
+  const [manualFileName, setManualFileName] = useState('');
+  const [manualSheetBusy, setManualSheetBusy] = useState(false);
   const [recipients, setRecipients] = useState([]);
   const [selected, setSelected] = useState(() => new Set());
   const [loading, setLoading] = useState(false);
@@ -171,7 +175,7 @@ const [sending, setSending] = useState(false);
   const [companies, setCompanies] = useState([]);
   const [ngos, setNgos] = useState([]);
   const [sendersLoading, setSendersLoading] = useState(true);
-  const [senderId, setSenderId] = useState('');
+  const [senderIds, setSenderIds] = useState([]);
   const [showSenderForm, setShowSenderForm] = useState(false);
   const [showSenderList, setShowSenderList] = useState(false);
   const [senderForm, setSenderForm] = useState(defaultSenderForm);
@@ -198,10 +202,10 @@ const [sending, setSending] = useState(false);
       const data = await apiGet('/accounts/bulk-email/senders');
       const list = Array.isArray(data?.senders) ? data.senders : Array.isArray(data) ? data : [];
       setSenders(list);
-      setSenderId((prev) => {
-        const saved = String(prev || (typeof localStorage !== 'undefined' ? localStorage.getItem(SENDER_STORAGE_KEY) : '') || '');
-        const match = list.find((sender) => String(sender.id) === saved);
-        return match ? String(match.id) : (list[0] ? String(list[0].id) : '');
+      const validIds = list.map((sender) => String(sender.id));
+      setSenderIds((prev) => {
+        const kept = (Array.isArray(prev) ? prev : []).map(String).filter((id) => validIds.includes(id));
+        return kept.length ? kept : validIds;
       });
     } catch (e) {
       setSenderError(e?.message || 'Could not load sender emails.');
@@ -224,32 +228,46 @@ const [sending, setSending] = useState(false);
   }, [companies, ngos]);
 
   useEffect(() => {
-    if (senderId) localStorage.setItem(SENDER_STORAGE_KEY, senderId);
-  }, [senderId]);
+    if (senderIds.length) localStorage.setItem(SENDER_STORAGE_KEY, senderIds[0]);
+  }, [senderIds]);
 
-  const selectedSender = useMemo(
-    () => senders.find((sender) => String(sender.id) === String(senderId)) || null,
-    [senders, senderId],
+  const selectedSenders = useMemo(
+    () => senders.filter((sender) => senderIds.includes(String(sender.id))),
+    [senders, senderIds],
   );
+  const selectedSender = selectedSenders[0] || null;
+  const selectedRecipientCount = useMemo(
+    () => recipients.filter((r) => selected.has(r.email)).length,
+    [recipients, selected],
+  );
+  const senderCapacity = selectedSenders.length * SENDER_RECIPIENT_LIMIT;
+  const readyToSendCount = Math.min(selectedRecipientCount, senderCapacity);
+  const unsentDueToLimit = Math.max(0, selectedRecipientCount - senderCapacity);
+
+  const toggleSender = (id) => {
+    const key = String(id);
+    setSenderIds((prev) => (prev.includes(key) ? prev.filter((value) => value !== key) : [...prev, key]));
+  };
+
+  useEffect(() => {
+    const emails = selectedSenders.map((sender) => sender.email).filter(Boolean);
+    if (!emails.length) { setMailboxUnread(0); return undefined; }
+    let cancelled = false;
+    Promise.all(emails.map((email) => apiGet(`/accounts/bulk-email/mailbox/messages?email=${encodeURIComponent(email)}&limit=1`).catch(() => null)))
+      .then((rows) => { if (!cancelled) setMailboxUnread(rows.reduce((sum, data) => sum + Number(data?.unread || 0), 0)); });
+    return () => { cancelled = true; };
+  }, [senderIds, senders, activeTab]);
 
   const senderPreset = providerPreset(senderForm.provider);
 
-  // Unread mail badge on the Mailbox tab. Refetched when the tab changes so
-  // reading inside the mailbox clears it instead of leaving a stale number.
-  useEffect(() => {
-    const email = selectedSender?.email || senders[0]?.email;
-    if (!email) { setMailboxUnread(0); return undefined; }
-    let cancelled = false;
-    apiGet(`/accounts/bulk-email/mailbox/messages?email=${encodeURIComponent(email)}&limit=1`)
-      .then((data) => { if (!cancelled) setMailboxUnread(Number(data?.unread) || 0); })
-      .catch(() => {});
-    return () => { cancelled = true; };
-  }, [selectedSender, senders, activeTab]);
-
+  // Unread mail badge on the Mailbox tab is driven by the mailbox picker in
+  // BulkMailbox; here we only keep failed notices out of the INBOX badge.
   useRealtime('email_messages', {
     event: 'INSERT',
     onInsert: (row) => {
       if (!row || row.folder !== 'INBOX') return;
+      // Delivery failure notices live in the Mailbox Failed folder, not Inbox.
+      if (isFailedMailRow(row)) return;
       // The open Mailbox tab reports its own unread count; incrementing here too
       // would double-count and drift from the folder badge.
       if (activeTab === 'mailbox') return;
@@ -262,38 +280,24 @@ const [sending, setSending] = useState(false);
   const handleExcelUpload = async (file) => {
     if (!file) return;
     setError(null);
+    setManualSheetBusy(true);
     try {
-      const buf = await file.arrayBuffer();
-      const wb = XLSX.read(buf, { type: 'array', cellDates: true });
-      const ws = wb.Sheets[wb.SheetNames[0]];
-      const rows = XLSX.utils.sheet_to_json(ws, { defval: '', raw: true });
-      if (!rows.length) throw new Error('No data rows found in the Excel file.');
-      const emails = [];
-      for (const row of rows) {
-        let email = '';
-        for (const [key, value] of Object.entries(row || {})) {
-          const k = String(key || '').toLowerCase();
-          const v = String(value || '').trim();
-          if (!email && (k.includes('email') || /^[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}$/i.test(v))) {
-            email = v;
-          }
-        }
-        if (email) emails.push(email);
-      }
-      if (!emails.length) throw new Error('No email addresses found in the Excel file.');
-      const unique = [...new Set(emails.map((e) => e.toLowerCase()))];
+      const list = await parseRecipientSheetFile(file);
+      setManualSheetRecipients(list);
+      setManualFileName(file.name || 'Uploaded sheet');
+      setManualMode('upload');
       setSource('manual');
-      setManualText((prev) => {
-        const existing = prev ? prev.trim() : '';
-        const next = unique.join('\n');
-        return existing ? `${existing}\n${next}` : next;
-      });
     } catch (e) {
       setError(e?.message || 'Could not read the Excel file.');
+    } finally {
+      setManualSheetBusy(false);
     }
   };
 
-  const manualRecipients = useMemo(() => parseManualEmails(manualText), [manualText]);
+  const manualRecipients = useMemo(
+    () => (manualMode === 'upload' ? manualSheetRecipients : parseManualEmails(manualText)),
+    [manualMode, manualSheetRecipients, manualText],
+  );
 
   const htmlPreview = useMemo(() => {
     if (!htmlBody) return '';
@@ -559,6 +563,25 @@ if (!mediaFiles.length) form.append('remove_attachments', 'true');
     }
   };
 
+  const renameTemplate = async (template) => {
+    const next = window.prompt('Rename template', template.name);
+    if (next == null) return;
+    const name = next.trim();
+    if (!name || name === template.name) return;
+    setTemplateError(null);
+    try {
+      const full = await apiGet(`/accounts/bulk-email/templates/${template.id}`);
+      const form = new FormData();
+      form.append('name', name);
+      form.append('subject', full.subject || '');
+      form.append('body', full.body || '');
+      await apiPut(`/accounts/bulk-email/templates/${template.id}`, form);
+      await loadTemplates();
+    } catch (e) {
+      setTemplateError(e?.message || 'Could not rename template.');
+    }
+  };
+
   const editTemplate = (template) => {
     setEditingTemplateId(template.id);
     setTemplateForm({
@@ -701,7 +724,7 @@ if (!mediaFiles.length) form.append('remove_attachments', 'true');
 
       resetSenderForm();
       await loadSenders();
-      if (saved?.id) setSenderId(String(saved.id));
+      if (saved?.id) setSenderIds((prev) => (prev.includes(String(saved.id)) ? prev : [...prev, String(saved.id)]));
       setShowSenderList(true);
       setSenderNotice(
         saved?.verified === false
@@ -747,7 +770,7 @@ if (!mediaFiles.length) form.append('remove_attachments', 'true');
 
   const send = async () => {
     const chosen = recipients.filter((r) => selected.has(r.email));
-    if (!senderId) { setError('Select a sender email before sending.'); return; }
+    if (!selectedSenders.length) { setError('Select at least one sender email before sending.'); return; }
     if (!subject.trim()) { setError('Subject is required.'); return; }
     if (!body.trim() && !htmlBody) { setError('Message body is required.'); return; }
     if (!chosen.length) { setError('Select at least one recipient.'); return; }
@@ -758,7 +781,8 @@ if (!mediaFiles.length) form.append('remove_attachments', 'true');
     setProgress(null);
     try {
       const form = new FormData();
-form.append('sender_id', senderId);
+form.append('sender_id', selectedSenders[0].id);
+form.append('sender_ids', JSON.stringify(selectedSenders.map((sender) => sender.id)));
 form.append('subject', subject.trim());
 form.append('text', body);
 if (htmlBody) form.append('html', htmlBody);
@@ -977,29 +1001,49 @@ mediaFiles.forEach((m) => form.append('attachments', m.file));
 
           {source === 'manual' && (
             <div className="be-field" style={{ marginTop: 12, marginBottom: 0 }}>
-              <span>Email addresses</span>
-              <textarea
-                className="be-textarea"
-                value={manualText}
-                onChange={(e) => setManualText(e.target.value)}
-                placeholder={'one@example.com\ntwo@example.com'}
-              />
-              <div className="be-manual-foot">
-                <label className="be-upload-inline">
-                  <FileSpreadsheet size={15} strokeWidth={2} aria-hidden="true" />
-                  Upload Excel / CSV
-                  <input
-                    type="file"
-                    accept=".xlsx,.xls,.csv"
-                    hidden
-                    onChange={(e) => { handleExcelUpload(e.target.files?.[0]); e.target.value = ''; }}
-                  />
-                </label>
-                <span className="be-hint-inline">Excel/CSV with an "Email" column.</span>
-                <span className={`be-detected-count${manualRecipients.length ? ' has-items' : ''}`}>
-                  {manualRecipients.length} detected
-                </span>
+              <div className="be-manual-head">
+                <span>NAME &amp; EMAIL</span>
+                <div className="be-manual-modes" role="tablist" aria-label="Manual recipient entry mode">
+                  <button type="button" role="tab" aria-selected={manualMode === 'write'} className={`be-mode-pill${manualMode === 'write' ? ' is-active' : ''}`} onClick={() => setManualMode('write')}>Write manually</button>
+                  <button type="button" role="tab" aria-selected={manualMode === 'upload'} className={`be-mode-pill${manualMode === 'upload' ? ' is-active' : ''}`} onClick={() => setManualMode('upload')}>Upload sheet</button>
+                </div>
               </div>
+              {manualMode === 'write' ? (
+                <>
+                  <textarea
+                    className="be-textarea"
+                    value={manualText}
+                    onChange={(e) => setManualText(e.target.value)}
+                    placeholder={'Riya Sharma, riya@example.com\nAmit Patel, amit@example.com'}
+                  />
+                  <div className="be-manual-foot">
+                    <span className="be-hint-inline">One recipient per line with name and email — e.g. <strong>Name, email@example.com</strong> (email-only also works).</span>
+                    <span className={`be-detected-count${manualRecipients.length ? ' has-items' : ''}`}>
+                      {manualRecipients.length} detected
+                    </span>
+                  </div>
+                </>
+              ) : (
+                <div className="be-sheet-box">
+                  <label className="be-sheet-upload">
+                    <FileSpreadsheet size={15} strokeWidth={2} aria-hidden="true" />
+                    <strong>{manualSheetBusy ? 'Reading sheet…' : manualFileName ? 'Replace Excel / CSV' : 'Choose Excel / CSV'}</strong>
+                    <input
+                      type="file"
+                      accept=".xlsx,.xls,.csv"
+                      hidden
+                      onChange={(e) => { handleExcelUpload(e.target.files?.[0]); e.target.value = ''; }}
+                    />
+                  </label>
+                  {manualFileName ? (
+                    <div className="be-manual-foot">
+                      <span className="be-hint-inline">{manualFileName} · {manualSheetRecipients.length} recipient{manualSheetRecipients.length === 1 ? '' : 's'}</span>
+                      <button type="button" className="be-link-btn" onClick={() => { setManualSheetRecipients([]); setManualFileName(''); }}>Remove</button>
+                    </div>
+                  ) : null}
+                  <span className="be-hint-inline">Upload Excel or CSV with <strong>Name</strong> and <strong>Email</strong> columns.</span>
+                </div>
+              )}
             </div>
           )}
 
@@ -1106,23 +1150,40 @@ mediaFiles.forEach((m) => form.append('attachments', m.file));
                 </button>
               </div>
             ) : (
-              <select
-                className="be-select"
-                value={senderId}
-                onChange={(e) => setSenderId(e.target.value)}
-              >
-                <option value="">Select a sender email…</option>
-                {senders.map((sender) => (
-                  <option key={sender.id} value={sender.id}>
-                    {sender.email}{sender.display_name ? ` — ${sender.display_name}` : ''}
-                  </option>
-                ))}
-              </select>
+              <div className="be-sender-picker">
+                <div className="be-sender-picker-top">
+                  <span>{selectedSenders.length} of {senders.length} sender{senders.length === 1 ? '' : 's'} selected</span>
+                  <div className="be-sender-links">
+                    <button type="button" className="be-link-btn" onClick={() => setSenderIds(senders.map((sender) => String(sender.id)))}>Select all</button>
+                    <button type="button" className="be-link-btn" onClick={() => setSenderIds([])}>Unselect all</button>
+                  </div>
+                </div>
+                <div className="be-sender-options">
+                  {senders.map((sender) => {
+                    const checked = senderIds.includes(String(sender.id));
+                    return (
+                      <label key={sender.id} className={`be-sender-option${checked ? ' is-selected' : ''}`}>
+                        <input type="checkbox" checked={checked} onChange={() => toggleSender(sender.id)} />
+                        <span className="be-sender-option-text">
+                          <strong>{sender.email}</strong>
+                          <span>{sender.display_name || senderCompanyName(sender) || 'No company'} · max {SENDER_RECIPIENT_LIMIT} emails</span>
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+                <div className="be-hint">{SENDER_RECIPIENT_LIMIT} emails per sender · {selectedSenders.length} sender{selectedSenders.length === 1 ? '' : 's'} = {senderCapacity} recipient capacity</div>
+                <div className={`be-send-ready${unsentDueToLimit > 0 ? ' is-limit' : ''}`}>
+                  <strong>{readyToSendCount}</strong> ready to send
+                  {selectedRecipientCount > 0 ? <span> from {selectedRecipientCount} selected recipient{selectedRecipientCount === 1 ? '' : 's'}</span> : null}
+                  {unsentDueToLimit > 0 ? <em> · {unsentDueToLimit} will remain unsent (limit reached)</em> : null}
+                </div>
+              </div>
             )}
 
             {senders.length > 0 && (
               <div className="be-hint" style={{ margin: '6px 0 0' }}>
-                The campaign is sent from the selected account.
+                Each sender sends up to {SENDER_RECIPIENT_LIMIT} emails, then the next selected sender continues automatically.
               </div>
             )}
 
@@ -1445,9 +1506,14 @@ mediaFiles.forEach((m) => form.append('attachments', m.file));
                 <span className="be-send-count">{selected.size}</span>
                 <span>recipient{selected.size === 1 ? '' : 's'} selected</span>
               </div>
-{(selectedSender || htmlBody || mediaFiles.length > 0) && (
+{(selectedSenders.length > 0 || htmlBody || mediaFiles.length > 0) && (
   <div className="be-send-tags">
-    {selectedSender && <span className="be-tag"><Mail size={12} strokeWidth={2} /> From {selectedSender.email}</span>}
+    {selectedSenders.length > 0 && (
+      <span className="be-tag" title={selectedSenders.map((sender) => sender.email).join(', ')}>
+        <Mail size={12} strokeWidth={2} /> From {selectedSenders.length === 1 ? selectedSenders[0].email : `${selectedSenders.length} senders`}
+      </span>
+    )}
+    {unsentDueToLimit > 0 && <span className="be-tag" style={{ color: '#92400e' }}>{unsentDueToLimit} unsent (limit)</span>}
     {htmlBody && <span className="be-tag"><LayoutTemplate size={12} strokeWidth={2} /> HTML design</span>}
     {mediaFiles.length > 0 && <span className="be-tag"><Paperclip size={12} strokeWidth={2} /> {mediaFiles.length} attachment{mediaFiles.length === 1 ? '' : 's'}</span>}
                 </div>
@@ -1457,9 +1523,9 @@ mediaFiles.forEach((m) => form.append('attachments', m.file));
               type="button"
               className="be-send"
               onClick={send}
-              disabled={sending || !senderId || !subject.trim() || (!body.trim() && !htmlBody) || selected.size === 0}
+              disabled={sending || !readyToSendCount || !subject.trim() || (!body.trim() && !htmlBody) || selected.size === 0}
             >
-              {sending ? <><span className="be-spinner" />Sending…</> : <><Send size={16} strokeWidth={2} /> Send to {selected.size} recipient{selected.size === 1 ? '' : 's'}</>}
+              {sending ? <><span className="be-spinner" />Sending…</> : <><Send size={16} strokeWidth={2} /> Send {readyToSendCount}</>}
             </button>
           </div>
         </section>
@@ -1507,6 +1573,7 @@ mediaFiles.forEach((m) => form.append('attachments', m.file));
                 <th style={{ textAlign: 'right' }}>Total</th>
                 <th style={{ textAlign: 'right' }}>Sent</th>
                 <th style={{ textAlign: 'right' }}>Failed</th>
+                <th style={{ textAlign: 'right' }}>Unsent</th>
                 <th>By</th>
                 <th />
               </tr>
@@ -1517,7 +1584,7 @@ mediaFiles.forEach((m) => form.append('attachments', m.file));
                   <td>{log.created_at ? new Date(log.created_at).toLocaleString() : '-'}</td>
                   <td className="be-table-subject">
                     {log.subject}
-                    {log.sender_email ? <span className="be-table-from">From {log.sender_email}</span> : null}
+                    {bulkLogSenders(log).length ? <span className="be-table-from">From {bulkLogSenders(log).join(', ')}</span> : null}
                   </td>
                   <td>{SOURCE_LABEL[log.source] || log.source || '-'}</td>
                   <td>
@@ -1528,6 +1595,9 @@ mediaFiles.forEach((m) => form.append('attachments', m.file));
                   <td style={{ textAlign: 'right' }}>{log.total_recipients}</td>
                   <td style={{ textAlign: 'right', color: '#15803d', fontWeight: 700 }}>{log.sent_count}</td>
                   <td style={{ textAlign: 'right', color: log.failed_count > 0 ? '#b91c1c' : 'var(--ink-soft)', fontWeight: 700 }}>{log.failed_count}</td>
+                  <td style={{ textAlign: 'right', color: Math.max(0, Number(log.total_recipients || 0) - Number(log.sent_count || 0) - Number(log.failed_count || 0)) > 0 ? '#b45309' : 'var(--ink-soft)', fontWeight: 700 }}>
+                    {Math.max(0, Number(log.total_recipients || 0) - Number(log.sent_count || 0) - Number(log.failed_count || 0))}
+                  </td>
                   <td>{log.created_by || '-'}</td>
                   <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
                     <button type="button" className="be-link-btn" onClick={() => openLog(log)}>View</button>
@@ -1540,10 +1610,10 @@ mediaFiles.forEach((m) => form.append('attachments', m.file));
                 </tr>
               ))}
               {!logsLoading && logs.length === 0 && (
-                <tr><td colSpan="9" className="be-table-empty">No campaigns sent yet.</td></tr>
+                <tr><td colSpan="10" className="be-table-empty">No campaigns sent yet.</td></tr>
               )}
               {logsLoading && (
-                <tr><td colSpan="9" className="be-table-empty">Loading history...</td></tr>
+                <tr><td colSpan="10" className="be-table-empty">Loading history...</td></tr>
               )}
             </tbody>
           </table>
@@ -1649,6 +1719,7 @@ mediaFiles.forEach((m) => form.append('attachments', m.file));
                           ) : (
                             <button type="button" className="be-link-btn" onClick={() => editTemplate(t)}>Edit</button>
                           )}
+                          <button type="button" className="be-link-btn" onClick={() => renameTemplate(t)}>Rename</button>
                           <button type="button" className="be-link-btn be-danger-link" onClick={() => removeTemplate(t.id)}>Delete</button>
                         </td>
                       </tr>
@@ -1690,7 +1761,7 @@ mediaFiles.forEach((m) => form.append('attachments', m.file));
                 <div className="be-modal-sub">
                   {selectedLog.created_at ? new Date(selectedLog.created_at).toLocaleString() : ''}
                   {selectedLog.created_by ? ` · ${selectedLog.created_by}` : ''}
-                  {selectedLog.sender_email ? ` · From ${selectedLog.sender_email}` : ''}
+                  {bulkLogSenders(selectedLog).length ? ` · From ${bulkLogSenders(selectedLog).join(', ')}` : ''}
                   {selectedLog.status && (
                     <span className={`be-status-badge be-status-${selectedLog.status}`}>
                       {STATUS_LABEL[selectedLog.status] || selectedLog.status}

@@ -86,44 +86,6 @@ async function rejectRestrictedManager(req, res) {
   return true;
 }
 
-function actorNames(req) {
-  return [req.user?.name, req.user?.email, req.user?.login_id]
-    .map((value) => String(value ?? '').trim().toLowerCase())
-    .filter(Boolean);
-}
-
-async function assignedTemplateCompanyIds(req) {
-  const ids = await assignedSenderIdsFor(req.user);
-  if (!Array.isArray(ids) || !ids.length) return [];
-  const { rows } = await db._pool.query(
-    `SELECT DISTINCT company_id::text AS company_id
-       FROM bulk_email_senders
-      WHERE id = ANY($1::bigint[]) AND company_id IS NOT NULL`,
-    [ids],
-  );
-  return rows.map((row) => String(row.company_id));
-}
-
-/** Restricted members see/edit templates they created or templates assigned to their company. */
-async function templateAllowedFor(req, template) {
-  const access = await resolveSocialAccess(req.user);
-  if (!access.restricted) return true;
-  if (!template) return false;
-  const createdBy = String(template.created_by ?? '').trim().toLowerCase();
-  if (createdBy && actorNames(req).includes(createdBy)) return true;
-  if (!template.company_id) return false;
-  const companyIds = await assignedTemplateCompanyIds(req);
-  return companyIds.includes(String(template.company_id));
-}
-
-async function rejectIfNotTemplateEditor(req, res, templateId) {
-  const template = await getBulkEmailTemplate(templateId);
-  if (!template) return false; // let the handler return its normal not-found message
-  if (await templateAllowedFor(req, template)) return false;
-  res.status(403).json({ message: 'You can only edit or delete your own templates or templates assigned to your company.' });
-  return true;
-}
-
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const EMAIL_ASSET_DIR = path.resolve(__dirname, '../../uploads/email-assets');
 const EMAIL_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/jpg', 'image/webp', 'image/gif']);
@@ -200,13 +162,28 @@ export async function trackEmailOpen(req, res) {
 
 export async function send(req, res) {
   try {
-    const { subject, text, html, source, sender_id } = req.body || {};
+    const { subject, text, html, source, sender_id, sender_ids } = req.body || {};
     let { recipients } = req.body || {};
+    let requestedSenderIds = [];
+    if (sender_ids !== undefined && sender_ids !== null && String(sender_ids).trim() !== '') {
+      try {
+        const parsed = typeof sender_ids === 'string' ? JSON.parse(sender_ids) : sender_ids;
+        requestedSenderIds = Array.isArray(parsed) ? parsed : [parsed];
+      } catch {
+        requestedSenderIds = String(sender_ids).split(/[,\s]+/).filter(Boolean);
+      }
+    } else if (sender_id !== undefined && sender_id !== null && String(sender_id).trim() !== '') {
+      requestedSenderIds = [sender_id];
+    }
+    const senderIdList = [...new Set(
+      requestedSenderIds
+        .map((value) => Number(value))
+        .filter((value) => Number.isInteger(value) && value > 0),
+    )];
     const scope = await emailScope(req);
     if (scope.restricted) {
-      const senderNum = Number(sender_id);
-      if (!sender_id || !Number.isInteger(senderNum) || !scope.idSet.has(senderNum)) {
-        return res.status(403).json({ message: 'Select an email sender assigned to you before sending.' });
+      if (!senderIdList.length || senderIdList.some((id) => !scope.idSet.has(id))) {
+        return res.status(403).json({ message: 'Select one or more email senders assigned to you before sending.' });
       }
     }
     const ownerUserId = await extractorOwnerScope(req.user);
@@ -230,7 +207,8 @@ const campaign = await createBulkEmailCampaign({
   source,
   attachments,
   createdBy,
-  senderId: sender_id,
+  senderId: senderIdList[0] || sender_id,
+  senderIds: senderIdList,
   ownerUserId,
 });
 
@@ -244,6 +222,9 @@ const campaign = await createBulkEmailCampaign({
       log_id: campaign.id,
       total: campaign.total,
       skipped: campaign.skipped,
+      capacity: campaign.capacity,
+      unsent: campaign.unsent,
+      senders: campaign.senders,
       status: campaign.status,
     });
   } catch (error) {
@@ -323,17 +304,7 @@ export async function getLog(req, res) {
 
 export async function listTemplates(req, res) {
   try {
-    const access = await resolveSocialAccess(req.user);
-    let templates = await listBulkEmailTemplates();
-    if (access.restricted) {
-      const names = actorNames(req);
-      const companyIds = await assignedTemplateCompanyIds(req);
-      templates = (templates || []).filter((t) => {
-        const createdBy = String(t.created_by ?? '').trim().toLowerCase();
-        if (createdBy && names.includes(createdBy)) return true;
-        return Boolean(t.company_id && companyIds.includes(String(t.company_id)));
-      });
-    }
+    const templates = await listBulkEmailTemplates();
     return res.json({ templates });
   } catch (error) {
     return res.status(500).json({ message: error.message });
@@ -377,7 +348,6 @@ const template = await createBulkEmailTemplate({
 
 export async function updateTemplate(req, res) {
   try {
-    if (await rejectIfNotTemplateEditor(req, res, req.params.id)) return;
     const { name, subject, body: rawBody, design: rawDesign } = req.body || {};
     if (!String(name || '').trim()) return res.status(400).json({ message: 'Template name is required' });
     if (!String(subject || '').trim()) return res.status(400).json({ message: 'Template subject is required' });
@@ -423,9 +393,6 @@ export async function getTemplate(req, res) {
   try {
     const template = await getBulkEmailTemplate(req.params.id);
     if (!template) return res.status(404).json({ message: 'Template not found' });
-    if (!(await templateAllowedFor(req, template))) {
-      return res.status(403).json({ message: 'This template is not assigned to you.' });
-    }
     return res.json(template);
   } catch (error) {
     return res.status(500).json({ message: error.message });
@@ -641,7 +608,6 @@ export async function getTemplateAttachment(req, res) {
 
 export async function deleteTemplate(req, res) {
   try {
-    if (await rejectIfNotTemplateEditor(req, res, req.params.id)) return;
     const removed = await deleteBulkEmailTemplate(req.params.id);
     if (!removed) return res.status(404).json({ message: 'Template not found' });
     return res.json({ message: 'Template deleted' });

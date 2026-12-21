@@ -18,6 +18,7 @@ import {
   adminRemovePolicy,
   adminUploadPhoto,
   uploadSignature,
+  deleteSignature,
   uploadWorkerSignature,
   commitWorkerSignature,
   getWorkerSignature,
@@ -63,7 +64,8 @@ router.get('/signature', authenticate, getWorkerSignature);
 // Admin: upload photo for any worker (also used by the Accounts panel volunteer detail)
 router.post('/admin/upload-photo/:workerId', authenticateRole('super_admin', 'admin', 'hr', 'accounts'), adminUploadPhoto);
 
-// Admin: upload digital signature for a worker
+// Admin: upload / delete digital signature for a worker
 router.post('/admin/upload-signature/:workerId', adminAuth, uploadSignature);
+router.delete('/admin/signature/:workerId', adminAuth, deleteSignature);
 
 export default router;

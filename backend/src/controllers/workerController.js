@@ -19,6 +19,7 @@ import {
 import { updateWorkerPersonalDetails, getFullWorkerProfile } from '../models/onboardingModel.js';
 import { presignSignatureUrl, presignSignatureUrls, presignPhotoUrl } from '../services/signatureMediaLink.js';
 import { getActiveSalaryByWorker } from '../models/salaryModel.js';
+import db from '../config/db.js';
 import {
   parseDocumentsValue,
   serializeDocuments,
@@ -355,7 +356,13 @@ export const getWorker = async (req, res) => {
       return res.status(404).json({ message: 'Worker not found' });
     }
     const p = profile;
-    const activeSalary = await getActiveSalaryByWorker(req.params.id);
+    const [activeSalary, ngoRes] = await Promise.all([
+      getActiveSalaryByWorker(req.params.id),
+      p.ngo_id
+        ? db.from('ngos').select('name, code').eq('id', p.ngo_id).maybeSingle()
+        : Promise.resolve({ data: null }),
+    ]);
+    const ngo = ngoRes?.data || null;
     return res.json({
       id: p.id,
       name: p.name,
@@ -389,6 +396,8 @@ export const getWorker = async (req, res) => {
       documents_value: p.documents_value,
       documents_other: p.documents_other,
       ngo_id: p.ngo_id,
+      ngo_name: ngo?.name || null,
+      ngo_code: ngo?.code || null,
       created_at: p.created_at,
       father_husband_name: p.father_husband_name,
       marital_status: p.marital_status,

@@ -55,26 +55,34 @@ export default function HrFormPrintDocument({ data }) {
         family={data.family || []}
         organizations={data.organizations || []}
         photo_url={data.photo_url || ''}
+        ngoName={data.ngoName}
+        ngoCode={data.ngoCode}
       />
-      <Template2 />
+      <Template2 ngoName={data.ngoName} ngoCode={data.ngoCode} />
       <Template3
         personal={data.personal}
         declarationDate={data.declarationDate}
         place={data.place}
+        ngoName={data.ngoName}
+        ngoCode={data.ngoCode}
       />
-      <Template4 personal={data.personal} signatureUrl={data.signature_url || ''} />
+      <Template4 personal={data.personal} signatureUrl={data.signature_url || ''} ngoName={data.ngoName} ngoCode={data.ngoCode} />
       <Template5
         personal={data.personal}
         declarationDate={data.declarationDate}
         place={data.place}
         signatureUrl={data.signature_url || ''}
         signatureDate={data.signature_signed_at || null}
+        ngoName={data.ngoName}
+        ngoCode={data.ngoCode}
       />
       <Template6
         personal={data.personal}
         declarationDate={data.declarationDate}
         place={data.place}
         signatureUrl={data.signature_url || ''}
+        ngoName={data.ngoName}
+        ngoCode={data.ngoCode}
       />
     </div>
   );

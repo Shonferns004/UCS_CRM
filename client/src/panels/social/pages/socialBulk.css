@@ -360,6 +360,21 @@
 .social-bulk .bulk-sender-links { display: inline-flex; align-items: center; gap: 12px; }
 .social-bulk .bulk-sender-hint { font-size: 11.5px; line-height: 16px; color: var(--bk-ink-soft); }
 .social-bulk .bulk-sender-notice { padding: 8px 11px; border-radius: 10px; background: var(--bk-variant); color: var(--bk-primary); font-size: 12px; line-height: 18px; }
+.social-bulk .bulk-sender-picker { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: 12px; background: var(--bk-container-low); border: 1px solid var(--bk-line); }
+.social-bulk .bulk-sender-picker-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11.5px; line-height: 16px; color: var(--bk-ink-soft); }
+.social-bulk .bulk-sender-picker-links { display: inline-flex; align-items: center; gap: 10px; }
+.social-bulk .bulk-sender-options { display: flex; flex-direction: column; gap: 6px; }
+.social-bulk .bulk-sender-option { display: flex; align-items: flex-start; gap: 9px; padding: 8px 10px; border: 1px solid var(--bk-line); border-radius: 10px; background: #ffffff; cursor: pointer; transition: background 120ms ease-out, border-color 120ms ease-out; }
+.social-bulk .bulk-sender-option:hover { border-color: var(--bk-primary); }
+.social-bulk .bulk-sender-option.is-selected { background: var(--bk-variant); border-color: rgba(62, 79, 50, 0.35); }
+.social-bulk .bulk-sender-option input { margin: 2px 0 0; accent-color: var(--bk-primary); width: 14px; height: 14px; flex-shrink: 0; }
+.social-bulk .bulk-sender-option-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.social-bulk .bulk-sender-option-text strong { font-size: 12.5px; line-height: 18px; font-weight: 600; color: var(--bk-ink); overflow-wrap: anywhere; }
+.social-bulk .bulk-sender-option-text span { font-size: 11px; line-height: 16px; color: var(--bk-ink-soft); }
+.social-bulk .bulk-send-ready { padding: 8px 10px; border-radius: 10px; background: #ecfdf5; border: 1px solid #a7f3d0; color: #065f46; font-size: 12px; line-height: 18px; font-weight: 500; }
+.social-bulk .bulk-send-ready strong { font-size: 14px; font-weight: 700; }
+.social-bulk .bulk-send-ready em { font-style: normal; font-weight: 600; color: #b45309; }
+.social-bulk .bulk-send-ready.is-limit { background: #fffbeb; border-color: #fde68a; color: #92400e; }
 .social-bulk .bulk-danger-link { color: var(--bk-error); }
 .social-bulk .bulk-sender-panel {
   margin-top: 4px; padding: 14px; border-radius: 14px; background: var(--bk-container-low); border: 1px solid var(--bk-line);
@@ -854,6 +869,9 @@
   padding: 9px 12px; border-radius: 10px; font-size: 12px; line-height: 18px; overflow-wrap: anywhere; flex-shrink: 0;
 }
 .social-bulk .bulk-log-banner.is-error { background: #fef2f2; border: 1px solid #fecaca; color: var(--bk-error); }
+.social-bulk .bulk-log-senders { display: flex; flex-wrap: wrap; gap: 8px; flex-shrink: 0; }
+.social-bulk .bulk-log-sender-pill { display: flex; flex-direction: column; gap: 1px; padding: 7px 10px; border-radius: 10px; border: 1px solid var(--bk-line); background: var(--bk-container-low); font-size: 11px; line-height: 16px; color: var(--bk-ink-soft); }
+.social-bulk .bulk-log-sender-pill strong { font-size: 11.5px; color: var(--bk-ink); font-weight: 600; overflow-wrap: anywhere; }
 .social-bulk .bulk-log-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; flex-shrink: 0; }
 .social-bulk .bulk-log-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .social-bulk .bulk-log-filter {
@@ -1086,3 +1104,15 @@
   .social-bulk .bulk-tpl-library-search { flex: 1 1 180px; }
   .social-bulk .bulk-tpl-library-tools .bulk-select { flex: 1 1 160px; width: auto; }
 }
+
+/* Manual recipients: write manually or upload a Name + Email sheet */
+.social-bulk .bulk-manual-field { min-width: 0; }
+.social-bulk .bulk-manual-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.social-bulk .bulk-manual-head > span { font-family: var(--bk-mono); font-size: 10px; line-height: 16px; font-weight: 500; letter-spacing: 0.04em; text-transform: uppercase; color: var(--bk-ink-soft); }
+.social-bulk .bulk-manual-modes { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.social-bulk .bulk-manual-modes .bulk-folder-chip { padding: 4px 10px; font-size: 11px; }
+.social-bulk .bulk-sheet-box { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-radius: 12px; background: var(--bk-container-low); border: 1px dashed var(--bk-line); }
+.social-bulk .bulk-sheet-upload { display: inline-flex; align-items: center; justify-content: center; width: fit-content; padding: 9px 14px; border-radius: 10px; border: 1px solid var(--bk-primary); background: #fff; color: var(--bk-primary); font-size: 12px; line-height: 18px; font-weight: 600; cursor: pointer; transition: background 120ms ease-out; }
+.social-bulk .bulk-sheet-upload:hover { background: var(--bk-variant); }
+.social-bulk .bulk-sheet-upload.is-busy { opacity: 0.65; pointer-events: none; }
+.social-bulk .bulk-sheet-file { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 11.5px; line-height: 16px; color: var(--bk-ink-soft); }

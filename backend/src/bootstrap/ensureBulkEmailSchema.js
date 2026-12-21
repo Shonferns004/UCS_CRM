@@ -64,7 +64,8 @@ export async function ensureBulkEmailSchema() {
   await db._pool.query(`
     ALTER TABLE bulk_email_logs
       ADD COLUMN IF NOT EXISTS sender_id BIGINT,
-      ADD COLUMN IF NOT EXISTS sender_email TEXT;
+      ADD COLUMN IF NOT EXISTS sender_email TEXT,
+      ADD COLUMN IF NOT EXISTS sender_plan JSONB NOT NULL DEFAULT '[]'::jsonb;
   `);
 
   // One-time hand-off from the old env-only sender. Runs only while the table is

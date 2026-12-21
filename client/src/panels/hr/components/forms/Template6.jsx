@@ -1,8 +1,9 @@
 import SignatureLine from './SignatureLine';
+import { FormOrgHeader, FormOrgFooter } from './FormOrgBranding';
 
 const titleCase = (s) => (s || '').replace(/\b\w/g, c => c.toUpperCase());
 
-export default function Template6({ personal, declarationDate, place, signatureUrl }) {
+export default function Template6({ personal, declarationDate, place, signatureUrl, ngoName, ngoCode }) {
   return (
     <div className="print-page">
       <style>{`
@@ -100,6 +101,7 @@ export default function Template6({ personal, declarationDate, place, signatureU
       `}</style>
 
       <div className="t6">
+        <FormOrgHeader ngoName={ngoName} ngoCode={ngoCode} fontSize={22} marginBottom={4} />
         <div className="form-title">
           VOLUNTEER PHOTO, VIDEO &amp; PUBLICITY CONSENT FORM
         </div>
@@ -181,6 +183,7 @@ export default function Template6({ personal, declarationDate, place, signatureU
           <span className="label">Authorized Signatory:</span>
           <span className="line" style={{flex: 'none', width: '200px'}}></span>
         </div>
+        <FormOrgFooter ngoName={ngoName} ngoCode={ngoCode} fontSize="8pt" />
       </div>
     </div>
   );

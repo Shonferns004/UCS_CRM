@@ -5,6 +5,7 @@ import { Plus, Trash, ArrowLeft, Pencil, Mail } from '../../../icons';
 import PrintForms from './forms/PrintForms';
 import { deptLabel } from '../../../lib/labels';
 import { api } from '../../../api/auth';
+import { resolveNgoBranding } from './forms/ngoBranding';
 
 const titleCase = (s) => (s || '').replace(/\b\w/g, c => c.toUpperCase());
 
@@ -59,8 +60,9 @@ const statusStyle = (w) => {
   return { background: 'rgba(55,65,81,0.9)' };
 };
 
-function MiniFormPreview({ worker }) {
+function MiniFormPreview({ worker, ngoName, ngoCode }) {
   const w = worker;
+  const brand = resolveNgoBranding({ ngoName, ngoCode });
   const name = w.name || '';
   const dept = w.department || '';
   const phone = w.phone || '';
@@ -86,9 +88,12 @@ function MiniFormPreview({ worker }) {
       left: 0,
     }}>
       {/* Header */}
-      <div style={{ textAlign: 'center', marginBottom: 8 }}>
-        <div style={{ fontSize: 26, fontFamily: 'Georgia, serif', fontWeight: 700, margin: 0, textDecoration: 'underline' }}>VOLUNTEER JOINING FORM</div>
+      <div style={{ textAlign: 'center', marginBottom: 4 }}>
+        <div style={{ fontSize: 26, fontFamily: 'Georgia, serif', fontWeight: 700, margin: 0 }}>{brand.name}</div>
+        <div style={{ borderTop: '3px solid #7d1e1e', margin: '3px 0' }} />
+        {brand.tagline ? <div style={{ fontSize: 8 }}>{brand.tagline}</div> : null}
       </div>
+      <div style={{ textAlign: 'center', fontSize: 18, fontWeight: 700, textDecoration: 'underline', marginBottom: 8 }}>VOLUNTEER JOINING FORM</div>
 
       {/* Personal Details */}
       <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 10 }}>
@@ -205,6 +210,14 @@ function MiniFormPreview({ worker }) {
           </tr>
         </tbody>
       </table>
+
+      {/* Footer */}
+      {(brand.address || brand.contact) && (
+        <div style={{ marginTop: 'auto', borderTop: '2px solid #7b2020', paddingTop: 4, textAlign: 'center', fontSize: 7, lineHeight: 1.3 }}>
+          {brand.address ? <div>Reg. Add.: {brand.address}</div> : null}
+          {brand.contact ? <div>{brand.contact}</div> : null}
+        </div>
+      )}
     </div>
   );
 }
@@ -272,7 +285,7 @@ const SECTIONS = [
 
 function findNgo(ngos, ngoId) {
   if (!ngoId || !ngos || !ngos.length) return null;
-  return ngos.find(n => n.id === ngoId) || null;
+  return ngos.find(n => String(n.id) === String(ngoId)) || null;
 }
 
 export default function HRForms() {
@@ -294,6 +307,7 @@ export default function HRForms() {
   const contentRef = useRef(null);
   const sectionRefs = useRef({});
   const [sigUploading, setSigUploading] = useState(false);
+  const [sigDeleting, setSigDeleting] = useState(false);
   const sigInputRef = useRef(null);
   const [photoUploading, setPhotoUploading] = useState(false);
   const [photoErr, setPhotoErr] = useState(false);
@@ -442,6 +456,34 @@ export default function HRForms() {
     reader.onload = () => uploadSignatureBase64(String(reader.result).split(',')[1], file.type);
     reader.readAsDataURL(file);
     e.target.value = '';
+  };
+
+  const deleteSignature = async () => {
+    if (!previewData?.id) return;
+    if (!window.confirm('Delete this signature? The volunteer will need to sign again.')) return;
+    setSigDeleting(true);
+    setSaveMsg('');
+    try {
+      await api(`/onboarding/admin/signature/${previewData.id}`, {
+        method: 'DELETE',
+        _prefix: 'ucs',
+      });
+      const patch = {
+        signature_url: null,
+        signature_status: null,
+        signature_signed_at: null,
+        signature_source: null,
+      };
+      setPreviewData(prev => (prev ? { ...prev, ...patch } : prev));
+      setForm(prev => (prev ? { ...prev, ...patch } : prev));
+      setWorkers(list => list.map(w => (w.id === previewData.id ? { ...w, ...patch } : w)));
+      setSaveMsg('Signature deleted.');
+    } catch (e) {
+      console.error('Error deleting signature:', e.message);
+      setSaveMsg('Error: ' + e.message);
+    } finally {
+      setSigDeleting(false);
+    }
   };
 
   // HR uploads/replaces the volunteer's profile photo on their behalf. The
@@ -638,7 +680,11 @@ export default function HRForms() {
                     <div key={w.id} className="hrf-card" onClick={() => handleCardClick(w)}>
                       <div className="hrf-doc">
                         <div className="hrf-doc-paper">
-                          <MiniFormPreview worker={w} />
+                          <MiniFormPreview
+                            worker={w}
+                            ngoName={findNgo(ngos, w.ngo_id)?.name || w.ngo_name}
+                            ngoCode={findNgo(ngos, w.ngo_id)?.code || w.ngo_code}
+                          />
                         </div>
                       </div>
                       <div className="hrf-body">
@@ -977,10 +1023,21 @@ export default function HRForms() {
                       type="button"
                       className="btn btn-sm"
                       onClick={() => sigInputRef.current?.click()}
-                      disabled={sigUploading}
+                      disabled={sigUploading || sigDeleting}
                     >
                       {sigUploading ? 'Uploading\u2026' : d.signature_url ? 'Replace signature' : 'Upload signature'}
                     </button>
+                    {d.signature_url && (
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={deleteSignature}
+                        disabled={sigUploading || sigDeleting}
+                        style={{ color: '#b91c1c', borderColor: '#fecaca' }}
+                      >
+                        {sigDeleting ? 'Deleting\u2026' : 'Delete signature'}
+                      </button>
+                    )}
                     <span style={{ fontSize: 12, color: 'var(--ink-soft)' }}>
                       PNG or JPG image of the signed signature
                     </span>
@@ -1082,8 +1139,8 @@ export default function HRForms() {
             signature_url: isSignatureSigned(previewData) ? (previewData.signature_url || '') : '',
             signature_signed_at: previewData.signature_signed_at || null,
             signature_source: previewData.signature_source || null,
-            ngoName: findNgo(ngos, previewData.ngo_id)?.name || 'Organization',
-            ngoCode: findNgo(ngos, previewData.ngo_id)?.code || '',
+            ngoName: findNgo(ngos, previewData.ngo_id)?.name || previewData.ngo_name || '',
+            ngoCode: findNgo(ngos, previewData.ngo_id)?.code || previewData.ngo_code || '',
           }}
           onClose={() => setShowPrint(false)}
         />

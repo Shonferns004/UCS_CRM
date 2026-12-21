@@ -194,6 +194,40 @@ export const saveSignatureRecord = async (workerId, record) => {
   }
 };
 
+// HR/admin removal: clears the stored signature and all audit metadata so the
+// volunteer can sign again and printed forms no longer show the old image.
+export const clearSignatureRecord = async (workerId) => {
+  const payload = {
+    signature_url: null,
+    signature_status: null,
+    signature_signed_at: null,
+    signature_ip: null,
+    signature_source: null,
+    signature_policy_id: null,
+    signature_previous_url: null,
+  };
+
+  const run = async (updates) => {
+    const { data, error } = await db
+      .from('workers')
+      .update(updates)
+      .eq('id', workerId)
+      .select()
+      .single();
+    if (error) throw error;
+    return data;
+  };
+
+  try {
+    return await run(payload);
+  } catch (err) {
+    if (!missingColumn(err)) throw err;
+    console.warn('[signature] audit columns missing, clearing signature_url only');
+    const { signature_url } = payload;
+    return run({ signature_url });
+  }
+};
+
 // Final submit: flips a stored draft to 'signed' and stamps the moment it was
 // committed. No-op if the signature is already signed, so a double submit or a
 // retry from a flaky connection cannot rewrite the signed date.

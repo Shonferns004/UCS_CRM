@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { apiGet, apiGetBlob, apiPost } from '../api/auth';
 import { useRealtime } from '../../../hooks/useRealtime';
+import { isFailedMailRow } from '../utils/mailboxFolders';
 
 // Inbound mailbox for the Bulk Email page, laid out like Gmail: search bar,
 // folder rail, full-width message rows with attachment chips, pagination, a
@@ -35,6 +36,7 @@ const POLL_GRACE_MS = 30000;
 const PAGE_SIZE = 50;
 const FOLDERS = [
   { id: 'INBOX', label: 'Inbox', Icon: Inbox },
+  { id: 'Failed', label: 'Failed', Icon: AlertCircle },
   { id: 'Sent', label: 'Sent', Icon: Send },
 ];
 const SELECT_OPTIONS = [
@@ -142,6 +144,7 @@ export default function BulkMailbox({ senders = [], defaultEmail = '', onUnreadC
   const [total, setTotal] = useState(0);
   const [inboxTotal, setInboxTotal] = useState(0);
   const [sentTotal, setSentTotal] = useState(0);
+  const [failedTotal, setFailedTotal] = useState(0);
   const [unread, setUnread] = useState(0);
   const [lastSynced, setLastSynced] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -183,6 +186,8 @@ export default function BulkMailbox({ senders = [], defaultEmail = '', onUnreadC
   const lastAutoSyncRef = useRef(0);
 
   const isSent = folder === 'Sent';
+  const isFailed = folder === 'Failed';
+  const isInbox = !isSent && !isFailed;
   const mailboxOptions = useMemo(
     () => senders.map((sender) => sender.email).filter(Boolean),
     [senders],
@@ -210,6 +215,7 @@ export default function BulkMailbox({ senders = [], defaultEmail = '', onUnreadC
       setTotal(Number(data?.total) || 0);
       setInboxTotal(Number(data?.inbox_total) || 0);
       setSentTotal(Number(data?.sent_total) || 0);
+      setFailedTotal(Number(data?.failed_total) || 0);
       setUnread(Number(data?.unread) || 0);
       setLastSynced(data?.last_synced_at || null);
       setError(data?.last_error || null);
@@ -279,7 +285,13 @@ export default function BulkMailbox({ senders = [], defaultEmail = '', onUnreadC
     onInsert: (row) => {
       if (!row || row.folder !== 'INBOX') return;
       if (String(row.account_email || '').toLowerCase() !== String(mailbox || '').toLowerCase()) return;
-      pushToast(row);
+      if (isFailedMailRow(row)) {
+        if (isFailed) pushToast(row);
+        else loadMessages({ silent: true }).catch(() => {});
+        return;
+      }
+      if (isInbox) pushToast(row);
+      else loadMessages({ silent: true }).catch(() => {});
     },
   });
 
@@ -365,7 +377,7 @@ export default function BulkMailbox({ senders = [], defaultEmail = '', onUnreadC
     setMessages((prev) => prev.map((item) => (item.id === row.id ? { ...item, is_read: read } : item)));
     try {
       await apiPost(`/accounts/bulk-email/mailbox/messages/${row.id}/read`, { read });
-      setUnread((prev) => Math.max(0, prev + (read ? -1 : 1)));
+      if (isInbox) setUnread((prev) => Math.max(0, prev + (read ? -1 : 1)));
     } catch (e) {
       setMessages((prev) => prev.map((item) => (item.id === row.id ? { ...item, is_read: row.is_read } : item)));
       setError(e?.message || 'Could not change the read state.');
@@ -470,7 +482,7 @@ export default function BulkMailbox({ senders = [], defaultEmail = '', onUnreadC
       setReplySubject(replySubjectFor(data.subject));
       if (!isSent && !row.is_read) {
         setMessages((prev) => prev.map((item) => (item.id === row.id ? { ...item, is_read: true } : item)));
-        setUnread((prev) => Math.max(0, prev - 1));
+        if (isInbox) setUnread((prev) => Math.max(0, prev - 1));
         apiPost(`/accounts/bulk-email/mailbox/messages/${row.id}/read`, { read: true }).catch(() => {});
       }
     } catch (e) {
@@ -747,7 +759,7 @@ export default function BulkMailbox({ senders = [], defaultEmail = '', onUnreadC
           <div className="be-gmail-nav-label">Mailbox</div>
           {FOLDERS.map((item) => {
             const Icon = item.Icon;
-            const count = item.id === 'INBOX' ? unread : sentTotal;
+            const count = item.id === 'INBOX' ? unread : item.id === 'Sent' ? sentTotal : failedTotal;
             return (
               <button
                 key={item.id}
@@ -762,7 +774,7 @@ export default function BulkMailbox({ senders = [], defaultEmail = '', onUnreadC
             );
           })}
           <div className="be-gmail-nav-foot">
-            {inboxTotal} in inbox
+            {inboxTotal} in inbox{failedTotal > 0 ? ` · ${failedTotal} failed` : ''}
             <br />
             {lastSynced ? `Synced ${formatWhen(lastSynced)}` : 'Not synced yet'}
           </div>
@@ -787,7 +799,9 @@ export default function BulkMailbox({ senders = [], defaultEmail = '', onUnreadC
                         ? 'No mail matches this search.'
                         : isSent
                           ? 'Nothing sent from this mailbox yet. Sent campaigns appear here.'
-                          : 'No messages yet. Press Sync to check the inbox.'}
+                          : isFailed
+                            ? 'No failed emails.'
+                            : 'No messages yet. Press Sync to check the inbox.'}
                     </span>
                   </div>
                 )}
@@ -982,7 +996,7 @@ export default function BulkMailbox({ senders = [], defaultEmail = '', onUnreadC
                     </div>
                   )}
 
-                  {!isSent && (
+                  {!isSent && !isFailed && (
                     <div className="be-gmail-reply">
                       {replyNotice && <div className="be-gmail-reply-notice">{replyNotice}</div>}
 

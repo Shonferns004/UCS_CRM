@@ -404,8 +404,8 @@ export default function SocialMapsScraper() {
     } catch (e) { setError(e?.message || 'Could not create the folder.') }
   }
 
-  const renameFolder = async () => {
-    const selected = folders.find((f) => String(f.id) === String(form.folderId))
+  const renameFolder = async (target = null) => {
+    const selected = (target && target.id ? target : null) || folders.find((f) => String(f.id) === String(form.folderId))
     if (!selected) return
     const name = window.prompt('Rename folder', selected.name)
     if (name == null) return
@@ -830,7 +830,7 @@ export default function SocialMapsScraper() {
               <button type="button" className="mp-btn mp-btn-soft" onClick={createFolder}>+ New folder</button>
               {selectedFolder?.canManage && (
                 <>
-                  <button type="button" className="mp-btn mp-btn-ghost" onClick={renameFolder} title="Rename this folder">Rename</button>
+                  <button type="button" className="mp-btn mp-btn-ghost" onClick={() => renameFolder(selectedFolder)} title="Rename this folder">Rename</button>
                   <button type="button" className="mp-btn mp-btn-danger" onClick={deleteFolder} title="Delete this folder and its saved leads">Delete</button>
                 </>
               )}
@@ -986,6 +986,9 @@ export default function SocialMapsScraper() {
                 </p>
               </div>
               <div className="mp-folder-view-actions">
+                {openFolder?.canManage && (
+                  <button type="button" className="mp-mini-btn" onClick={() => renameFolder(openFolder)} title="Rename this folder">Rename</button>
+                )}
                 <button type="button" className="mp-mini-btn is-primary" onClick={downloadFolderExcel} disabled={folderExporting || folderLeadsTotal === 0}>
                   {folderExporting ? 'Preparing…' : 'Download Excel'}
                 </button>
