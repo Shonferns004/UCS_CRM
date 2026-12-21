@@ -1,3 +1,4 @@
+import fs from 'fs';
 import ExcelJS from 'exceljs';
 import { State as GeoState, City as GeoCity } from 'country-state-city';
 import { getDistricts as getIndiaDistricts } from 'india-location-kit';
@@ -28,6 +29,35 @@ const EXTRA_CITIES = {
   ],
 };
 
+const RAILWAY_STATIONS_BY_STATE = JSON.parse(
+  fs.readFileSync(new URL('../maps-scraper/railwayStations.json', import.meta.url), 'utf8'),
+);
+const RAILWAY_STATIONS_BY_CODE = new Map();
+for (const [stateCode, list] of Object.entries(RAILWAY_STATIONS_BY_STATE)) {
+  for (const [name, code, district, lat, lon] of list) {
+    RAILWAY_STATIONS_BY_CODE.set(code, { name, code, district, lat, lon, stateCode });
+  }
+}
+
+const INDIA_STATE_NAMES = Object.fromEntries(
+  GeoState.getStatesOfCountry('IN').map((state) => [state.isoCode, state.name]),
+);
+
+function stationDisplayName(value) {
+  const keepUpper = new Set(['CST', 'CSMT', 'LTT', 'BCT', 'BDTS', 'PH']);
+  return String(value || '')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((word) => {
+      const upper = word.toUpperCase();
+      if (keepUpper.has(upper)) return upper;
+      if (upper === 'JN' || upper === 'JN.') return 'Jn';
+      return upper.charAt(0) + upper.slice(1).toLowerCase();
+    })
+    .join(' ');
+}
+
 let cachedLocations = null;
 export const listLocations = async (_req, res) => {
   try {
@@ -52,7 +82,11 @@ export const listLocations = async (_req, res) => {
           districtsByState[state.code] = [];
         }
       }
-      cachedLocations = { states, citiesByState, districtsByState };
+      const stationsByState = {};
+      for (const [stateCode, list] of Object.entries(RAILWAY_STATIONS_BY_STATE)) {
+        stationsByState[stateCode] = list.map(([name, code, district]) => [name, code, district || '']);
+      }
+      cachedLocations = { states, citiesByState, districtsByState, stationsByState };
     }
     return res.json(cachedLocations);
   } catch (error) {
@@ -181,9 +215,9 @@ async function getSummary(jobId) {
 export const createJob = async (req, res) => {
   const body = req.body || {};
   const businessType = cleanStr(body.businessType, 120);
-  const city = cleanStr(body.city, 120);
-  const state = cleanStr(body.state, 80);
-  const district = cleanStr(body.district, 100);
+  let city = cleanStr(body.city, 120);
+  let state = cleanStr(body.state, 80);
+  let district = cleanStr(body.district, 100);
   const keywordInput = cleanStr(body.keyword, 300);
   if (!businessType && !keywordInput) {
     return res.status(400).json({ message: 'Enter a business type (what to search for).' });
@@ -212,7 +246,26 @@ export const createJob = async (req, res) => {
   let lat = '';
   let lon = '';
   let bbox = null;
-  if (city) {
+  let stationCode = '';
+  const stationKeyMatch = /^station:([A-Za-z0-9_-]{1,16})$/i.exec(city);
+  if (stationKeyMatch) {
+    const station = RAILWAY_STATIONS_BY_CODE.get(stationKeyMatch[1].toUpperCase());
+    if (!station) {
+      return res.status(400).json({ message: 'That railway station could not be found. Pick it again from the city list.' });
+    }
+    stationCode = station.code;
+    state = state || INDIA_STATE_NAMES[station.stateCode] || '';
+    district = district || station.district || '';
+    city = `${stationDisplayName(station.name)} Railway Station`;
+    lat = String(station.lat);
+    lon = String(station.lon);
+    bbox = [
+      Math.max(-90, station.lat - 0.03),
+      Math.min(90, station.lat + 0.03),
+      Math.max(-180, station.lon - 0.035),
+      Math.min(180, station.lon + 0.035),
+    ];
+  } else if (city) {
     let geo = null;
     try { geo = await geocodeCity(city, { state, district }); } catch (err) {
       return res.status(502).json({ message: `City lookup failed: ${err?.message || err}. Try again or choose another city.` });
@@ -274,6 +327,7 @@ export const createJob = async (req, res) => {
     businessType,
     state,
     district,
+    stationCode,
     depth,
     grid,
     zoom: asInt(body.zoom, 15, 3, 21),
