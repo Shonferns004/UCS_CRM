@@ -222,6 +222,22 @@ function BlockPreview({ block, onUpdate, onEditingChange, onEditorFocus }) {
       ) : <div className="eb-block-preview-muted">No social links added</div>;
     }
 
+    case 'attachments': {
+      const files = Array.isArray(block.files) ? block.files : [];
+      return files.length ? (
+        <div className="eb-block-attachments-preview">
+          <div className="eb-block-attachments-title">{block.title || 'Attachments'}</div>
+          {files.map((file) => (
+            <div key={file.id || file.name} className="eb-block-attachment-preview">
+              <span aria-hidden="true">&#128206;</span>
+              <strong>{file.name || file.filename || 'attachment'}</strong>
+              {Number(file.size) > 0 ? <em>{Math.round(Number(file.size) / 1024)} KB</em> : null}
+            </div>
+          ))}
+        </div>
+      ) : <div className="eb-block-preview-muted">No files attached</div>;
+    }
+
     case 'divider':
       return <hr style={{ border: 0, borderTop: `1px solid ${block.color || '#e2e8f0'}`, margin: 0 }} />;
 

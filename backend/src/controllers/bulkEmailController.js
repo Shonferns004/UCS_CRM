@@ -3,15 +3,20 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import db from '../config/db.js';
 import {
+  addBulkEmailTemplateAttachments,
   cancelBulkEmailCampaign,
   createBulkEmailCampaign,
   createBulkEmailTemplate,
   deleteBulkEmailTemplate,
+  deleteBulkEmailTemplateAttachment,
+  duplicateBulkEmailTemplate,
   getBulkEmailInsights,
   getBulkEmailLog,
   getBulkEmailTemplate,
   getBulkEmailTemplateAttachment,
   getBulkEmailTemplateAttachments,
+  getBulkEmailSenderUsage,
+  PER_SENDER_LIMIT,
   listBulkEmailLogs,
   listBulkEmailRecipients,
   listBulkEmailReplies,
@@ -606,6 +611,43 @@ export async function getTemplateAttachment(req, res) {
   }
 }
 
+export async function addTemplateAttachments(req, res) {
+  try {
+    const template = await getBulkEmailTemplate(req.params.id);
+    if (!template) return res.status(404).json({ message: 'Template not found' });
+    const files = req.files && req.files.length
+      ? req.files.map((f) => ({ filename: f.originalname, content: f.buffer, contentType: f.mimetype }))
+      : [];
+    if (!files.length) return res.status(400).json({ message: 'Choose at least one file to attach.' });
+    const attachments = await addBulkEmailTemplateAttachments(req.params.id, files);
+    if (!attachments) return res.status(404).json({ message: 'Template not found' });
+    return res.status(201).json({ attachments });
+  } catch (error) {
+    return res.status(400).json({ message: error.message });
+  }
+}
+
+export async function duplicateTemplate(req, res) {
+  try {
+    const createdBy = req.user?.name || req.user?.email || req.user?.login_id || null;
+    const template = await duplicateBulkEmailTemplate(req.params.id, createdBy);
+    if (!template) return res.status(404).json({ message: 'Template not found' });
+    return res.status(201).json(template);
+  } catch (error) {
+    return res.status(400).json({ message: error.message });
+  }
+}
+
+export async function deleteTemplateAttachment(req, res) {
+  try {
+    const removed = await deleteBulkEmailTemplateAttachment(req.params.id, req.params.aid);
+    if (!removed) return res.status(404).json({ message: 'Attachment not found' });
+    return res.json({ message: 'Attachment removed' });
+  } catch (error) {
+    return res.status(400).json({ message: error.message });
+  }
+}
+
 export async function deleteTemplate(req, res) {
   try {
     const removed = await deleteBulkEmailTemplate(req.params.id);
@@ -649,8 +691,22 @@ export async function listSenders(req, res) {
   try {
     const scope = await emailScope(req);
     const senders = await listPublicSenders();
-    if (!scope.restricted) return res.json({ senders });
-    return res.json({ senders: (senders || []).filter((s) => scope.idSet.has(Number(s.id))) });
+    const visible = scope.restricted
+      ? (senders || []).filter((s) => scope.idSet.has(Number(s.id)))
+      : (senders || []);
+    const usage = await getBulkEmailSenderUsage(visible.map((sender) => sender.email));
+    const withUsage = visible.map((sender) => {
+      const entry = usage.get(String(sender.email || '').toLowerCase()) || { sent: 0, reserved: 0, used: 0, remaining: PER_SENDER_LIMIT };
+      return {
+        ...sender,
+        daily_limit: PER_SENDER_LIMIT,
+        sent_today: entry.sent,
+        reserved_today: entry.reserved,
+        used_today: entry.used,
+        remaining_today: entry.remaining,
+      };
+    });
+    return res.json({ senders: withUsage });
   } catch (error) {
     return res.status(500).json({ message: error.message });
   }

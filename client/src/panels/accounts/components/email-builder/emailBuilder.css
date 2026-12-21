@@ -1666,3 +1666,17 @@
 .eb-inline-edit ol,
 .eb-inline-edit ol ol,
 .eb-inline-edit ol ol ol { list-style-type: decimal !important; }
+
+/* Attachments block */
+.eb-attachments-editor { display: flex; flex-direction: column; gap: 8px; }
+.eb-attachment-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border: 1px solid #e2e8f0; border-radius: 8px; background: #f8fafc; }
+.eb-attachment-file { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.eb-attachment-file strong { font-size: 12px; line-height: 17px; color: #1f2937; overflow-wrap: anywhere; }
+.eb-attachment-file em { font-style: normal; font-size: 10.5px; color: #6b7280; }
+.eb-attachment-add { cursor: pointer; justify-content: center; }
+.eb-attachment-add.is-disabled { opacity: 0.5; pointer-events: none; }
+.eb-block-attachments-preview { display: flex; flex-direction: column; gap: 6px; }
+.eb-block-attachments-title { font-size: 10.5px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: #6b7280; }
+.eb-block-attachment-preview { display: flex; align-items: center; gap: 7px; padding: 7px 9px; border: 1px solid #e2e8f0; border-radius: 8px; background: #f8fafc; font-size: 12px; color: #1f2937; }
+.eb-block-attachment-preview strong { font-weight: 600; overflow-wrap: anywhere; }
+.eb-block-attachment-preview em { font-style: normal; margin-left: auto; color: #6b7280; font-size: 10.5px; white-space: nowrap; }

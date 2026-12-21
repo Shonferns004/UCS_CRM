@@ -14,6 +14,7 @@ export const BLOCK_MENU = [
   { type: 'imageText', label: 'Image + Text', hint: 'Two-column row' },
   { type: 'button', label: 'Button', hint: 'Donate / website link' },
   { type: 'social', label: 'Social links', hint: 'Facebook, Instagram...' },
+  { type: 'attachments', label: 'Attachments', hint: 'Attach PDF / files' },
   { type: 'divider', label: 'Divider', hint: 'Horizontal rule' },
   { type: 'footer', label: 'Footer', hint: 'Contact / signature' },
 ];
@@ -60,6 +61,8 @@ export function createBlock(type) {
       return { id, type, label: 'Donate now', url: 'https://beingsevak.org/donate', align: 'center', backgroundColor: '#0f766e', textColor: '#ffffff', radius: 8, fullWidth: false };
     case 'social':
       return { id, type, items: [{ platform: 'facebook', label: 'Facebook', url: '' }, { platform: 'instagram', label: 'Instagram', url: '' }] };
+    case 'attachments':
+      return { id, type, title: 'Attachments', files: [] };
     case 'divider':
       return { id, type, color: '#e2e8f0' };
     case 'spacer':

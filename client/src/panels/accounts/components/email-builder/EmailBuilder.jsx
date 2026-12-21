@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { apiGet, apiPost, apiPut } from '../../api/auth';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { apiDelete, apiGet, apiPost, apiPut } from '../../api/auth';
 import {
   Columns2, Heading1, Image as ImageIcon, Minus, MousePointerClick,
-  PanelBottom, ImagePlus, Text as TextIcon,
+  PanelBottom, ImagePlus, Paperclip, Text as TextIcon,
 } from 'lucide-react';
 import BuilderCanvas from './BuilderCanvas';
 import BlockInspector from './BlockInspector';
@@ -18,6 +18,7 @@ const BLOCK_ICONS = {
   image: ImagePlus,
   imageText: Columns2,
   button: MousePointerClick,
+  attachments: Paperclip,
   divider: Minus,
   footer: PanelBottom,
 };
@@ -53,6 +54,8 @@ export default function EmailBuilder({ templateId, onSaved, onCancel }) {
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState(null);
+  const pendingFilesRef = useRef(new Map());
+  const removedAttachmentIdsRef = useRef(new Set());
 
   useEffect(() => {
     let cancelled = false;
@@ -69,6 +72,8 @@ export default function EmailBuilder({ templateId, onSaved, onCancel }) {
     let cancelled = false;
     async function load() {
       if (!templateId) {
+        pendingFilesRef.current = new Map();
+        removedAttachmentIdsRef.current = new Set();
         const fresh = createDefaultDesign();
         setEditingId(null);
         setDesign(fresh);
@@ -83,9 +88,38 @@ export default function EmailBuilder({ templateId, onSaved, onCancel }) {
       try {
         const template = await apiGet(`/accounts/bulk-email/templates/${templateId}`);
         if (cancelled) return;
-        const nextDesign = template?.design && Array.isArray(template.design.blocks)
+        pendingFilesRef.current = new Map();
+        removedAttachmentIdsRef.current = new Set();
+        let nextDesign = template?.design && Array.isArray(template.design.blocks)
           ? { ...createDefaultDesign(), ...template.design, settings: { ...DEFAULT_SETTINGS, ...(template.design.settings || {}) } }
           : designFromTemplate(template);
+        // Load existing saved attachments into the Attachments block (create one
+        // at the end if an older template has attachments but no block yet).
+        if (template?.has_attachment || Number(template?.attachment_count) > 0) {
+          try {
+            const meta = await apiGet(`/accounts/bulk-email/templates/${template.id}/attachments`);
+            if (cancelled) return;
+            const files = (Array.isArray(meta?.attachments) ? meta.attachments : []).map((a) => ({
+              id: String(a.id),
+              name: a.filename || 'attachment',
+              size: Number(a.size) || 0,
+              type: a.contentType || 'application/octet-stream',
+            }));
+            if (files.length) {
+              const existingIndex = nextDesign.blocks.findIndex((block) => block.type === 'attachments');
+              if (existingIndex >= 0) {
+                nextDesign = {
+                  ...nextDesign,
+                  blocks: nextDesign.blocks.map((block, index) => (index === existingIndex ? { ...block, files } : block)),
+                };
+              } else {
+                const block = createBlock('attachments');
+                block.files = files;
+                nextDesign = { ...nextDesign, blocks: [...nextDesign.blocks, block] };
+              }
+            }
+          } catch { /* keep design usable if attachment metadata fails */ }
+        }
         setEditingId(String(template.id));
         setName(template.name || '');
         setSubject(template.subject || '');
@@ -136,6 +170,13 @@ export default function EmailBuilder({ templateId, onSaved, onCancel }) {
   };
 
   const insertBlock = (type, index) => {
+    if (type === 'attachments') {
+      const existing = design.blocks.find((block) => block.type === 'attachments');
+      if (existing) {
+        setSelectedId(existing.id);
+        return;
+      }
+    }
     const block = createBlock(type);
     setDesign((current) => {
       const blocks = [...current.blocks];
@@ -162,9 +203,11 @@ export default function EmailBuilder({ templateId, onSaved, onCancel }) {
     setDesign((current) => {
       const index = current.blocks.findIndex((block) => block.id === id);
       if (index < 0) return current;
+      if (current.blocks[index].type === 'attachments') return current;
       const clone = { ...current.blocks[index], id: createBlock(current.blocks[index].type).id };
       if (Array.isArray(clone.images)) clone.images = clone.images.map((img) => ({ ...img }));
       if (Array.isArray(clone.items)) clone.items = clone.items.map((item) => ({ ...item }));
+      if (Array.isArray(clone.files)) clone.files = clone.files.map((file) => ({ ...file }));
       const blocks = [...current.blocks];
       blocks.splice(index + 1, 0, clone);
       return { ...current, blocks };
@@ -172,8 +215,63 @@ export default function EmailBuilder({ templateId, onSaved, onCancel }) {
   };
 
   const deleteBlock = (id) => {
+    const target = design.blocks.find((block) => block.id === id);
+    if (target?.type === 'attachments') {
+      for (const file of Array.isArray(target.files) ? target.files : []) {
+        const key = String(file.id || '');
+        if (key.startsWith('pending-')) pendingFilesRef.current.delete(key);
+        else if (key) removedAttachmentIdsRef.current.add(key);
+      }
+    }
     setDesign((current) => ({ ...current, blocks: current.blocks.filter((block) => block.id !== id) }));
     if (selectedId === id) setSelectedId(null);
+  };
+
+  const attachFilesToBlock = (block, fileList) => {
+    const incoming = Array.from(fileList || []);
+    if (!incoming.length) return;
+    const existing = Array.isArray(block.files) ? block.files : [];
+    const accepted = [];
+    for (const file of incoming) {
+      if (existing.length + accepted.length >= 10) {
+        setError('You can attach up to 10 files per template.');
+        break;
+      }
+      if (file.size > 20 * 1024 * 1024) {
+        setError(`${file.name} is larger than 20 MB.`);
+        continue;
+      }
+      const tempId = `pending-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      pendingFilesRef.current.set(tempId, file);
+      accepted.push({
+        id: tempId,
+        name: file.name || 'attachment',
+        size: Number(file.size) || 0,
+        type: file.type || 'application/octet-stream',
+        pending: true,
+      });
+    }
+    if (!accepted.length) return;
+    setDesign((current) => ({
+      ...current,
+      blocks: current.blocks.map((item) => (
+        item.id === block.id ? { ...item, files: [...(Array.isArray(item.files) ? item.files : []), ...accepted] } : item
+      )),
+    }));
+  };
+
+  const removeAttachmentFromBlock = (block, file) => {
+    const key = String(file.id || '');
+    if (key.startsWith('pending-')) pendingFilesRef.current.delete(key);
+    else if (key) removedAttachmentIdsRef.current.add(key);
+    setDesign((current) => ({
+      ...current,
+      blocks: current.blocks.map((item) => (
+        item.id === block.id
+          ? { ...item, files: (Array.isArray(item.files) ? item.files : []).filter((entry) => String(entry.id) !== key) }
+          : item
+      )),
+    }));
   };
 
   const uploadImage = async (file, apply) => {
@@ -200,12 +298,76 @@ export default function EmailBuilder({ templateId, onSaved, onCancel }) {
     setSaving(true);
     setError(null);
     try {
-      const payload = { name: name.trim(), subject: subject.trim(), design, company_id: companyId || null };
+      const basePayload = { name: name.trim(), subject: subject.trim(), design, company_id: companyId || null };
       const saved = editingId
-        ? await apiPut(`/accounts/bulk-email/templates/${editingId}`, payload)
-        : await apiPost('/accounts/bulk-email/templates', payload);
+        ? await apiPut(`/accounts/bulk-email/templates/${editingId}`, basePayload)
+        : await apiPost('/accounts/bulk-email/templates', basePayload);
+      const templateId = saved?.id || editingId;
+      if (!templateId) throw new Error('Could not save the template.');
       if (saved?.id) setEditingId(String(saved.id));
-      onSaved?.(saved);
+
+      // Remove attachments the user deleted from the Attachments block.
+      for (const attachmentId of removedAttachmentIdsRef.current) {
+        await apiDelete(`/accounts/bulk-email/templates/${templateId}/attachments/${attachmentId}`);
+      }
+      removedAttachmentIdsRef.current = new Set();
+
+      // Upload newly attached files and store their real attachment ids in the design.
+      const pending = [];
+      for (const block of design.blocks) {
+        if (block.type !== 'attachments') continue;
+        for (const file of Array.isArray(block.files) ? block.files : []) {
+          const key = String(file.id || '');
+          if (!file.pending && !key.startsWith('pending-')) continue;
+          const localFile = pendingFilesRef.current.get(key);
+          if (localFile) pending.push({ ...file, localFile });
+        }
+      }
+      let finalDesign = design;
+      if (pending.length) {
+        const form = new FormData();
+        pending.forEach((entry) => form.append('attachments', entry.localFile));
+        const uploaded = await apiPost(`/accounts/bulk-email/templates/${templateId}/attachments`, form, 300000);
+        const uploadList = Array.isArray(uploaded?.attachments) ? uploaded.attachments : [];
+        const byName = new Map();
+        for (const item of uploadList) {
+          const key = String(item.filename || '');
+          if (!byName.has(key)) byName.set(key, []);
+          byName.get(key).push(item);
+        }
+        const replacements = new Map();
+        for (const entry of pending) {
+          const match = (byName.get(entry.name) || []).shift()
+            || uploadList.find((item) => String(item.filename || '') === entry.name);
+          if (match) {
+            replacements.set(entry.id, {
+              id: String(match.id),
+              name: match.filename || entry.name,
+              size: Number(match.size) || entry.size,
+              type: match.contentType || entry.type,
+              pending: false,
+            });
+          }
+        }
+        if (replacements.size) {
+          finalDesign = {
+            ...design,
+            blocks: design.blocks.map((block) => {
+              if (block.type !== 'attachments') return block;
+              return {
+                ...block,
+                files: (Array.isArray(block.files) ? block.files : []).map((file) => replacements.get(file.id) || file),
+              };
+            }),
+          };
+          setDesign(finalDesign);
+          await apiPut(`/accounts/bulk-email/templates/${templateId}`, {
+            name: name.trim(), subject: subject.trim(), design: finalDesign, company_id: companyId || null,
+          });
+        }
+      }
+      pendingFilesRef.current = new Map();
+      onSaved?.({ ...(saved || {}), id: templateId, design: finalDesign });
     } catch (err) {
       setError(err?.message || 'Could not save the template.');
     } finally {
@@ -312,6 +474,8 @@ export default function EmailBuilder({ templateId, onSaved, onCancel }) {
                   }}
                   onUpload={uploadImage}
                   uploading={uploading}
+                  onAttachFiles={attachFilesToBlock}
+                  onRemoveAttachment={removeAttachmentFromBlock}
                 />
               </section>
             ) : null}

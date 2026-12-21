@@ -433,6 +433,34 @@ function renderFooter(block, settings) {
     + '</td></tr>';
 }
 
+function formatAttachmentSize(size) {
+  const bytes = Number(size) || 0;
+  if (bytes <= 0) return '';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function renderAttachments(block, settings) {
+  const files = Array.isArray(block.files)
+    ? block.files.filter((file) => file && (file.name || file.filename)).slice(0, 10)
+    : [];
+  if (!files.length) return '';
+  const title = String(block.title || 'Attachments').trim() || 'Attachments';
+  const rows = files.map((file) => {
+    const name = escapeHtml(String(file.name || file.filename || 'Attachment'));
+    const size = formatAttachmentSize(file.size);
+    return `<tr><td style="padding:7px 10px;border:1px solid #e2e8f0;border-radius:8px;background:#f8fafc;font-family:${settings.fontFamily};font-size:13px;line-height:1.45;color:${settings.textColor};">`
+      + `<span style="color:${settings.linkColor};font-weight:700;">&#128206;</span> ${name}`
+      + (size ? `<span style="color:#6b7280;font-size:11.5px;"> (${escapeHtml(size)})</span>` : '')
+      + '</td></tr>';
+  }).join('<tr><td style="height:6px;font-size:0;line-height:0;">&nbsp;</td></tr>');
+  return `<tr><td class="eb-pad" style="padding:14px 32px;">`
+    + `<div style="font-family:${settings.fontFamily};font-size:11px;line-height:1.4;font-weight:700;letter-spacing:0.05em;text-transform:uppercase;color:#6b7280;margin-bottom:8px;">${escapeHtml(title)}</div>`
+    + `<table role="presentation" width="100%" border="0" cellpadding="0" cellspacing="0">${rows}</table>`
+    + '</td></tr>';
+}
+
 function renderBlock(block, settings) {
   if (!block || typeof block !== 'object') return '';
   switch (String(block.type || '')) {
@@ -448,6 +476,7 @@ function renderBlock(block, settings) {
     case 'divider': return renderDivider(block);
     case 'spacer': return renderSpacer(block);
     case 'footer': return renderFooter(block, settings);
+    case 'attachments': return renderAttachments(block, settings);
     default: return '';
   }
 }
@@ -504,6 +533,12 @@ export function designToText(design) {
           if (!item?.url) continue;
           const label = String(item.label || '').trim() || SOCIAL_LABELS[String(item.platform || '').toLowerCase()] || 'Link';
           lines.push(`${label}: ${String(item.url).trim()}`);
+        }
+        break;
+      case 'attachments':
+        for (const file of Array.isArray(block.files) ? block.files : []) {
+          const name = String(file?.name || file?.filename || '').trim();
+          if (name) lines.push(`Attachment: ${name}`);
         }
         break;
       default:

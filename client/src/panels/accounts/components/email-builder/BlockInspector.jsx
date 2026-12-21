@@ -198,7 +198,15 @@ function ImageField({ label, value, alt, onAltChange, onSrcChange, onUpload, upl
   );
 }
 
-export default function BlockInspector({ block, onChange, onUpload, uploading }) {
+function formatFileSize(size) {
+  const bytes = Number(size) || 0;
+  if (bytes <= 0) return '';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+export default function BlockInspector({ block, onChange, onUpload, uploading, onAttachFiles, onRemoveAttachment }) {
   if (!block) {
     return <div className="eb-empty-note">Select a block on the canvas to edit it.</div>;
   }
@@ -468,6 +476,57 @@ export default function BlockInspector({ block, onChange, onUpload, uploading })
             + Add social link
           </button>
         </div>
+      );
+    }
+
+    case 'attachments': {
+      const files = Array.isArray(block.files) ? block.files : [];
+      return (
+        <>
+          <Field label="Section title">
+            <input
+              className="be-input"
+              value={block.title || ''}
+              onChange={(e) => patch({ title: e.target.value })}
+              placeholder="Attachments"
+            />
+          </Field>
+          <div className="eb-attachments-editor">
+            {files.length === 0 ? (
+              <div className="eb-social-empty">No files attached yet.</div>
+            ) : files.map((file) => (
+              <div key={file.id || file.name} className="eb-attachment-row">
+                <span className="eb-attachment-file">
+                  <strong>{file.name || file.filename || 'attachment'}</strong>
+                  {Number(file.size) > 0 ? <em>{formatFileSize(file.size)}</em> : null}
+                </span>
+                <button
+                  type="button"
+                  className="eb-social-remove"
+                  title="Remove attachment"
+                  aria-label={`Remove ${file.name || 'attachment'}`}
+                  onClick={() => onRemoveAttachment?.(block, file)}
+                >x</button>
+              </div>
+            ))}
+            <label className={`be-btn-small eb-upload-btn eb-attachment-add${files.length >= 10 ? ' is-disabled' : ''}`}>
+              + Add files
+              <input
+                type="file"
+                multiple
+                hidden
+                disabled={files.length >= 10}
+                accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.csv,.txt,.zip,image/*"
+                onChange={(e) => {
+                  const list = Array.from(e.target.files || []);
+                  e.target.value = '';
+                  if (list.length) onAttachFiles?.(block, list);
+                }}
+              />
+            </label>
+            <div className="eb-inspector-hint">Attach up to 10 files, max 20 MB each. These files are attached to outgoing emails.</div>
+          </div>
+        </>
       );
     }
 

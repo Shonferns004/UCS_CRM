@@ -240,7 +240,22 @@ const [sending, setSending] = useState(false);
     () => recipients.filter((r) => selected.has(r.email)).length,
     [recipients, selected],
   );
-  const senderCapacity = selectedSenders.length * SENDER_RECIPIENT_LIMIT;
+  const senderAllocations = useMemo(() => {
+    let remainingRecipients = selectedRecipientCount;
+    return selectedSenders.map((sender) => {
+      const limit = Number(sender.daily_limit) || SENDER_RECIPIENT_LIMIT;
+      const used = Number(sender.used_today) || 0;
+      const remaining = Math.max(0, Number.isFinite(Number(sender.remaining_today)) ? Number(sender.remaining_today) : limit - used);
+      const assigned = Math.min(remaining, remainingRecipients);
+      remainingRecipients -= assigned;
+      return { sender, limit, used, remaining, assigned, projected: Math.min(limit, used + assigned) };
+    });
+  }, [selectedSenders, selectedRecipientCount]);
+  const senderAllocationById = useMemo(
+    () => new Map(senderAllocations.map((allocation) => [String(allocation.sender.id), allocation])),
+    [senderAllocations],
+  );
+  const senderCapacity = senderAllocations.reduce((sum, allocation) => sum + allocation.remaining, 0);
   const readyToSendCount = Math.min(selectedRecipientCount, senderCapacity);
   const unsentDueToLimit = Math.max(0, selectedRecipientCount - senderCapacity);
 
@@ -563,6 +578,17 @@ if (!mediaFiles.length) form.append('remove_attachments', 'true');
     }
   };
 
+  const duplicateTemplate = async (template) => {
+    setTemplateError(null);
+    try {
+      const created = await apiPost(`/accounts/bulk-email/templates/${template.id}/duplicate`, {});
+      await loadTemplates();
+      if (created?.id) setSelectedTemplateId(String(created.id));
+    } catch (e) {
+      setTemplateError(e?.message || 'Could not duplicate template.');
+    }
+  };
+
   const renameTemplate = async (template) => {
     const next = window.prompt('Rename template', template.name);
     if (next == null) return;
@@ -804,6 +830,7 @@ mediaFiles.forEach((m) => form.append('attachments', m.file));
       if (data.skipped > 0) {
         setProgress((prev) => (prev ? { ...prev, skipped: data.skipped } : prev));
       }
+      await loadSenders();
       await loadLogs();
       pollCampaign(data.log_id);
     } catch (e) {
@@ -1161,18 +1188,24 @@ mediaFiles.forEach((m) => form.append('attachments', m.file));
                 <div className="be-sender-options">
                   {senders.map((sender) => {
                     const checked = senderIds.includes(String(sender.id));
+                    const allocation = senderAllocationById.get(String(sender.id));
+                    const limit = allocation?.limit || Number(sender.daily_limit) || SENDER_RECIPIENT_LIMIT;
+                    const projected = allocation ? allocation.projected : Math.min(limit, Number(sender.used_today) || 0);
+                    const full = projected >= limit;
                     return (
                       <label key={sender.id} className={`be-sender-option${checked ? ' is-selected' : ''}`}>
                         <input type="checkbox" checked={checked} onChange={() => toggleSender(sender.id)} />
                         <span className="be-sender-option-text">
                           <strong>{sender.email}</strong>
-                          <span>{sender.display_name || senderCompanyName(sender) || 'No company'} · max {SENDER_RECIPIENT_LIMIT} emails</span>
+                          <span className={full ? 'is-limit' : ''} title={`Sent today: ${allocation?.used ?? (Number(sender.used_today) || 0)}${allocation?.assigned ? ` · in this send: ${allocation.assigned}` : ''}`}>
+                            {sender.display_name || senderCompanyName(sender) || 'No company'} · <strong>{projected}/{limit}</strong> emails{allocation?.assigned ? ` · ${allocation.assigned} in this send` : ''}{full ? ' · limit reached' : ''}
+                          </span>
                         </span>
                       </label>
                     );
                   })}
                 </div>
-                <div className="be-hint">{SENDER_RECIPIENT_LIMIT} emails per sender · {selectedSenders.length} sender{selectedSenders.length === 1 ? '' : 's'} = {senderCapacity} recipient capacity</div>
+                <div className="be-hint">{SENDER_RECIPIENT_LIMIT} emails per sender per day · remaining today: {senderCapacity} across {selectedSenders.length} sender{selectedSenders.length === 1 ? '' : 's'}</div>
                 <div className={`be-send-ready${unsentDueToLimit > 0 ? ' is-limit' : ''}`}>
                   <strong>{readyToSendCount}</strong> ready to send
                   {selectedRecipientCount > 0 ? <span> from {selectedRecipientCount} selected recipient{selectedRecipientCount === 1 ? '' : 's'}</span> : null}
@@ -1720,6 +1753,7 @@ mediaFiles.forEach((m) => form.append('attachments', m.file));
                             <button type="button" className="be-link-btn" onClick={() => editTemplate(t)}>Edit</button>
                           )}
                           <button type="button" className="be-link-btn" onClick={() => renameTemplate(t)}>Rename</button>
+                          <button type="button" className="be-link-btn" onClick={() => duplicateTemplate(t)}>Duplicate</button>
                           <button type="button" className="be-link-btn be-danger-link" onClick={() => removeTemplate(t.id)}>Delete</button>
                         </td>
                       </tr>
