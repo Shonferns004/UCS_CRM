@@ -32,6 +32,19 @@ function initialsOf(value) {
 }
 
 const SITES = { google_maps: 'Google Maps', bing_search: 'Bing search', custom: 'Custom URL' }
+function formatWaBalance(value) {
+  if (value === null || value === undefined || String(value).trim() === '') return 'Not set'
+  const n = Number(value)
+  if (!Number.isFinite(n)) return 'Not set'
+  return `₹${n.toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`
+}
+function waQualityTone(value) {
+  const q = String(value || '').toUpperCase()
+  if (q === 'GREEN') return 'is-green'
+  if (q === 'YELLOW') return 'is-amber'
+  if (q === 'RED') return 'is-red'
+  return 'is-muted'
+}
 const fmtDay = (value) => {
   if (!value) return ''
   const date = new Date(value)
@@ -41,6 +54,22 @@ const fmtDay = (value) => {
 const CAMPAIGN_STORAGE_KEY = 'wa_bulk_campaign_id'
 const ACTIVE_CAMPAIGN_STATUSES = new Set(['queued', 'processing'])
 const TERMINAL_CAMPAIGN_STATUSES = new Set(['completed', 'partial', 'failed', 'cancelled'])
+
+function dynamicUrlButtonsFor(tpl) {
+  const components = Array.isArray(tpl?.components) ? tpl.components : []
+  const buttonsComp = components.find((c) => String(c?.type || '').toUpperCase() === 'BUTTONS')
+  const buttons = Array.isArray(buttonsComp?.buttons) ? buttonsComp.buttons : []
+  return buttons
+    .map((button, index) => ({ ...(button || {}), index }))
+    .filter((button) => String(button.type || '').toUpperCase() === 'URL' && /\{\{\s*\d+\s*\}\}/.test(String(button.url || '')))
+}
+
+function fillUrlButtonValue(value, recipient = {}) {
+  return String(value || '')
+    .replace(/\{\{\s*name\s*\}\}/gi, String(recipient?.name || ''))
+    .replace(/\{\{\s*phone\s*\}\}/gi, String(recipient?.phone || ''))
+    .trim()
+}
 
 function ChevronIcon() {
   return <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6" /></svg>
@@ -76,6 +105,7 @@ export default function SocialBulkWhatsApp() {
   const [selectedTemplate, setSelectedTemplate] = useState('')
   const [templateLang, setTemplateLang] = useState('en')
   const [variables, setVariables] = useState('')
+  const [urlButtonValues, setUrlButtonValues] = useState({})
 
   const [recipients, setRecipients] = useState([])
   const [recipientSearch, setRecipientSearch] = useState('')
@@ -89,6 +119,7 @@ export default function SocialBulkWhatsApp() {
   const [statusSummary, setStatusSummary] = useState({})
   const [healthModal, setHealthModal] = useState(false)
   const [healthData, setHealthData] = useState(null)
+  const [selectedHealth, setSelectedHealth] = useState(null)
   const [previewModalOpen, setPreviewModalOpen] = useState(false)
   const [loadingFailed, setLoadingFailed] = useState(false)
   const [dismissedFailedByAccount, setDismissedFailedByAccount] = useState(() => {
@@ -294,6 +325,16 @@ export default function SocialBulkWhatsApp() {
   }, [selectedAccountId])
 
   useEffect(() => {
+    if (!selectedAccountId) { setSelectedHealth(null); return undefined }
+    let cancelled = false
+    setSelectedHealth(null)
+    apiGet(`/whatsapp/accounts/${selectedAccountId}/health`)
+      .then((data) => { if (!cancelled) setSelectedHealth(data || null) })
+      .catch(() => { if (!cancelled) setSelectedHealth(null) })
+    return () => { cancelled = true }
+  }, [selectedAccountId])
+
+  useEffect(() => {
     if (!selectedAccountId) return undefined
     let cancelled = false
     const acc = accounts.find((a) => String(a.id) === String(selectedAccountId))
@@ -331,6 +372,9 @@ export default function SocialBulkWhatsApp() {
     const count = (body.match(/\{\{\d+\}\}/g) || []).length
     if (count === 0) setVariables('')
     else setVariables(Array(count).fill('{{name}}').join(', '))
+    const nextUrlValues = {}
+    for (const button of dynamicUrlButtonsFor(tpl)) nextUrlValues[button.index] = ''
+    setUrlButtonValues(nextUrlValues)
   }, [selectedTemplate, templates])
 
   useEffect(() => {
@@ -511,10 +555,23 @@ export default function SocialBulkWhatsApp() {
     const headerComp = (selectedTpl?.components || []).find((c) => String(c.type || '').toUpperCase() === 'HEADER')
     const headerImageUrl = (headerComp?.format === 'IMAGE' || headerComp?.format === 'DOCUMENT') ? (headerComp?.example?.header_handle?.[0] || '') : ''
     const headerFormat = headerComp?.format || 'IMAGE'
+    const urlButtons = dynamicUrlButtonsFor(selectedTpl)
+    const urlButtonValuesToSend = urlButtons.map((button) => ({
+      index: button.index,
+      raw: String(urlButtonValues?.[button.index] ?? '').trim(),
+    }))
+    if (urlButtonValuesToSend.some((item) => !item.raw)) {
+      toast('error', 'Enter a value for each URL button parameter before sending.')
+      return
+    }
     const queuedRecipients = validRecipients.map((r) => ({
       phone: r.phone,
       name: r.name,
       parameters: paramsArr.map((v) => (v === '{{name}}' ? r.name : v)),
+      buttonParameters: urlButtonValuesToSend.map((item) => ({
+        index: item.index,
+        text: fillUrlButtonValue(item.raw, r) || String(r.name || r.phone || ''),
+      })),
       extractorLeadId: r.extractorLeadId || null,
       ngoId: r.ngoId || null,
       retryFailed: Boolean(r.retryFailed),
@@ -568,7 +625,10 @@ export default function SocialBulkWhatsApp() {
     } catch (e) { toast('error', e?.message || 'Could not resume the campaign') }
   }
 
-  const selectedAccountName = accounts.find((a) => String(a.id) === String(selectedAccountId))?.name || ''
+  const selectedAccount = accounts.find((a) => String(a.id) === String(selectedAccountId)) || null
+  const selectedAccountName = selectedAccount?.name || ''
+  const selectedQuality = selectedHealth?.quality || selectedHealth?.qualityRating || selectedAccount?.quality_rating || 'N/A'
+  const selectedBalance = formatWaBalance(selectedAccount?.wallet_balance)
   const statusCounts = statusSummary
   const statusTotal = Object.values(statusCounts).reduce((sum, value) => sum + (Number(value) || 0), 0)
   const failedCount = Number(statusCounts.failed || 0)
@@ -583,6 +643,7 @@ export default function SocialBulkWhatsApp() {
   const previewBody = previewComponents.find((c) => String(c.type || '').toUpperCase() === 'BODY')
   const previewFooter = previewComponents.find((c) => String(c.type || '').toUpperCase() === 'FOOTER')
   const previewButtons = (previewComponents.find((c) => String(c.type || '').toUpperCase() === 'BUTTONS')?.buttons) || []
+  const dynamicUrlButtons = dynamicUrlButtonsFor(selectedTpl)
   const previewHeaderImage = previewHeader?.format === 'IMAGE' ? (previewHeader?.example?.header_handle?.[0] || '') : ''
   const previewHeaderText = previewHeader?.format === 'TEXT' ? (previewHeader.text || '') : ''
   const fillSample = (value) => String(value || '').replace(/\{\{\s*\d+\s*\}\}/g, 'Sample')
@@ -851,15 +912,20 @@ export default function SocialBulkWhatsApp() {
                 <p>Choose the WhatsApp account, template and merge variables.</p>
               </div>
             </div>
-            <button type="button" className="bulk-pill-btn" onClick={async () => {
-              setHealthModal(true); setHealthData(null)
-              try {
-                const data = await apiGet(`/whatsapp/accounts/${selectedAccountId}/health`)
-                setHealthData(data)
-              } catch (e) { setHealthData({ error: e.message }) }
-            }}>
-              View Health
-            </button>
+            <div className="bulk-wa-health-wrap">
+              {selectedAccount && (
+                <>
+                  <span className="bulk-wa-health-chip">
+                    <small>Balance left</small>
+                    <strong>{selectedBalance}</strong>
+                  </span>
+                  <span className={`bulk-wa-health-chip ${waQualityTone(selectedQuality)}`}>
+                    <small>Quality</small>
+                    <strong>{selectedQuality === 'N/A' ? 'Unavailable' : selectedQuality}</strong>
+                  </span>
+                </>
+              )}
+            </div>
           </div>
 
           <div className="bulk-field">
@@ -895,6 +961,27 @@ export default function SocialBulkWhatsApp() {
               <input className="bulk-input" placeholder="e.g. {{name}}" value={variables} onChange={(e) => setVariables(e.target.value)} />
             </label>
           </div>
+
+          {dynamicUrlButtons.length > 0 && (
+            <>
+              <div className="bulk-wa-field-grid">
+                {dynamicUrlButtons.map((button) => (
+                  <label className="bulk-field" key={`${button.index}-${button.text || ''}`}>
+                    <span>URL BUTTON PARAMETER{button.text ? ` — ${button.text}` : ` — BUTTON ${button.index + 1}`}</span>
+                    <input
+                      className="bulk-input"
+                      value={urlButtonValues?.[button.index] ?? ''}
+                      onChange={(e) => setUrlButtonValues((prev) => ({ ...prev, [button.index]: e.target.value }))}
+                      placeholder={button.url || 'Use {{name}}, {{phone}} or a fixed value'}
+                    />
+                  </label>
+                ))}
+              </div>
+              <div className="bulk-sender-hint" style={{ marginTop: -4 }}>
+                This template has a dynamic URL button. Enter the link value — use {'{{name}}'} or {'{{phone}}'} per recipient, or a fixed value.
+              </div>
+            </>
+          )}
 
           <div className="bulk-wa-preview">
             <div className="bulk-label-row">
@@ -976,7 +1063,10 @@ export default function SocialBulkWhatsApp() {
                 <>
                   <div className="bulk-kv"><strong>Name:</strong> {healthData.account?.name}</div>
                   <div className="bulk-kv"><strong>Project:</strong> {healthData.account?.project}</div>
+                  <div className="bulk-kv"><strong>Balance left:</strong> {formatWaBalance(selectedAccount?.wallet_balance)}</div>
                   <div className="bulk-kv"><strong>Quality:</strong> {healthData.quality === 'UNKNOWN' ? 'UNKNOWN (Meta rating not available yet)' : healthData.quality}</div>
+                  <div className="bulk-kv"><strong>Messaging limit:</strong> {healthData.messagingLimit || '-'}</div>
+                  <div className="bulk-kv"><strong>Name status:</strong> {healthData.nameStatus || '-'}</div>
                   <div className="bulk-kv"><strong>Verified Name:</strong> {healthData.verifiedName}</div>
                   <div className="bulk-kv"><strong>Display Phone:</strong> {healthData.displayPhone || '—'}</div>
                   <div className="bulk-kv"><strong>Total Sent (tracked):</strong> {healthData.usage?.sent ?? 0}</div>

@@ -52,6 +52,13 @@ function normalizeQueueItem(item) {
     phone,
     name: item?.name ? String(item.name) : null,
     parameters: Array.isArray(item?.parameters) ? item.parameters.map((value) => String(value ?? '')) : [],
+    // URL-button parameters for templates whose button link has {{1}} etc.
+    buttonParameters: (Array.isArray(item?.buttonParameters) ? item.buttonParameters : [])
+      .map((bp) => ({
+        index: Number.isInteger(Number(bp?.index)) && Number(bp?.index) >= 0 ? Number(bp.index) : 0,
+        text: String(bp?.text ?? ''),
+      }))
+      .filter((bp) => bp.text.trim() !== ''),
     // Extractor-sourced rows keep their link so a successful send can be
     // recorded against the global used list.
     extractorLeadId: item?.extractorLeadId ? String(item.extractorLeadId) : null,
@@ -144,6 +151,7 @@ export async function sendBulkTemplateToRecipient({
   templateLang,
   parameters,
   parameterNames,
+  buttonParameters,
   headerImageUrl,
   headerFormat,
   recipientName,
@@ -195,6 +203,16 @@ export async function sendBulkTemplateToRecipient({
   const resolvedParameterNames = Array.isArray(parameterNames) && parameterNames.length
     ? parameterNames
     : templateParameterNames(components);
+  const urlButtons = (Array.isArray(buttonsComponent?.buttons) ? buttonsComponent.buttons : [])
+    .map((button, index) => ({ ...button, index: Number.isInteger(button?.index) ? Number(button.index) : index }))
+    .filter((button) => String(button?.type || '').toUpperCase() === 'URL' && /\{\{\s*\d+\s*\}\}/.test(String(button?.url || '')));
+  const resolvedButtonParams = Array.isArray(buttonParameters) ? buttonParameters : [];
+  for (const button of urlButtons) {
+    const supplied = resolvedButtonParams.find((item) => Number(item?.index) === Number(button.index) && String(item?.text || '').trim());
+    if (!supplied) {
+      throw badRequest(`Template URL button "${button.text || `Button ${button.index + 1}`}" needs a parameter value.`);
+    }
+  }
 
   const result = await sendTemplateMessage(
     phone,
@@ -205,6 +223,7 @@ export async function sendBulkTemplateToRecipient({
     sendHeaderUrl,
     resolvedHeaderFormat || headerFormat,
     resolvedParameterNames,
+    resolvedButtonParams,
   );
   const messageId = result?.messages?.[0]?.id || result?.id || null;
 
@@ -398,6 +417,7 @@ export async function runWhatsAppCampaign(id) {
         templateLang: campaign.template_lang,
         parameters: queue[index].parameters,
         parameterNames: campaign.parameter_names,
+        buttonParameters: queue[index].buttonParameters || [],
         headerImageUrl: campaign.header_image_url,
         headerFormat: campaign.header_format,
         recipientName: queue[index].name,

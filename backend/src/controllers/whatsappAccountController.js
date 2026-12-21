@@ -42,7 +42,7 @@ export async function getById(req, res) {
 
 export async function create(req, res) {
   try {
-    const { name, project, phone_number_id, access_token, waba_id, template_name, template_language, is_active, is_default } = req.body;
+    const { name, project, phone_number_id, access_token, waba_id, template_name, template_language, is_active, is_default, wallet_balance } = req.body;
     if (!name || !project || !phone_number_id || !access_token || !waba_id) {
       return res.status(400).json({ message: 'name, project, phone_number_id, access_token, and waba_id are required' });
     }
@@ -54,7 +54,7 @@ export async function create(req, res) {
     if (!conn.success) {
       return res.status(400).json({ message: 'Meta connection test failed: ' + conn.message });
     }
-    const account = await createAccount({ name, project, phone_number_id, access_token: trimmedToken, waba_id, template_name, template_language, is_active, is_default });
+    const account = await createAccount({ name, project, phone_number_id, access_token: trimmedToken, waba_id, template_name, template_language, is_active, is_default, wallet_balance });
     return res.status(201).json(account);
   } catch (error) {
     if (error.message.includes('already exists')) return res.status(409).json({ message: error.message });

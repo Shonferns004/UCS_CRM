@@ -1,7 +1,6 @@
 import db from '../config/db.js';
 import {
   isValidSenderEmail,
-  maskSenderPassword,
   normalizeAppPassword,
   normalizeSenderEmail,
   normalizeSmtpHost,
@@ -48,10 +47,9 @@ export async function listSenders({ activeOnly = false } = {}) {
   }
 }
 
-/** Safe list for the API/UI — the password never leaves the server. */
+/** List for the management UI. Includes the current password so admins can view it. */
 export async function listPublicSenders() {
-  const senders = await listSenders();
-  return senders.map((sender) => ({ ...sender, app_password: maskSenderPassword(sender.app_password) }));
+  return listSenders();
 }
 
 export async function listActiveSenders() {

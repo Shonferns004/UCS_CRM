@@ -317,6 +317,14 @@
 .social-bulk .bulk-step-num { width: 28px; height: 28px; border-radius: 50%; background: var(--bk-primary); color: #ffffff; font-family: var(--bk-mono); font-size: 11px; font-weight: 500; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
 .social-bulk .bulk-email-card-head h2 { margin: 0; font-size: 18px; line-height: 24px; letter-spacing: -0.01em; font-weight: 700; color: var(--bk-ink); }
 .social-bulk .bulk-email-card-head p { margin: 2px 0 0; font-size: 12px; line-height: 18px; color: var(--bk-ink-soft); }
+.social-bulk .bulk-wa-health-wrap { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
+.social-bulk .bulk-wa-health-chip { display: inline-flex; flex-direction: column; align-items: flex-start; gap: 0; padding: 5px 10px; border-radius: 10px; border: 1px solid var(--bk-line); background: var(--bk-container-low); }
+.social-bulk .bulk-wa-health-chip small { font-family: var(--bk-mono); font-size: 9px; line-height: 12px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--bk-ink-soft); }
+.social-bulk .bulk-wa-health-chip strong { font-size: 12px; line-height: 16px; font-weight: 700; color: var(--bk-ink); white-space: nowrap; }
+.social-bulk .bulk-wa-health-chip.is-green strong { color: #15803d; }
+.social-bulk .bulk-wa-health-chip.is-amber strong { color: #b45309; }
+.social-bulk .bulk-wa-health-chip.is-red strong { color: #b91c1c; }
+.social-bulk .bulk-wa-health-chip.is-muted strong { color: var(--bk-ink-soft); }
 .social-bulk .bulk-selected-pill { display: inline-flex; align-items: center; padding: 4px 11px; border-radius: 999px; background: var(--bk-variant); color: var(--bk-primary); font-family: var(--bk-mono); font-size: 11px; line-height: 16px; font-weight: 500; white-space: nowrap; }
 .social-bulk .bulk-email-source-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; align-items: start; }
 .social-bulk .bulk-email-folders { display: flex; flex-direction: column; gap: 6px; }
@@ -741,6 +749,11 @@
   background: var(--bk-container); border: 1px solid var(--bk-line); color: var(--bk-ink);
   font-family: var(--bk-mono); font-size: 10px; line-height: 16px; font-weight: 500; white-space: nowrap;
 }
+.social-bulk button.bulk-mail-chip.is-download { cursor: pointer; font: inherit; font-family: var(--bk-mono); font-size: 10px; line-height: 16px; font-weight: 600; transition: background 0.15s, border-color 0.15s, color 0.15s; }
+.social-bulk button.bulk-mail-chip.is-download:hover:not(:disabled) { background: var(--bk-primary); border-color: var(--bk-primary); color: #fff; }
+.social-bulk button.bulk-mail-chip.is-download:disabled { opacity: 0.65; cursor: wait; }
+.social-bulk .bulk-chip-spin { width: 11px; height: 11px; border-radius: 50%; border: 1.5px solid currentColor; border-top-color: transparent; animation: bulk-chip-spin 0.7s linear infinite; }
+@keyframes bulk-chip-spin { to { transform: rotate(360deg); } }
 .social-bulk .bulk-mail-detail { padding: 18px; display: flex; flex-direction: column; gap: 12px; }
 .social-bulk .bulk-mail-detail .bulk-btn-soft { align-self: flex-start; }
 .social-bulk .bulk-mail-detail h3 { margin: 0; font-size: 17px; line-height: 24px; font-weight: 700; color: var(--bk-ink); }
@@ -978,6 +991,11 @@
   line-height: 18px;
   color: var(--bk-ink-soft);
 }
+.social-bulk .bulk-tpl-table tr.is-active { background: var(--bk-variant); }
+.social-bulk .bulk-tpl-namecell { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.social-bulk .bulk-tpl-namecell > div { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.social-bulk .bulk-tpl-namecell strong { font-size: 12.5px; line-height: 18px; font-weight: 700; color: var(--bk-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.social-bulk .bulk-tpl-namecell span:not(.bulk-tpl-item-ico) { font-size: 11px; line-height: 16px; color: var(--bk-ink-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .social-bulk .bulk-tpl-library-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));

@@ -2,7 +2,6 @@ import db from '../config/db.js';
 import { resolveSocialAccess, canManageAccounts } from '../utils/socialAccess.js';
 import { listAccounts } from '../models/whatsappAccountModel.js';
 import { listSenders } from '../models/bulkEmailSenderModel.js';
-import { maskSenderPassword } from '../services/bulkEmailSenderService.js';
 
 const ACCOUNT_TYPES = new Set(['whatsapp', 'email']);
 
@@ -121,7 +120,7 @@ export async function listAccessAccounts(_req, res) {
       smtp_port: sender.smtp_port,
       is_active: sender.is_active !== false,
       company_id: sender.company_id || null,
-      app_password: maskSenderPassword(sender.app_password),
+      app_password: sender.app_password,
       assigned_user_ids: emailMap.get(String(sender.id)) || [],
     }));
 

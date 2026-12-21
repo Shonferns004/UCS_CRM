@@ -281,10 +281,14 @@ export const getJob = async (req, res) => {
 export const getSummaryStats = async (req, res) => {
   const ownerScope = await extractorOwnerScope(req.user);
   const params = [ownerScope];
+  const todaySql = "(date_trunc('day', now() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata')";
   const [jobsRes, rowsRes, leadsRes] = await Promise.all([
     db._pool.query(`SELECT COUNT(*)::int AS jobs,
                            COUNT(*) FILTER (WHERE status IN ('pending','working'))::int AS active,
-                           COUNT(*) FILTER (WHERE saved_at IS NOT NULL)::int AS saved
+                           COUNT(*) FILTER (WHERE saved_at IS NOT NULL)::int AS saved,
+                           COUNT(*) FILTER (WHERE created_at >= ${todaySql})::int AS today_jobs,
+                           COUNT(*) FILTER (WHERE created_at >= ${todaySql} AND status IN ('pending','working'))::int AS today_active,
+                           COUNT(*) FILTER (WHERE created_at >= ${todaySql} AND saved_at IS NOT NULL)::int AS today_saved
                       FROM maps_scrape_jobs
                      WHERE ($1::text IS NULL OR user_id = $1)`, params),
     db._pool.query(
@@ -293,14 +297,20 @@ export const getSummaryStats = async (req, res) => {
               COUNT(*) FILTER (WHERE r.phone <> '')::int AS with_phone,
               COUNT(*) FILTER (WHERE r.website = '')::int AS no_website,
               COUNT(*) FILTER (WHERE r.instagram <> '' OR r.facebook <> '' OR r.linkedin <> ''
-                                 OR r.tiktok <> '' OR r.youtube <> '' OR r.x <> '')::int AS with_social
+                                 OR r.tiktok <> '' OR r.youtube <> '' OR r.x <> '')::int AS with_social,
+              COUNT(*) FILTER (WHERE r.created_at >= ${todaySql})::int AS today_total,
+              COUNT(*) FILTER (WHERE r.created_at >= ${todaySql} AND r.emails <> '')::int AS today_with_email,
+              COUNT(*) FILTER (WHERE r.created_at >= ${todaySql} AND r.phone <> '')::int AS today_with_phone,
+              COUNT(*) FILTER (WHERE r.created_at >= ${todaySql} AND r.website = '')::int AS today_no_website,
+              COUNT(*) FILTER (WHERE r.created_at >= ${todaySql} AND (r.instagram <> '' OR r.facebook <> '' OR r.linkedin <> ''
+                                 OR r.tiktok <> '' OR r.youtube <> '' OR r.x <> ''))::int AS today_with_social
          FROM maps_scrape_job_rows r
          JOIN maps_scrape_jobs j ON j.id = r.job_id
         WHERE r.filtered_out = FALSE
           AND ($1::text IS NULL OR j.user_id = $1)`, params),
     db._pool.query(
       `WITH maps_leads AS (
-         SELECT DISTINCT l.id, l.phone_e164, l.email, l.email_valid, l.whatsapp_valid
+         SELECT DISTINCT l.id, l.phone_e164, l.email, l.email_valid, l.whatsapp_valid, l.captured_at
            FROM extractor_capture_batches b
            JOIN extractor_capture_batch_items bi
              ON bi.batch_id = b.batch_id AND bi.workspace_id = b.workspace_id
@@ -318,7 +328,16 @@ export const getSummaryStats = async (req, res) => {
               COUNT(DISTINCT lower(email)) FILTER (WHERE email IS NOT NULL AND email <> '')::int AS with_email,
               COUNT(DISTINCT lower(email)) FILTER (WHERE email IS NOT NULL AND email <> '' AND email_valid IS TRUE)::int AS email_valid,
               COUNT(DISTINCT lower(email)) FILTER (WHERE email IS NOT NULL AND email <> '' AND email_valid IS FALSE)::int AS email_invalid,
-              COUNT(DISTINCT lower(email)) FILTER (WHERE email IS NOT NULL AND email <> '' AND email_valid IS NULL)::int AS email_unchecked
+              COUNT(DISTINCT lower(email)) FILTER (WHERE email IS NOT NULL AND email <> '' AND email_valid IS NULL)::int AS email_unchecked,
+              COUNT(*) FILTER (WHERE captured_at >= ${todaySql})::int AS today_total,
+              COUNT(*) FILTER (WHERE captured_at >= ${todaySql} AND phone_e164 IS NOT NULL AND phone_e164 <> '')::int AS today_with_phone,
+              COUNT(*) FILTER (WHERE captured_at >= ${todaySql} AND phone_e164 IS NOT NULL AND phone_e164 <> '' AND whatsapp_valid IS TRUE)::int AS today_wa_valid,
+              COUNT(*) FILTER (WHERE captured_at >= ${todaySql} AND phone_e164 IS NOT NULL AND phone_e164 <> '' AND whatsapp_valid IS FALSE)::int AS today_wa_invalid,
+              COUNT(*) FILTER (WHERE captured_at >= ${todaySql} AND phone_e164 IS NOT NULL AND phone_e164 <> '' AND whatsapp_valid IS NULL)::int AS today_wa_unchecked,
+              COUNT(DISTINCT lower(email)) FILTER (WHERE captured_at >= ${todaySql} AND email IS NOT NULL AND email <> '')::int AS today_with_email,
+              COUNT(DISTINCT lower(email)) FILTER (WHERE captured_at >= ${todaySql} AND email IS NOT NULL AND email <> '' AND email_valid IS TRUE)::int AS today_email_valid,
+              COUNT(DISTINCT lower(email)) FILTER (WHERE captured_at >= ${todaySql} AND email IS NOT NULL AND email <> '' AND email_valid IS FALSE)::int AS today_email_invalid,
+              COUNT(DISTINCT lower(email)) FILTER (WHERE captured_at >= ${todaySql} AND email IS NOT NULL AND email <> '' AND email_valid IS NULL)::int AS today_email_unchecked
          FROM maps_leads`,
       [WORKSPACE, ownerScope],
     ),
@@ -344,6 +363,25 @@ export const getSummaryStats = async (req, res) => {
     validEmails: m.email_valid || 0,
     invalidEmails: m.email_invalid || 0,
     uncheckedEmails: m.email_unchecked || 0,
+    today: {
+      jobs: j.today_jobs || 0,
+      activeJobs: j.today_active || 0,
+      totalLeads: r.today_total || 0,
+      withEmail: r.today_with_email || 0,
+      withPhone: r.today_with_phone || 0,
+      noWebsite: r.today_no_website || 0,
+      withSocial: r.today_with_social || 0,
+      savedJobs: j.today_saved || 0,
+      savedLeads: m.today_total || 0,
+      savedWithPhone: m.today_with_phone || 0,
+      whatsappValid: m.today_wa_valid || 0,
+      whatsappInvalid: m.today_wa_invalid || 0,
+      whatsappUnchecked: m.today_wa_unchecked || 0,
+      savedWithEmail: m.today_with_email || 0,
+      validEmails: m.today_email_valid || 0,
+      invalidEmails: m.today_email_invalid || 0,
+      uncheckedEmails: m.today_email_unchecked || 0,
+    },
   });
 };
 

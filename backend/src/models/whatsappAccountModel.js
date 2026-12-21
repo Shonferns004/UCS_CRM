@@ -4,7 +4,15 @@ import config from '../config/whatsappConfig.js';
 function normalizeAccount(row) {
   if (!row) return row;
   if (typeof row.access_token === 'string') row.access_token = row.access_token.trim();
+  if (row.wallet_balance !== null && row.wallet_balance !== undefined) row.wallet_balance = Number(row.wallet_balance);
   return row;
+}
+
+function normalizeWalletBalance(value) {
+  if (value === undefined || value === null || String(value).trim() === '') return null;
+  const n = Number(value);
+  if (!Number.isFinite(n)) return null;
+  return Math.round(n * 100) / 100;
 }
 
 export async function listAccounts() {
@@ -78,7 +86,7 @@ export async function getDefaultAccount() {
   return normalizeAccount((data || [])[0] || null);
 }
 
-export async function createAccount({ name, project, phone_number_id, access_token, waba_id, template_name, template_language, hr_letter_template, hr_warning_template, is_active, is_default }) {
+export async function createAccount({ name, project, phone_number_id, access_token, waba_id, template_name, template_language, hr_letter_template, hr_warning_template, is_active, is_default, wallet_balance }) {
   if (!name || !project || !phone_number_id || !access_token || !waba_id) {
     throw new Error('name, project, phone_number_id, access_token, and waba_id are required');
   }
@@ -104,6 +112,7 @@ export async function createAccount({ name, project, phone_number_id, access_tok
       hr_warning_template: hr_warning_template || null,
       is_active: is_active !== false,
       is_default: !!is_default,
+      wallet_balance: normalizeWalletBalance(wallet_balance),
     })
     .select()
     .single();
@@ -129,6 +138,7 @@ export async function updateAccount(id, updates) {
   if (updates.hr_warning_template !== undefined) allowed.hr_warning_template = updates.hr_warning_template || null;
   if (updates.is_active !== undefined) allowed.is_active = updates.is_active;
   if (updates.is_default !== undefined) allowed.is_default = updates.is_default;
+  if (updates.wallet_balance !== undefined) allowed.wallet_balance = normalizeWalletBalance(updates.wallet_balance);
 
   if (Object.keys(allowed).length === 0) throw new Error('No fields to update');
 

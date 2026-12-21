@@ -42,6 +42,30 @@ const SETTLEMENT_TYPES = new Set([
   'quarter', 'borough', 'administrative', 'county', 'state_district', 'state', 'province', 'region',
   'city_district', 'district', 'isolated_dwelling',
 ]);
+// Many Indian suburbs only exist in OSM search results as their railway station
+// (Dahisar, Goregaon, Andheri, ...). Accept stations as a fallback and give them
+// a synthetic locality-sized bounding box so the grid search covers the area.
+const STATION_TYPES = new Set([
+  'station', 'stop', 'subway', 'train_station', 'railway_station', 'halt', 'tram_stop',
+]);
+
+export function chooseGeocodeResult(data) {
+  if (!Array.isArray(data)) return null;
+  return data.find((item) => {
+    const kind = String(item?.addresstype || '').toLowerCase();
+    const type = String(item?.type || '').toLowerCase();
+    return SETTLEMENT_TYPES.has(kind)
+      || SETTLEMENT_TYPES.has(type)
+      || STATION_TYPES.has(type)
+      || STATION_TYPES.has(kind);
+  }) || null;
+}
+
+export function isStationGeocode(item) {
+  const kind = String(item?.addresstype || '').toLowerCase();
+  const type = String(item?.type || '').toLowerCase();
+  return STATION_TYPES.has(type) || STATION_TYPES.has(kind);
+}
 
 /**
  * Resolve a city / place name to { lat, lon, bbox: [south, north, west, east] | null, displayName }.
@@ -69,13 +93,7 @@ export async function geocodeCity(city) {
     return null;
   }
 
-  const accepted = data.find((item) => {
-    const kind = String(item?.addresstype || '').toLowerCase();
-    const type = String(item?.type || '').toLowerCase();
-    // An administrative boundary or a settlement is fine; a road/railway/commercial POI is not.
-    if (SETTLEMENT_TYPES.has(kind) || SETTLEMENT_TYPES.has(type)) return true;
-    return false;
-  });
+  const accepted = chooseGeocodeResult(data);
   if (!accepted) {
     cache.set(key, { value: null, at: Date.now() });
     return null;
@@ -87,6 +105,21 @@ export async function geocodeCity(city) {
   if (Array.isArray(accepted.boundingbox) && accepted.boundingbox.length === 4) {
     const [s, n, w, e] = accepted.boundingbox.map(Number);
     if ([s, n, w, e].every(Number.isFinite) && n > s && e > w) bbox = [s, n, w, e];
+  }
+  if (isStationGeocode(accepted)) {
+    const latN = Number(coords.lat);
+    const lonN = Number(coords.lon);
+    const halfLat = 0.03;
+    const halfLon = 0.035;
+    const stationBox = [
+      Math.max(-90, latN - halfLat),
+      Math.min(90, latN + halfLat),
+      Math.max(-180, lonN - halfLon),
+      Math.min(180, lonN + halfLon),
+    ];
+    if (!bbox || (bbox[1] - bbox[0]) < (halfLat * 2) || (bbox[3] - bbox[2]) < (halfLon * 2)) {
+      bbox = stationBox;
+    }
   }
   const value = {
     lat: coords.lat,
