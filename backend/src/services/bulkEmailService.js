@@ -25,8 +25,52 @@ import {
 // (sevakLibrary/services/email.service.js) and is not involved here.
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-// Per-sender cap for one campaign so no mailbox gets more than 180 emails.
+// Per-sender cap for one day (Asia/Kolkata) across all campaigns, so no
+// mailbox gets more than 180 emails and the picker can show used/180.
 export const PER_SENDER_LIMIT = 180;
+
+/**
+ * How many emails each sender has sent (plus pending reservations from
+ * queued/processing campaigns) today. Returns Map<lowercase email, usage>.
+ */
+export async function getBulkEmailSenderUsage(emails = null) {
+  const todaySql = "(date_trunc('day', now() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata')";
+  const senderExpr = "lower(COALESCE(CASE WHEN r ? 'sender_email' THEN r->>'sender_email' ELSE c.sender_email END, ''))";
+  const params = [];
+  let emailClause = '';
+  if (Array.isArray(emails) && emails.length) {
+    params.push(emails.map((value) => String(value || '').toLowerCase().trim()).filter(Boolean));
+    emailClause = ` AND ${senderExpr} = ANY($1::text[])`;
+  }
+  const { rows } = await db._pool.query(
+    `SELECT ${senderExpr} AS email,
+            COUNT(*) FILTER (WHERE r->>'ok' = 'true')::int AS sent,
+            COUNT(*) FILTER (
+              WHERE r->>'ok' IS NULL
+                AND c.status IN ('queued', 'processing')
+                AND ${senderExpr} <> ''
+            )::int AS reserved
+       FROM bulk_email_logs c
+       CROSS JOIN LATERAL jsonb_array_elements(
+         CASE WHEN jsonb_typeof(c.recipients) = 'array' THEN c.recipients ELSE '[]'::jsonb END
+       ) AS r
+      WHERE c.created_at >= ${todaySql}${emailClause}
+      GROUP BY 1`,
+    params,
+  );
+  const usage = new Map();
+  for (const row of rows) {
+    if (!row.email) continue;
+    usage.set(String(row.email).toLowerCase(), {
+      sent: Number(row.sent) || 0,
+      reserved: Number(row.reserved) || 0,
+      used: (Number(row.sent) || 0) + (Number(row.reserved) || 0),
+      limit: PER_SENDER_LIMIT,
+      remaining: Math.max(0, PER_SENDER_LIMIT - (Number(row.sent) || 0) - (Number(row.reserved) || 0)),
+    });
+  }
+  return usage;
+}
 
 // A campaign sends in small parallel batches with a pause between them so a
 // 300-400 email blast does not trip Gmail's rate limits. Defaults match the
@@ -425,29 +469,42 @@ export async function createBulkEmailCampaign({ subject, text, html, source, rec
   const skipped = requested.length - sendable.length;
   if (!sendable.length) throw new Error('All selected recipients have unsubscribed');
 
-  // Fill each selected sender up to 180 recipients before moving to the next.
-  // Recipients beyond total capacity stay unsent (ok: null, no sender).
-  const capacity = senders.length * PER_SENDER_LIMIT;
-  const senderPlan = senders.map((sender) => ({
+  // Fill each selected sender only up to its remaining 180/day quota before
+  // moving to the next. Recipients beyond total remaining capacity stay unsent.
+  const senderUsage = await getBulkEmailSenderUsage(senders.map((sender) => sender.email));
+  const senderRemaining = senders.map((sender) => (
+    senderUsage.get(String(sender.email || '').toLowerCase())?.remaining ?? PER_SENDER_LIMIT
+  ));
+  const capacity = senderRemaining.reduce((sum, value) => sum + value, 0);
+  if (capacity <= 0) {
+    throw new Error(`All selected sender emails have already reached the ${PER_SENDER_LIMIT}/day limit. Select another sender or try again tomorrow.`);
+  }
+  const senderPlan = senders.map((sender, index) => ({
     id: String(sender.id),
     email: sender.email,
     display_name: sender.display_name || null,
     limit: PER_SENDER_LIMIT,
+    remaining_at_queue: senderRemaining[index],
     assigned: 0,
   }));
-  const rows = sendable.map((recipient, index) => {
-    const slot = index < capacity ? Math.floor(index / PER_SENDER_LIMIT) : -1;
-    const sender = slot >= 0 ? senders[slot] : null;
-    if (sender) senderPlan[slot].assigned += 1;
-    return {
+  const rows = [];
+  let senderCursor = 0;
+  for (const recipient of sendable) {
+    while (senderCursor < senders.length && (senderRemaining[senderCursor] || 0) <= 0) senderCursor += 1;
+    const sender = senderCursor < senders.length ? senders[senderCursor] : null;
+    if (sender) {
+      senderRemaining[senderCursor] -= 1;
+      senderPlan[senderCursor].assigned += 1;
+    }
+    rows.push({
       email: recipient.email,
       name: recipient.name,
       ok: null,
       error: null,
       sender_id: sender ? String(sender.id) : null,
       sender_email: sender ? sender.email : null,
-    };
-  });
+    });
+  }
   const unsent = Math.max(0, rows.length - capacity);
 
   const { rows: inserted } = await db._pool.query(
@@ -1006,13 +1063,49 @@ export async function getBulkEmailTemplate(id) {
 
 export async function getBulkEmailTemplateAttachments(id) {
   const { rows } = await db._pool.query(
-    `SELECT id, filename, content_type
+    `SELECT id, filename, content_type, octet_length(data)::int AS size
        FROM bulk_email_attachments
       WHERE owner_type = 'template' AND owner_id = $1::bigint
       ORDER BY sort_order ASC, id ASC`,
     [id],
   );
-  return rows.map((r) => ({ id: r.id, filename: r.filename, contentType: r.content_type || 'application/octet-stream' }));
+  return rows.map((r) => ({
+    id: r.id,
+    filename: r.filename,
+    contentType: r.content_type || 'application/octet-stream',
+    size: Number(r.size) || 0,
+  }));
+}
+
+export async function addBulkEmailTemplateAttachments(id, attachments = []) {
+  const exists = await db._pool.query('SELECT 1 FROM bulk_email_templates WHERE id = $1::bigint', [id]);
+  if (!exists.rows.length) return null;
+  const next = await db._pool.query(
+    `SELECT COALESCE(MAX(sort_order) + 1, 0)::int AS next
+       FROM bulk_email_attachments
+      WHERE owner_type = 'template' AND owner_id = $1::bigint`,
+    [id],
+  );
+  let order = Number(next.rows[0]?.next) || 0;
+  for (const file of Array.isArray(attachments) ? attachments : []) {
+    if (!file?.content) continue;
+    await db._pool.query(
+      `INSERT INTO bulk_email_attachments (owner_type, owner_id, filename, content_type, data, sort_order)
+       VALUES ('template', $1, $2, $3, $4, $5)`,
+      [id, file.filename || 'attachment', file.contentType || 'application/octet-stream', file.content, order],
+    );
+    order += 1;
+  }
+  return getBulkEmailTemplateAttachments(id);
+}
+
+export async function deleteBulkEmailTemplateAttachment(id, attachmentId) {
+  const { rowCount } = await db._pool.query(
+    `DELETE FROM bulk_email_attachments
+      WHERE owner_type = 'template' AND owner_id = $1::bigint AND id = $2::bigint`,
+    [id, attachmentId],
+  );
+  return rowCount > 0;
 }
 
 export async function getBulkEmailTemplateAttachment(id, attachmentId = null) {
@@ -1138,6 +1231,48 @@ export async function updateBulkEmailTemplate(id, { name, subject, body, attachm
   }
 
   return getBulkEmailTemplate(id);
+}
+
+export async function duplicateBulkEmailTemplate(id, createdBy = null) {
+  const { rows } = await db._pool.query('SELECT * FROM bulk_email_templates WHERE id = $1::bigint', [id]);
+  const original = rows[0];
+  if (!original) return null;
+  const root = `${String(original.name || 'Template').trim()} (Copy)`.slice(0, 180);
+  let name = root;
+  for (let index = 2; index < 1000; index += 1) {
+    const exists = await db._pool.query('SELECT 1 FROM bulk_email_templates WHERE name = $1 LIMIT 1', [name]);
+    if (!exists.rows.length) break;
+    name = `${root} ${index}`;
+  }
+  const inserted = await db._pool.query(
+    `INSERT INTO bulk_email_templates
+       (name, subject, body, created_by, attachment_name, attachment_type, attachment_data,
+        design, html, company_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10)
+     RETURNING id`,
+    [
+      name,
+      original.subject,
+      original.body,
+      createdBy || original.created_by || null,
+      original.attachment_name || null,
+      original.attachment_type || null,
+      original.attachment_data || null,
+      original.design ? JSON.stringify(original.design) : null,
+      original.html || null,
+      original.company_id || null,
+    ],
+  );
+  const newId = inserted.rows[0].id;
+  await db._pool.query(
+    `INSERT INTO bulk_email_attachments (owner_type, owner_id, filename, content_type, data, sort_order)
+     SELECT 'template', $1::bigint, filename, content_type, data, sort_order
+       FROM bulk_email_attachments
+      WHERE owner_type = 'template' AND owner_id = $2::bigint
+      ORDER BY sort_order ASC, id ASC`,
+    [newId, id],
+  );
+  return getBulkEmailTemplate(newId);
 }
 
 export async function deleteBulkEmailTemplate(id) {

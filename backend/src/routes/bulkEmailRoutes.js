@@ -2,11 +2,14 @@ import { Router } from 'express';
 import multer from 'multer';
 import { authenticateRole } from '../middleware/authMiddleware.js';
 import {
+  addTemplateAttachments,
   cancelCampaign,
   createSender,
   createTemplate,
   deleteSender,
   deleteTemplate,
+  deleteTemplateAttachment,
+  duplicateTemplate,
   getLog,
   getTemplate,
   getTemplateAttachment,
@@ -80,6 +83,9 @@ router.get('/templates/:id/attachments', roles, listTemplateAttachments);
 router.get('/templates/:id/attachments/:aid', roles, getTemplateAttachment);
 router.get('/templates/:id', roles, getTemplate);
 router.post('/templates', roles, handleUpload, createTemplate);
+router.post('/templates/:id/attachments', roles, handleUpload, addTemplateAttachments);
+router.delete('/templates/:id/attachments/:aid', roles, deleteTemplateAttachment);
+router.post('/templates/:id/duplicate', roles, duplicateTemplate);
 router.put('/templates/:id', roles, handleUpload, updateTemplate);
 router.delete('/templates/:id', roles, deleteTemplate);
 router.post('/assets', roles, handleImageUpload, uploadAsset);

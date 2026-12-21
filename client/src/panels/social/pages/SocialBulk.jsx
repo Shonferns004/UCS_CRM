@@ -395,6 +395,19 @@ function BulkEmailComposer({ prefill }) {
       setSubject(template.subject || '')
       setBody(template.body || '')
       setHtmlBody(template.has_design ? (template.html || '') : '')
+      setAttachments([])
+      if (template?.has_attachment || Number(template?.attachment_count) > 0) {
+        try {
+          const meta = await apiGet(`/accounts/bulk-email/templates/${template.id}/attachments`)
+          const files = []
+          for (const a of Array.isArray(meta?.attachments) ? meta.attachments : []) {
+            const blob = await apiGetBlob(`/accounts/bulk-email/templates/${template.id}/attachments/${a.id}`)
+            files.push(new File([blob], a.filename || 'attachment', { type: a.contentType || blob.type || 'application/octet-stream' }))
+          }
+          if (templateReqRef.current !== reqId) return
+          setAttachments(files)
+        } catch { /* template attachments load best-effort */ }
+      }
     } catch (e) {
       if (templateReqRef.current === reqId) setError(e?.message || 'Could not load the template.')
     } finally {
@@ -427,7 +440,22 @@ function BulkEmailComposer({ prefill }) {
     () => recipients.filter((r) => selected.has(r.email)).length,
     [recipients, selected],
   )
-  const senderCapacity = selectedSenders.length * SENDER_RECIPIENT_LIMIT
+  const senderAllocations = useMemo(() => {
+    let remainingRecipients = selectedRecipientCount
+    return selectedSenders.map((sender) => {
+      const limit = Number(sender.daily_limit) || SENDER_RECIPIENT_LIMIT
+      const used = Number(sender.used_today) || 0
+      const remaining = Math.max(0, Number.isFinite(Number(sender.remaining_today)) ? Number(sender.remaining_today) : limit - used)
+      const assigned = Math.min(remaining, remainingRecipients)
+      remainingRecipients -= assigned
+      return { sender, limit, used, remaining, assigned, projected: Math.min(limit, used + assigned) }
+    })
+  }, [selectedSenders, selectedRecipientCount])
+  const senderAllocationById = useMemo(
+    () => new Map(senderAllocations.map((allocation) => [String(allocation.sender.id), allocation])),
+    [senderAllocations],
+  )
+  const senderCapacity = senderAllocations.reduce((sum, allocation) => sum + allocation.remaining, 0)
   const readyToSendCount = Math.min(selectedRecipientCount, senderCapacity)
   const unsentDueToLimit = Math.max(0, selectedRecipientCount - senderCapacity)
 
@@ -562,7 +590,7 @@ function BulkEmailComposer({ prefill }) {
       const unsent = Number(data?.unsent) || 0
       toast('success', `Bulk email queued for ${data?.total || chosen.length} recipient(s)${unsent > 0 ? ` · ${unsent} will stay unsent (180/email limit)` : ''}.`)
       setSelected(new Set())
-      window.setTimeout(() => { setRecipientsVersion((v) => v + 1); setInsightsVersion((v) => v + 1) }, 1800)
+      window.setTimeout(() => { setRecipientsVersion((v) => v + 1); setInsightsVersion((v) => v + 1); loadSenders() }, 1800)
     } catch (e) {
       setError(e?.message || 'Could not send the campaign.')
       toast('error', e?.message || 'Could not send the campaign.')
@@ -840,19 +868,25 @@ function BulkEmailComposer({ prefill }) {
               <div className="bulk-sender-options">
                 {sendersForCompany.map((s) => {
                   const checked = senderIds.includes(String(s.id))
+                  const allocation = senderAllocationById.get(String(s.id))
+                  const limit = allocation?.limit || Number(s.daily_limit) || SENDER_RECIPIENT_LIMIT
+                  const projected = allocation ? allocation.projected : Math.min(limit, Number(s.used_today) || 0)
+                  const full = projected >= limit
                   return (
                     <label key={s.id} className={`bulk-sender-option${checked ? ' is-selected' : ''}`}>
                       <input type="checkbox" checked={checked} onChange={() => toggleSender(s.id)} />
                       <span className="bulk-sender-option-text">
                         <strong>{s.email}</strong>
-                        <span>{s.display_name || companyName(s.company_id) || 'No company'} · max {SENDER_RECIPIENT_LIMIT} emails</span>
+                        <span className={full ? 'is-limit' : ''} title={`Sent today: ${allocation?.used ?? (Number(s.used_today) || 0)}${allocation?.assigned ? ` · in this send: ${allocation.assigned}` : ''}`}>
+                          {s.display_name || companyName(s.company_id) || 'No company'} · <strong>{projected}/{limit}</strong> emails{allocation?.assigned ? ` · ${allocation.assigned} in this send` : ''}{full ? ' · limit reached' : ''}
+                        </span>
                       </span>
                     </label>
                   )
                 })}
               </div>
               <div className="bulk-sender-hint">
-                {SENDER_RECIPIENT_LIMIT} emails per sender · {selectedSenders.length} sender{selectedSenders.length === 1 ? '' : 's'} = {senderCapacity} recipient capacity
+                {SENDER_RECIPIENT_LIMIT} emails per sender per day · remaining today: {senderCapacity} across {selectedSenders.length} sender{selectedSenders.length === 1 ? '' : 's'}
               </div>
               <div className={`bulk-send-ready${unsentDueToLimit > 0 ? ' is-limit' : ''}`}>
                 <strong>{readyToSendCount}</strong> ready to send
@@ -1598,6 +1632,14 @@ function EmailTemplatesPanel({ onUse, onOpenBuilder, refreshKey, canManage = fal
     } catch (e) { setError(e?.message || 'Could not rename template.') }
   }
 
+  const duplicateTemplate = async (t) => {
+    try {
+      const created = await apiPost(`/accounts/bulk-email/templates/${t.id}/duplicate`, {})
+      await load()
+      toast('success', `Template duplicated as "${created?.name || `${t.name} (Copy)`}".`)
+    } catch (e) { setError(e?.message || 'Could not duplicate template.') }
+  }
+
   const use = async (t) => {
     try {
       const full = t.has_design || t.has_html ? await apiGet(`/accounts/bulk-email/templates/${t.id}`) : t
@@ -1712,6 +1754,7 @@ function EmailTemplatesPanel({ onUse, onOpenBuilder, refreshKey, canManage = fal
                           <>
                             <button type="button" className="bulk-mini-btn" onClick={() => editTemplate(t)} title="Edit name, subject and body">Edit</button>
                             <button type="button" className="bulk-mini-btn" onClick={() => renameTemplate(t)} title="Rename this template">Rename</button>
+                            <button type="button" className="bulk-mini-btn" onClick={() => duplicateTemplate(t)} title="Duplicate this template">Duplicate</button>
                             <button type="button" className="bulk-mini-btn" onClick={() => onOpenBuilder(String(t.id))} title="Edit this template in Email Builder">Builder</button>
                             <button type="button" className="bulk-mini-btn is-danger" onClick={() => remove(t)}>Delete</button>
                           </>
@@ -1804,6 +1847,14 @@ function EmailTemplateLibrary({ refreshKey, activeId, canManage, onEdit, onNew, 
     } catch (e) { setError(e?.message || 'Could not rename the template.') }
   }
 
+  const duplicateTemplate = async (template) => {
+    try {
+      const created = await apiPost(`/accounts/bulk-email/templates/${template.id}/duplicate`, {})
+      await load()
+      toast('success', `Template duplicated as "${created?.name || `${template.name} (Copy)`}".`)
+    } catch (e) { setError(e?.message || 'Could not duplicate the template.') }
+  }
+
   const use = async (template) => {
     try {
       const full = template.has_design || template.has_html
@@ -1877,6 +1928,7 @@ function EmailTemplateLibrary({ refreshKey, activeId, canManage, onEdit, onNew, 
                       <div className="bulk-template-actions">
                         <button type="button" className="bulk-mini-btn is-primary" onClick={() => onEdit(t.id)}>Edit</button>
                         <button type="button" className="bulk-mini-btn" onClick={() => renameTemplate(t)}>Rename</button>
+                        <button type="button" className="bulk-mini-btn" onClick={() => duplicateTemplate(t)}>Duplicate</button>
                         <button type="button" className="bulk-mini-btn" onClick={() => use(t)}>Use</button>
                         {editable && (
                           <button type="button" className="bulk-mini-btn is-danger" onClick={() => remove(t)}>Delete</button>
