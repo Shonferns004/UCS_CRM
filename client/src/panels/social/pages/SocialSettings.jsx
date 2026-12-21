@@ -415,12 +415,23 @@ function SocialWaAccounts() {
                   <div className="sset-wa-token-row">
                     <div className="sset-wa-token-copy">
                       <span className="sset-wa-label">Access token</span>
-                      <div className="sset-wa-token">{token ? (isRevealed ? token : '••••••••••••••••••••') : '—'}</div>
+                      <div className={`sset-wa-token${isRevealed ? ' is-revealed' : ''}`}>{token ? (isRevealed ? token : '••••••••••••••••••••') : '—'}</div>
                     </div>
                     {token && (
-                      <button type="button" className="sset-wa-show" onClick={() => setRevealed((prev) => ({ ...prev, [acc.id]: !prev[acc.id] }))}>
-                        {isRevealed ? 'Hide' : 'Show'}
-                      </button>
+                      <div className="sset-wa-token-actions">
+                        <button
+                          type="button"
+                          className="sset-wa-copy sset-wa-token-copy-btn"
+                          onClick={() => copyValue(`token-${acc.id}`, token)}
+                          aria-label={copied === `token-${acc.id}` ? 'Access token copied' : 'Copy access token'}
+                          title={copied === `token-${acc.id}` ? 'Copied' : 'Copy access token'}
+                        >
+                          <SettingsIcon name={copied === `token-${acc.id}` ? 'check' : 'copy'} size={15} />
+                        </button>
+                        <button type="button" className="sset-wa-show" onClick={() => setRevealed((prev) => ({ ...prev, [acc.id]: !prev[acc.id] }))}>
+                          {isRevealed ? 'Hide' : 'Show'}
+                        </button>
+                      </div>
                     )}
                   </div>
                 </div>

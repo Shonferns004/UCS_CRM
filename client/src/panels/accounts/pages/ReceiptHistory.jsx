@@ -21,16 +21,24 @@ const TEMPLATES = { manncar: ReceiptTemplate_MannCar, ashray: ReceiptTemplate_As
 const DB_TO_TEMPLATE = { mann: 'manncar', aflf: 'ashray', bsct: 'beingsevak' };
 const PROJECT_LABELS = { mann: 'Mann Care Foundation', aflf: 'Ashray For Life Foundation', bsct: 'Being Sevak Charitable Trust' };
 
+// Meta template on the current Ashray receipt WABA (1106816875510017).
+const ASHRAY_RECEIPT_TEMPLATE = 'ashray_recipit_2';
+const LEGACY_ASHRAY_TEMPLATES = new Set(['ashray_receipt', 'aflf_receipt', 'ashray_receipt_2']);
+
 const WA_TPL = {
   bsct: { metaTemplate: 'bsct_receipt_2', metaLang: 'en' },
   mann: { metaTemplate: 'mann_receipt', metaLang: 'en' },
-  aflf: { metaTemplate: 'ashray_receipt', metaLang: 'en' },
+  aflf: { metaTemplate: ASHRAY_RECEIPT_TEMPLATE, metaLang: 'en' },
 };
 function getWaSettings(project) {
   const d = WA_TPL[project] || WA_TPL.bsct;
   try {
     const o = JSON.parse(localStorage.getItem('receipt_template_settings') || '{}')[project];
-    return o ? { metaTemplate: o.metaTemplate || d.metaTemplate, metaLang: o.metaLang || d.metaLang } : d;
+    if (!o) return d;
+    const metaTemplate = project === 'aflf' && LEGACY_ASHRAY_TEMPLATES.has(o.metaTemplate)
+      ? ASHRAY_RECEIPT_TEMPLATE
+      : o.metaTemplate;
+    return { metaTemplate: metaTemplate || d.metaTemplate, metaLang: o.metaLang || d.metaLang };
   } catch { return d; }
 }
 

@@ -105,6 +105,20 @@
 .social-mp .mp-form-row { display: grid; gap: 10px; }
 .social-mp .mp-row-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .social-mp .mp-row-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.social-mp .mp-combo { position: relative; min-width: 0; }
+.social-mp .mp-combo-trigger { text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-right: 32px; }
+.social-mp .mp-combo-trigger > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.social-mp .mp-combo-trigger > span.is-placeholder { color: var(--mp-ink-muted); }
+.social-mp .mp-combo.is-open .mp-combo-trigger { box-shadow: 0 0 0 2px var(--mp-primary); background: var(--mp-container-low); }
+.social-mp .mp-combo-menu { position: absolute; z-index: 90; top: calc(100% + 6px); left: 0; width: min(300px, 90vw); min-width: 100%; padding: 6px; border-radius: 12px; border: 1px solid var(--mp-line); background: var(--mp-card); box-shadow: 0 12px 32px rgba(20, 25, 18, 0.16); display: flex; flex-direction: column; gap: 6px; }
+.social-mp .mp-combo-search { display: flex; align-items: center; gap: 6px; padding: 6px 9px; border-radius: 9px; border: 1px solid var(--mp-line); background: var(--mp-container-low); color: var(--mp-ink-soft); }
+.social-mp .mp-combo-search:focus-within { border-color: var(--mp-primary); box-shadow: 0 0 0 2px var(--mp-variant); }
+.social-mp .mp-combo-search input { flex: 1; min-width: 0; border: none; outline: none; background: transparent; color: var(--mp-ink); font-size: 12px; line-height: 18px; font-family: inherit; }
+.social-mp .mp-combo-options { max-height: 250px; overflow-y: auto; display: flex; flex-direction: column; gap: 1px; scrollbar-width: thin; }
+.social-mp .mp-combo-option { display: block; width: 100%; text-align: left; border: none; background: transparent; color: var(--mp-ink); padding: 7px 9px; border-radius: 8px; font-size: 12px; line-height: 17px; cursor: pointer; }
+.social-mp .mp-combo-option:hover { background: var(--mp-container-low); }
+.social-mp .mp-combo-option.is-selected { background: var(--mp-variant); color: var(--mp-primary); font-weight: 600; }
+.social-mp .mp-combo-empty { padding: 10px 9px; font-size: 11.5px; color: var(--mp-ink-muted); text-align: center; }
 .social-mp .mp-row-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .social-mp .mp-folder-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .social-mp .mp-folder-select { flex: 1 1 180px; min-width: 0; }

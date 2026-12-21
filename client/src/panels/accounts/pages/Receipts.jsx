@@ -19,10 +19,14 @@ import { API_BASE as apiBase } from '../../../lib/apiBase'
 // The send queue only. bsct_receipt_2 is the live Meta template; ReceiptHistory
 // already sends it, and the queue was still going out on the retired
 // bsct_receipt. Everything else (the PDF design, Template Settings) is untouched.
+// Meta template on the current Ashray receipt WABA (1106816875510017).
+const ASHRAY_RECEIPT_TEMPLATE = 'ashray_recipit_2'
+const LEGACY_ASHRAY_TEMPLATES = new Set(['ashray_receipt', 'aflf_receipt', 'ashray_receipt_2'])
+
 const NGO_MAP = {
   bsct: { label: 'Being Sevak', comp: ReceiptTemplateBeingSevak, metaTemplate: 'bsct_receipt_2', metaLang: 'en' },
   mann: { label: 'Mann Care', comp: ReceiptTemplateManncar, metaTemplate: 'mann_receipt', metaLang: 'en' },
-  aflf: { label: 'Ashray', comp: ReceiptTemplateAshray, metaTemplate: 'ashray_receipt', metaLang: 'en' },
+  aflf: { label: 'Ashray', comp: ReceiptTemplateAshray, metaTemplate: ASHRAY_RECEIPT_TEMPLATE, metaLang: 'en' },
 }
 
 function getNgoSettings(project) {
@@ -33,10 +37,13 @@ function getNgoSettings(project) {
     const overrides = JSON.parse(saved)
     const o = overrides[project]
     if (!o) return defaults
+    const metaTemplate = project === 'aflf' && LEGACY_ASHRAY_TEMPLATES.has(o.metaTemplate)
+      ? ASHRAY_RECEIPT_TEMPLATE
+      : o.metaTemplate
     return {
       label: defaults.label,
       comp: NGO_MAP[o.receiptDesign]?.comp || defaults.comp,
-      metaTemplate: o.metaTemplate || defaults.metaTemplate,
+      metaTemplate: metaTemplate || defaults.metaTemplate,
       metaLang: o.metaLang || defaults.metaLang,
     }
   } catch { return defaults }

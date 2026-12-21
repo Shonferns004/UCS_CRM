@@ -13,17 +13,29 @@ const RECEIPT_DESIGNS = [
   { value: 'ashray', label: 'Ashray' },
 ]
 
+// Meta template on the current Ashray receipt WABA (1106816875510017).
+const ASHRAY_RECEIPT_TEMPLATE = 'ashray_recipit_2'
+const LEGACY_ASHRAY_TEMPLATES = new Set(['ashray_receipt', 'aflf_receipt', 'ashray_receipt_2'])
+
 const DEFAULTS = {
   bsct: { receiptDesign: 'beingsevak', metaTemplate: 'bsct_receipt', metaLang: 'en' },
   mann: { receiptDesign: 'manncar', metaTemplate: 'mann_receipt', metaLang: 'en' },
-  aflf: { receiptDesign: 'ashray', metaTemplate: 'ashray_receipt', metaLang: 'en' },
+  aflf: { receiptDesign: 'ashray', metaTemplate: ASHRAY_RECEIPT_TEMPLATE, metaLang: 'en' },
+}
+
+function normalizeStoredSettings(saved) {
+  const next = { ...DEFAULTS, ...(saved || {}) }
+  if (next.aflf && LEGACY_ASHRAY_TEMPLATES.has(next.aflf.metaTemplate)) {
+    next.aflf = { ...next.aflf, metaTemplate: ASHRAY_RECEIPT_TEMPLATE }
+  }
+  return next
 }
 
 export default function TemplateSettings() {
   const [settings, setSettings] = useState(() => {
     try {
       const saved = localStorage.getItem('receipt_template_settings')
-      return saved ? JSON.parse(saved) : { ...DEFAULTS }
+      return saved ? normalizeStoredSettings(JSON.parse(saved)) : { ...DEFAULTS }
     } catch { return { ...DEFAULTS } }
   })
   const [metaTemplates, setMetaTemplates] = useState([])

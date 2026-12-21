@@ -1,4 +1,6 @@
 import ExcelJS from 'exceljs';
+import { State as GeoState, City as GeoCity } from 'country-state-city';
+import { getDistricts as getIndiaDistricts } from 'india-location-kit';
 import db from '../config/db.js';
 import { extractorOwnerScope, folderVisibilitySql, leadVisibilitySql, ownerIdOf } from '../utils/socialAccess.js';
 import { TECH_COLUMNS, SOCIAL_COLUMNS, LEAD_COLUMNS } from '../maps-scraper/constants.js';
@@ -9,6 +11,50 @@ import { ingestCaptureBatch, newBatchId, normaliseBatch, WORKSPACE } from '../ex
 import { getValidationProgressByJob } from '../services/mapsValidationProgress.js';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+const EXTRA_CITIES = {
+  MH: [
+    'Dahisar', 'Dahisar East', 'Dahisar West', 'Borivali', 'Borivali East', 'Borivali West',
+    'Kandivali', 'Kandivali East', 'Kandivali West', 'Malad', 'Malad East', 'Malad West',
+    'Goregaon', 'Goregaon East', 'Goregaon West', 'Jogeshwari', 'Jogeshwari East', 'Jogeshwari West',
+    'Andheri', 'Andheri East', 'Andheri West', 'Bandra', 'Bandra East', 'Bandra West',
+    'Kurla', 'Ghatkopar', 'Ghatkopar East', 'Ghatkopar West', 'Powai', 'Vikhroli',
+    'Mulund', 'Mulund East', 'Mulund West', 'Bhandup', 'Chembur', 'Dadar', 'Worli', 'Colaba',
+    'Thane', 'Thane East', 'Thane West', 'Navi Mumbai', 'Panvel', 'Mira Road', 'Bhayandar',
+  ],
+};
+
+let cachedLocations = null;
+export const listLocations = async (_req, res) => {
+  try {
+    if (!cachedLocations) {
+      const states = GeoState.getStatesOfCountry('IN').map((s) => ({ code: s.isoCode, name: s.name }));
+      const citiesByState = {};
+      const districtsByState = {};
+      const districtCodeAlias = { CT: 'CG', DH: 'DN', OR: 'OD', UT: 'UK' };
+      for (const state of states) {
+        const names = GeoCity.getCitiesOfState('IN', state.code)
+          .map((c) => String(c.name || '').trim())
+          .filter(Boolean);
+        const merged = [...new Set([...names, ...(EXTRA_CITIES[state.code] || [])])];
+        citiesByState[state.code] = merged.sort((a, b) => a.localeCompare(b));
+        try {
+          const districtCode = districtCodeAlias[state.code] || state.code;
+          const districts = (getIndiaDistricts(districtCode) || [])
+            .map((d) => String(d.name || '').trim())
+            .filter(Boolean);
+          districtsByState[state.code] = [...new Set(districts)].sort((a, b) => a.localeCompare(b));
+        } catch {
+          districtsByState[state.code] = [];
+        }
+      }
+      cachedLocations = { states, citiesByState, districtsByState };
+    }
+    return res.json(cachedLocations);
+  } catch (error) {
+    return res.status(500).json({ message: error?.message || 'Could not load locations.' });
+  }
+};
 
 function asInt(v, fallback, lo, hi) {
   const n = Number(v);
@@ -49,6 +95,8 @@ function publicParams(params = {}) {
     hasPhone: Boolean(params.hasPhone),
     noWebsite: Boolean(params.noWebsite),
     hasEmail: Boolean(params.hasEmail),
+    state: params.state || '',
+    district: params.district || '',
     lang: params.lang || 'en',
     country: params.country || '',
     maxTime: params.maxTime || 300,
@@ -130,6 +178,8 @@ export const createJob = async (req, res) => {
   const body = req.body || {};
   const businessType = cleanStr(body.businessType, 120);
   const city = cleanStr(body.city, 120);
+  const state = cleanStr(body.state, 80);
+  const district = cleanStr(body.district, 100);
   const keywordInput = cleanStr(body.keyword, 300);
   if (!businessType && !keywordInput) {
     return res.status(400).json({ message: 'Enter a business type (what to search for).' });
@@ -160,11 +210,11 @@ export const createJob = async (req, res) => {
   let bbox = null;
   if (city) {
     let geo = null;
-    try { geo = await geocodeCity(city); } catch (err) {
-      return res.status(502).json({ message: `City lookup failed: ${err?.message || err}. Try again or enter coordinates.` });
+    try { geo = await geocodeCity(city, { state, district }); } catch (err) {
+      return res.status(502).json({ message: `City lookup failed: ${err?.message || err}. Try again or choose another city.` });
     }
     if (!geo) {
-      return res.status(400).json({ message: `Could not find the city "${city}". Enter one city or area, for example "Mumbai, Maharashtra".` });
+      return res.status(400).json({ message: `Could not find the city "${city}"${state ? ` in ${state}` : ''}. Choose a city from the list or try a nearby city.` });
     }
     lat = geo.lat;
     lon = geo.lon;
@@ -218,6 +268,8 @@ export const createJob = async (req, res) => {
 
   const params = {
     businessType,
+    state,
+    district,
     depth,
     grid,
     zoom: asInt(body.zoom, 15, 3, 21),
