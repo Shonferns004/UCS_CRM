@@ -45,8 +45,40 @@ async function getJobStatus(jobId) {
   }
 }
 
+const KEYWORD_STOP = new Set(['the', 'and', 'for', 'with', 'near', 'in', 'at', 'of', 'to']);
+
+function normalizeKeywordToken(token) {
+  let t = String(token || '').toLowerCase().trim();
+  if (!t) return '';
+  if (t.endsWith('ies') && t.length > 4) t = `${t.slice(0, -3)}y`;
+  else if (t.endsWith('es') && t.length > 4) t = t.slice(0, -2);
+  else if (t.endsWith('s') && t.length > 3) t = t.slice(0, -1);
+  return t;
+}
+
+function rowMatchesKeyword(row, businessType) {
+  const text = String(businessType || '').trim();
+  if (!text) return true;
+  const tokens = text
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean)
+    .map(normalizeKeywordToken)
+    .filter((token) => token.length >= 3 && !KEYWORD_STOP.has(token));
+  if (!tokens.length) return true;
+  const haystack = [
+    row?.title,
+    row?.category,
+    row?.categories,
+    row?.category_label,
+    row?.categoryLabel,
+  ].map((v) => String(v || '').toLowerCase()).join(' ');
+  return tokens.every((token) => haystack.includes(token));
+}
+
 function failsPreFilter(row, params) {
   const num = (v) => toNumber(v);
+  if (params.strictKeyword !== false && !rowMatchesKeyword(row, params.businessType)) return true;
   if (params.minRating && num(row.review_rating) < params.minRating) return true;
   if (params.minReviews && toNumber(row.review_count, (x) => parseInt(x, 10)) < params.minReviews) return true;
   if (params.noWebsite && row.website) return true;
@@ -525,4 +557,4 @@ export function startMapsScraperWorker() {
   console.log(`[maps-scraper] worker started (up to ${MAX_CONCURRENT_JOBS} parallel scrapes)`);
 }
 
-export const __test__ = { failsPreFilter, computePercentForTest: null, intentScore };
+export const __test__ = { failsPreFilter, rowMatchesKeyword, computePercentForTest: null, intentScore };

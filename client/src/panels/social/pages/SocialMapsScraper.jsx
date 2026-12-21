@@ -93,6 +93,8 @@ const MUMBAI_DISTRICT_CITIES = {
   'Mumbai City': [
     'Mumbai City', 'Mumbai', 'Colaba', 'Dadar', 'Worli', 'Fort', 'Byculla', 'Marine Lines', 'Girgaon',
     'Kalbadevi', 'Tardeo', 'Malabar Hill', 'Lower Parel', 'Parel', 'Mahim', 'Matunga', 'Sion, Mumbai',
+    'Mahalaxmi', 'Mahalakshmi', 'Haji Ali', 'Sewri', 'Wadala', 'Dharavi', 'Mazagaon',
+    'Churchgate', 'Charni Road', 'Grant Road', 'Mumbai Central',
   ],
   Thane: [
     'Thane', 'Thane East', 'Thane West', 'Mira Road', 'Bhayandar', 'Kalyan', 'Dombivli', 'Ulhasnagar',
