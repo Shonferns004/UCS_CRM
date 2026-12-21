@@ -21,6 +21,10 @@ const EXTRA_CITIES = {
     'Kurla', 'Ghatkopar', 'Ghatkopar East', 'Ghatkopar West', 'Powai', 'Vikhroli',
     'Mulund', 'Mulund East', 'Mulund West', 'Bhandup', 'Chembur', 'Dadar', 'Worli', 'Colaba',
     'Thane', 'Thane East', 'Thane West', 'Navi Mumbai', 'Panvel', 'Mira Road', 'Bhayandar',
+    'Mahalaxmi', 'Mahalakshmi', 'Haji Ali', 'Lower Parel', 'Parel', 'Tardeo', 'Worli', 'Colaba',
+    'Dadar', 'Fort', 'Byculla', 'Marine Lines', 'Girgaon', 'Kalbadevi', 'Malabar Hill', 'Mahim',
+    'Matunga', 'Sewri', 'Wadala', 'Dharavi', 'Mazagaon', 'Churchgate', 'Charni Road', 'Grant Road',
+    'Mumbai Central', 'Bandra Kurla Complex', 'BKC',
   ],
 };
 
