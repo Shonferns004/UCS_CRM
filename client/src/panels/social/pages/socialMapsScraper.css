@@ -302,3 +302,5 @@
   .social-mp .mp-row-2, .social-mp .mp-row-3, .social-mp .mp-row-4 { grid-template-columns: 1fr; }
   .social-mp .mp-form-foot { align-items: flex-end; flex-direction: column; }
 }
+
+.social-mp .mp-folder-filters .mp-search { flex: 1 1 260px; min-width: 220px; }
