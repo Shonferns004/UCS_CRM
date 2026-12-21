@@ -90,7 +90,11 @@ async function getVisibleFolder(req, res, { notFound = 'Folder not found.' } = {
   return { folder, viewerScope };
 }
 
-function folderLeadWhere(folderId, viewerScope, category = '') {
+function cleanSearch(value) {
+  return String(value || '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
+}
+
+function folderLeadWhere(folderId, viewerScope, category = '', search = '') {
   const params = [folderId, WORKSPACE];
   let clause = 'folder_id = $1 AND workspace_id = $2';
   if (viewerScope) {
@@ -101,6 +105,14 @@ function folderLeadWhere(folderId, viewerScope, category = '') {
     params.push(category);
     clause += ` AND COALESCE(NULLIF(BTRIM(category_label), ''), 'Uncategorized') = $${params.length}`;
   }
+  if (search) {
+    params.push(`%${search.replace(/[%_\\]/g, '\\$&')}%`);
+    const p = `$${params.length}`;
+    clause += ` AND (COALESCE(display_name, '') ILIKE ${p} OR COALESCE(phone_e164, '') ILIKE ${p}
+      OR COALESCE(phone_raw, '') ILIKE ${p} OR COALESCE(email, '') ILIKE ${p}
+      OR COALESCE(category_label, '') ILIKE ${p} OR COALESCE(address, '') ILIKE ${p}
+      OR COALESCE(website, '') ILIKE ${p})`;
+  }
   return { clause, params };
 }
 
@@ -110,8 +122,9 @@ export const listFolderLeads = async (req, res) => {
   const { folder, viewerScope } = visible;
   const limit = Math.min(500, Math.max(1, Number(req.query.limit) || 200));
   const category = cleanCategory(req.query.category);
+  const search = cleanSearch(req.query.search);
   const baseWhere = folderLeadWhere(folder.id, viewerScope);
-  const filteredWhere = folderLeadWhere(folder.id, viewerScope, category);
+  const filteredWhere = folderLeadWhere(folder.id, viewerScope, category, search);
   const leadsParams = [...filteredWhere.params, limit];
   const [leadsRes, catsRes, allRes] = await Promise.all([
     db._pool.query(
@@ -144,6 +157,7 @@ export const listFolderLeads = async (req, res) => {
     total: rows[0]?.total_count || 0,
     allTotal: allRes.rows[0]?.n || 0,
     category: category || '',
+    search: search || '',
     categories: catsRes.rows.map((row) => ({ name: row.name, count: Number(row.count) || 0 })),
     leads: rows.map((r) => ({
       id: r.id,
@@ -183,7 +197,8 @@ export const exportFolderLeads = async (req, res) => {
   if (!visible) return undefined;
   const { folder, viewerScope } = visible;
   const category = cleanCategory(req.query.category);
-  const where = folderLeadWhere(folder.id, viewerScope, category);
+  const search = cleanSearch(req.query.search);
+  const where = folderLeadWhere(folder.id, viewerScope, category, search);
   const { rows } = await db._pool.query(
     `SELECT display_name, phone_e164, phone_raw, whatsapp_valid, email, email_valid,
             email_status, website, category_label, address, captured_at
