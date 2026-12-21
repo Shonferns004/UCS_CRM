@@ -29,6 +29,23 @@ const MAX_BODY_CHARS = 500 * 1024;
 const DEFAULT_SINCE_DAYS = 15;
 const DEFAULT_FETCH_LIMIT = 100;
 
+// Delivery failure / bounce notices from mailer-daemon, postmaster and Mail
+// Delivery Subsystem belong in the Mailbox "Failed" folder, never in Inbox.
+const BOUNCE_SQL = `(
+  lower(COALESCE(from_name, '')) LIKE '%mail delivery subsystem%'
+  OR lower(COALESCE(from_name, '')) LIKE '%mail delivery system%'
+  OR lower(COALESCE(from_email, '')) LIKE 'mailer-daemon@%'
+  OR lower(COALESCE(from_email, '')) LIKE 'mail-daemon@%'
+  OR lower(COALESCE(from_email, '')) LIKE 'postmaster@%'
+  OR lower(COALESCE(subject, '')) LIKE '%delivery status notification%'
+  OR lower(COALESCE(subject, '')) LIKE '%undelivered mail%'
+  OR lower(COALESCE(subject, '')) LIKE '%returned mail%'
+  OR lower(COALESCE(subject, '')) LIKE '%delivery has failed%'
+  OR lower(COALESCE(subject, '')) LIKE '%delivery failure%'
+  OR lower(COALESCE(subject, '')) LIKE '%mail delivery failed%'
+  OR lower(COALESCE(subject, '')) LIKE '%failure notice%'
+)`;
+
 const normalizeEmail = (value) => String(value || '').toLowerCase().trim();
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -465,9 +482,18 @@ export async function listMailboxMessages({ email, folder = 'INBOX', search = ''
   const accountEmail = normalizeEmail(email);
   if (!accountEmail) throw new Error('Mailbox email is required');
 
-  const folderName = String(folder || '').toLowerCase() === 'sent' ? 'Sent' : INBOX;
-  const params = [accountEmail, folderName];
-  const where = ['account_email = $1', 'folder = $2'];
+  const requestedFolder = String(folder || '').toLowerCase();
+  let folderName = INBOX;
+  let folderClause = `folder = 'INBOX' AND NOT ${BOUNCE_SQL}`;
+  if (requestedFolder === 'sent') {
+    folderName = 'Sent';
+    folderClause = `folder = 'Sent'`;
+  } else if (requestedFolder === 'failed' || requestedFolder === 'bounce' || requestedFolder === 'bounces') {
+    folderName = 'Failed';
+    folderClause = `folder = 'INBOX' AND ${BOUNCE_SQL}`;
+  }
+  const params = [accountEmail];
+  const where = ['account_email = $1', folderClause];
 
   const term = String(search || '').trim();
   if (term) {
@@ -495,8 +521,10 @@ export async function listMailboxMessages({ email, folder = 'INBOX', search = ''
       listParams,
     ),
     db._pool.query(
-      `SELECT COUNT(*) FILTER (WHERE folder = 'INBOX')::int AS inbox_total,
-              COUNT(*) FILTER (WHERE folder = 'INBOX' AND is_read = FALSE)::int AS unread,
+      `SELECT COUNT(*) FILTER (WHERE folder = 'INBOX' AND NOT ${BOUNCE_SQL})::int AS inbox_total,
+              COUNT(*) FILTER (WHERE folder = 'INBOX' AND NOT ${BOUNCE_SQL} AND is_read = FALSE)::int AS unread,
+              COUNT(*) FILTER (WHERE folder = 'INBOX' AND ${BOUNCE_SQL})::int AS failed_total,
+              COUNT(*) FILTER (WHERE folder = 'INBOX' AND ${BOUNCE_SQL} AND is_read = FALSE)::int AS failed_unread,
               COUNT(*) FILTER (WHERE folder = 'Sent')::int AS sent_total
          FROM email_messages
         WHERE account_email = $1`,
@@ -517,6 +545,8 @@ export async function listMailboxMessages({ email, folder = 'INBOX', search = ''
     total: filtered[0]?.total || 0,
     inbox_total: counts[0]?.inbox_total || 0,
     sent_total: counts[0]?.sent_total || 0,
+    failed_total: counts[0]?.failed_total || 0,
+    failed_unread: counts[0]?.failed_unread || 0,
     unread: counts[0]?.unread || 0,
     last_synced_at: state?.last_synced_at || null,
     last_error: state?.last_error || null,

@@ -1,6 +1,7 @@
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import * as XLSX from 'xlsx'
 import { api } from '../../../api/auth'
+import { parsePhoneRecipientLines } from '../../accounts/utils/recipientList'
 import { toast } from '../../../components/Toast'
 import BulkProgressModal from '../../accounts/components/BulkProgressModal'
 import ConfirmBulkModal from '../../accounts/components/ConfirmBulkModal'
@@ -87,6 +88,8 @@ export default function SocialBulkWhatsApp() {
   const [loadingStations, setLoadingStations] = useState(false)
   const [fetchingRecipients, setFetchingRecipients] = useState(false)
   const [sheetFiles, setSheetFiles] = useState([])
+  const [manualMode, setManualMode] = useState('write')
+  const [manualLeadsText, setManualLeadsText] = useState('')
   const fileRef = useRef(null)
 
   const [extractorLeads, setExtractorLeads] = useState([])
@@ -434,6 +437,21 @@ export default function SocialBulkWhatsApp() {
     setSelectedRecipients([])
   }
 
+  const manualRecipients = useMemo(() => parsePhoneRecipientLines(manualLeadsText).map((lead) => ({
+    name: lead.name,
+    phone: lead.phone,
+    station: '',
+    ngo: '',
+    source: 'manual',
+    valid: normalizePhone(lead.phone).length >= 10,
+  })), [manualLeadsText])
+
+  useEffect(() => {
+    if (mode !== 'manual' || manualMode !== 'write') return
+    setRecipients(dedupeByPhone(manualRecipients))
+    setSelectedRecipients([])
+  }, [mode, manualMode, manualRecipients])
+
   const fetchStationRecipients = async () => {
     if (!selectedStations.length) return
     setFetchingRecipients(true)
@@ -576,12 +594,12 @@ export default function SocialBulkWhatsApp() {
       ngoId: r.ngoId || null,
       retryFailed: Boolean(r.retryFailed),
     }))
-    // Manual sources (sheet upload / station donors / loaded failures) are
-    // deliberate operator sends, so they should not be blocked just because a
-    // number was messaged in an earlier campaign. Extractor leads still keep
-    // the global unused-only rule.
+    // Manual sources (manual write / sheet upload / station donors / loaded failures)
+    // are deliberate operator sends, so they should not be blocked just because a
+    // number was messaged in an earlier campaign. Extractor leads still keep the
+    // global unused-only rule.
     const allowResend = validRecipients.length > 0 && validRecipients.every((r) =>
-      r.retryFailed || r.source === 'sheet' || r.source === 'station' || r.source === 'failed')
+      r.retryFailed || r.source === 'manual' || r.source === 'sheet' || r.source === 'station' || r.source === 'failed')
     try {
       const campaign = await apiPost('/whatsapp/campaigns', {
         name: `Bulk - ${accounts.find((a) => String(a.id) === String(selectedAccountId))?.name || 'WhatsApp'} - ${new Date().toISOString().slice(0, 10)}`,
@@ -717,7 +735,7 @@ export default function SocialBulkWhatsApp() {
             <label className="bulk-field">
               <span>SOURCE</span>
               <select className="bulk-input bulk-select" value={mode} onChange={(e) => { setMode(e.target.value); setRecipientSearch('') }}>
-                <option value="sheet">Sheet Upload</option>
+                <option value="manual">Manual Leads</option>
                 <option value="station">Station / Donor</option>
                 <option value="extractor">Saved Leads</option>
               </select>
@@ -759,14 +777,34 @@ export default function SocialBulkWhatsApp() {
             )}
           </div>
 
-          {mode === 'sheet' && (
-            <div className="bulk-dropzone">
-              <div className="bulk-dropzone-left">
-                <input ref={fileRef} type="file" accept=".xlsx,.xls,.csv" multiple hidden onChange={(e) => { if (e.target.files?.length) handleSheetFiles(e.target.files); e.target.value = '' }} />
-                <button type="button" className="bulk-btn-outline" onClick={() => fileRef.current?.click()}>Choose Files</button>
-                <span className="bulk-dropzone-files">{sheetFiles.length ? sheetFiles.join(', ') : 'No file chosen'}</span>
+          {mode === 'manual' && (
+            <div className="bulk-subpanel">
+              <div className="bulk-manual-modes" role="tablist" aria-label="Manual WhatsApp leads mode">
+                <button type="button" role="tab" aria-selected={manualMode === 'write'} className={`bulk-folder-chip${manualMode === 'write' ? ' is-active' : ''}`} onClick={() => setManualMode('write')}>Write manually</button>
+                <button type="button" role="tab" aria-selected={manualMode === 'sheet'} className={`bulk-folder-chip${manualMode === 'sheet' ? ' is-active' : ''}`} onClick={() => { setManualMode('sheet'); setRecipients([]); setSelectedRecipients([]) }}>Upload sheet</button>
               </div>
-              <span className="bulk-dropzone-hint">Upload sheet with Name and Phone columns. Accepted: .xlsx, .xls, .csv</span>
+              {manualMode === 'write' ? (
+                <div className="bulk-field">
+                  <span>NAME &amp; PHONE</span>
+                  <textarea
+                    className="bulk-input bulk-textarea"
+                    rows={4}
+                    value={manualLeadsText}
+                    onChange={(e) => setManualLeadsText(e.target.value)}
+                    placeholder={'Riya Sharma, 9876543210\nAmit Patel, 919876543211'}
+                  />
+                  <span className="bulk-sender-hint">One lead per line with name and phone — e.g. <strong>Name, 9876543210</strong> (phone-only also works). {manualRecipients.length ? `${manualRecipients.length} lead${manualRecipients.length === 1 ? '' : 's'} parsed.` : ''}</span>
+                </div>
+              ) : (
+                <div className="bulk-dropzone">
+                  <div className="bulk-dropzone-left">
+                    <input ref={fileRef} type="file" accept=".xlsx,.xls,.csv" multiple hidden onChange={(e) => { if (e.target.files?.length) handleSheetFiles(e.target.files); e.target.value = '' }} />
+                    <button type="button" className="bulk-btn-outline" onClick={() => fileRef.current?.click()}>Choose Files</button>
+                    <span className="bulk-dropzone-files">{sheetFiles.length ? sheetFiles.join(', ') : 'No file chosen'}</span>
+                  </div>
+                  <span className="bulk-dropzone-hint">Upload sheet with Name and Phone columns. Accepted: .xlsx, .xls, .csv</span>
+                </div>
+              )}
             </div>
           )}
 

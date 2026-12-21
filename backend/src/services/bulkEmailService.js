@@ -25,6 +25,8 @@ import {
 // (sevakLibrary/services/email.service.js) and is not involved here.
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+// Per-sender cap for one campaign so no mailbox gets more than 180 emails.
+export const PER_SENDER_LIMIT = 180;
 
 // A campaign sends in small parallel batches with a pause between them so a
 // 300-400 email blast does not trip Gmail's rate limits. Defaults match the
@@ -78,31 +80,56 @@ function assertUsableSender(sender) {
   return sender;
 }
 
-/** Sender picked in the UI when a campaign is queued. */
-async function resolveSenderForSend(senderId) {
-  if (!senderId) throw new Error('Select a sender email before sending');
-  const sender = await getSenderById(senderId);
-  return assertUsableSender(sender);
+/** Senders picked in the UI when a campaign is queued. */
+async function resolveSendersForSend(senderIds) {
+  const list = Array.isArray(senderIds) ? senderIds : [senderIds];
+  const ids = [...new Set(
+    list
+      .map((value) => Number(value))
+      .filter((value) => Number.isInteger(value) && value > 0),
+  )];
+  if (!ids.length) throw new Error('Select at least one sender email before sending');
+  const senders = [];
+  for (const id of ids) {
+    const sender = await getSenderById(id);
+    if (!sender) throw new Error(`Sender #${id} was not found`);
+    senders.push(assertUsableSender(sender));
+  }
+  return senders;
 }
 
 /**
- * Sender used when a campaign actually runs. Resume reads the sender stored on
- * the campaign. A campaign whose sender was deleted fails loudly instead of
- * quietly switching accounts; only campaigns queued before sender selection
- * existed fall back to the first active sender.
+ * Senders used when a campaign actually runs. Resume reads the sender plan
+ * stored on the campaign. A campaign whose sender was deleted fails loudly
+ * instead of quietly switching accounts; only campaigns queued before sender
+ * selection existed fall back to the first active sender.
  */
-async function resolveSenderForCampaign(campaign) {
+async function resolveSendersForCampaign(campaign) {
+  const plan = Array.isArray(campaign.sender_plan) ? campaign.sender_plan : [];
+  if (plan.length) {
+    const senders = [];
+    for (const item of plan) {
+      let sender = null;
+      if (item?.id) sender = await getSenderById(item.id);
+      if (!sender && item?.email) sender = await getSenderByEmail(item.email);
+      if (!sender) {
+        throw new Error(`Sender ${item?.email || item?.id || ''} is no longer available. Add it again or start a new campaign.`);
+      }
+      senders.push(assertUsableSender(sender));
+    }
+    return senders;
+  }
   if (campaign.sender_id) {
     const byId = await getSenderById(campaign.sender_id);
-    if (byId) return assertUsableSender(byId);
+    if (byId) return [assertUsableSender(byId)];
   }
   if (campaign.sender_email) {
     const byEmail = await getSenderByEmail(campaign.sender_email);
-    if (byEmail) return assertUsableSender(byEmail);
+    if (byEmail) return [assertUsableSender(byEmail)];
     throw new Error(`Sender ${campaign.sender_email} is no longer available. Add it again or start a new campaign.`);
   }
   const [first] = await listActiveSenders();
-  return assertUsableSender(first || null);
+  return [assertUsableSender(first || null)];
 }
 
 /**
@@ -356,7 +383,7 @@ async function finishCampaign(id, recipients, status, lastError = null) {
  * so a crash or restart cannot lose the record of the campaign. Sending itself
  * happens in the background via runBulkEmailCampaign().
  */
-export async function createBulkEmailCampaign({ subject, text, html, source, recipients, attachments, createdBy, senderId, ownerUserId = null } = {}) {
+export async function createBulkEmailCampaign({ subject, text, html, source, recipients, attachments, createdBy, senderId, senderIds, ownerUserId = null } = {}) {
   let requested = normalizeRecipients(recipients);
   if (!requested.length) throw new Error('No valid recipients selected');
   if (!String(subject || '').trim()) throw new Error('Subject is required');
@@ -386,27 +413,48 @@ export async function createBulkEmailCampaign({ subject, text, html, source, rec
     if (!requested.length) throw new Error('No SMTP-valid extractor emails selected');
   }
 
-  // Fail before creating the campaign row: a queued campaign must always have a
-  // usable sender, otherwise Resume would keep failing.
-  const sender = await resolveSenderForSend(senderId);
+  // Fail before creating the campaign row: a queued campaign must always have
+  // usable sender(s), otherwise Resume would keep failing.
+  const senders = await resolveSendersForSend(
+    Array.isArray(senderIds) && senderIds.length ? senderIds : senderId,
+  );
+  const primarySender = senders[0];
 
   const unsubscribed = await getUnsubscribedSet();
   const sendable = requested.filter((recipient) => !unsubscribed.has(recipient.email));
   const skipped = requested.length - sendable.length;
   if (!sendable.length) throw new Error('All selected recipients have unsubscribed');
 
-  const rows = sendable.map((recipient) => ({
-    email: recipient.email,
-    name: recipient.name,
-    ok: null,
-    error: null,
+  // Fill each selected sender up to 180 recipients before moving to the next.
+  // Recipients beyond total capacity stay unsent (ok: null, no sender).
+  const capacity = senders.length * PER_SENDER_LIMIT;
+  const senderPlan = senders.map((sender) => ({
+    id: String(sender.id),
+    email: sender.email,
+    display_name: sender.display_name || null,
+    limit: PER_SENDER_LIMIT,
+    assigned: 0,
   }));
+  const rows = sendable.map((recipient, index) => {
+    const slot = index < capacity ? Math.floor(index / PER_SENDER_LIMIT) : -1;
+    const sender = slot >= 0 ? senders[slot] : null;
+    if (sender) senderPlan[slot].assigned += 1;
+    return {
+      email: recipient.email,
+      name: recipient.name,
+      ok: null,
+      error: null,
+      sender_id: sender ? String(sender.id) : null,
+      sender_email: sender ? sender.email : null,
+    };
+  });
+  const unsent = Math.max(0, rows.length - capacity);
 
   const { rows: inserted } = await db._pool.query(
     `INSERT INTO bulk_email_logs
        (subject, body, html, source, total_recipients, sent_count, failed_count,
-        processed_count, recipients, created_by, status, sender_id, sender_email)
-     VALUES ($1, $2, $3, $4, $5, 0, 0, 0, $6::jsonb, $7, 'queued', $8, $9)
+        processed_count, recipients, created_by, status, sender_id, sender_email, sender_plan)
+     VALUES ($1, $2, $3, $4, $5, 0, 0, 0, $6::jsonb, $7, 'queued', $8, $9, $10::jsonb)
      RETURNING id, status, total_recipients, created_at`,
     [
       String(subject).trim(),
@@ -416,8 +464,9 @@ export async function createBulkEmailCampaign({ subject, text, html, source, rec
       rows.length,
       JSON.stringify(rows),
       createdBy || null,
-      sender.id,
-      sender.email,
+      primarySender.id,
+      primarySender.email,
+      JSON.stringify(senderPlan),
     ],
   );
 
@@ -442,41 +491,48 @@ export async function createBulkEmailCampaign({ subject, text, html, source, rec
     });
   }
 
-  // Mirror the campaign into the sender's mailbox "Sent" folder so the Mailbox
-  // tab can show exactly what went out. One row PER RECIPIENT, like Gmail, so a
-  // 39-recipient campaign lists 39 sent messages instead of one "39 recipients"
-  // row. Bodies are not duplicated: the reading pane falls back to the campaign
-  // copy on bulk_email_logs when the Sent row has none. Best effort only.
+  // Mirror the campaign into each assigned sender's mailbox "Sent" folder so
+  // the Mailbox tab shows exactly what went out and from which account. One
+  // row PER RECIPIENT, like Gmail. Bodies are not duplicated: the reading pane
+  // falls back to the campaign copy on bulk_email_logs when the Sent row has
+  // none. Recipients left unsent (beyond sender capacity) get no Sent row.
   try {
-    const domain = String(sender.email).split('@')[1] || 'ucs-crm';
     const snippet = String(text || '').replace(/\s+/g, ' ').trim().slice(0, 240);
-    const recipientRows = rows.map((recipient, index) => ({
-      idx: index,
-      email: recipient.email,
-      name: recipient.name || null,
-    }));
-    await db._pool.query(
-      `INSERT INTO email_messages
-         (account_email, folder, message_id, from_email, from_name, to_email, to_name, subject, snippet,
-          body_text, body_html, has_attachments, attachments, received_at, is_read, campaign_id)
-       SELECT $1::text, 'Sent',
-              'sent-campaign-' || $2::bigint || '-' || r.idx || '@' || $3::text,
-              $1::text, $4::text, r.email, r.name, $5::text, $6::text,
-              NULL, NULL, $7::boolean, $8::jsonb, NOW(), TRUE, $2::bigint
-         FROM jsonb_to_recordset($9::jsonb) AS r(idx int, email text, name text)
-       ON CONFLICT (account_email, message_id) DO NOTHING`,
-      [
-        sender.email,
-        campaignId,
-        domain,
-        sender.display_name || null,
-        String(subject).trim(),
-        snippet,
-        attachmentMeta.length > 0,
-        JSON.stringify(attachmentMeta),
-        JSON.stringify(recipientRows),
-      ],
-    );
+    const senderByEmail = new Map(senders.map((sender) => [String(sender.email || '').toLowerCase(), sender]));
+    const grouped = new Map();
+    rows.forEach((recipient, index) => {
+      if (!recipient.sender_email) return;
+      const key = String(recipient.sender_email).toLowerCase();
+      if (!grouped.has(key)) grouped.set(key, []);
+      grouped.get(key).push({ idx: index, email: recipient.email, name: recipient.name || null });
+    });
+    for (const [key, recipientRows] of grouped) {
+      const sender = senderByEmail.get(key);
+      if (!sender || !recipientRows.length) continue;
+      const domain = String(sender.email).split('@')[1] || 'ucs-crm';
+      await db._pool.query(
+        `INSERT INTO email_messages
+           (account_email, folder, message_id, from_email, from_name, to_email, to_name, subject, snippet,
+            body_text, body_html, has_attachments, attachments, received_at, is_read, campaign_id)
+         SELECT $1::text, 'Sent',
+                'sent-campaign-' || $2::bigint || '-' || r.idx || '@' || $3::text,
+                $1::text, $4::text, r.email, r.name, $5::text, $6::text,
+                NULL, NULL, $7::boolean, $8::jsonb, NOW(), TRUE, $2::bigint
+           FROM jsonb_to_recordset($9::jsonb) AS r(idx int, email text, name text)
+         ON CONFLICT (account_email, message_id) DO NOTHING`,
+        [
+          sender.email,
+          campaignId,
+          domain,
+          sender.display_name || null,
+          String(subject).trim(),
+          snippet,
+          attachmentMeta.length > 0,
+          JSON.stringify(attachmentMeta),
+          JSON.stringify(recipientRows),
+        ],
+      );
+    }
   } catch (error) {
     console.error('Bulk email sent-mail mirror failed:', error?.message || error);
   }
@@ -514,6 +570,14 @@ export async function createBulkEmailCampaign({ subject, text, html, source, rec
     status: inserted[0].status,
     total: inserted[0].total_recipients,
     skipped,
+    capacity,
+    unsent,
+    senders: senderPlan.map((plan) => ({
+      id: plan.id,
+      email: plan.email,
+      limit: plan.limit,
+      assigned: plan.assigned,
+    })),
   };
 }
 
@@ -532,7 +596,10 @@ export async function runBulkEmailCampaign(id, { unsubscribeBaseUrl } = {}) {
       name: recipient.name || null,
       ok: recipient.ok === true ? true : recipient.ok === false ? false : null,
       error: recipient.error || null,
+      sender_id: recipient.sender_id || null,
+      sender_email: recipient.sender_email || null,
     }));
+    const hasSenderPlan = Array.isArray(campaign.sender_plan) && campaign.sender_plan.length > 0;
 
     cancelRequests.delete(key);
     await db._pool.query(
@@ -550,22 +617,21 @@ export async function runBulkEmailCampaign(id, { unsubscribeBaseUrl } = {}) {
       .filter((index) => index >= 0);
 
     if (!pendingIndexes.length) {
-      await finishCampaign(id, recipients, countResults(recipients).failed > 0 ? 'partial' : 'completed');
-      return { status: 'completed' };
+      const { failed } = countResults(recipients);
+      const finalStatus = failed > 0 ? (failed < recipients.length ? 'partial' : 'failed') : 'completed';
+      await finishCampaign(id, recipients, finalStatus);
+      return { status: finalStatus };
     }
 
-    const sender = await resolveSenderForCampaign(campaign);
-    // Keep the log pointing at the sender actually used, including campaigns
-    // queued before sender selection existed.
-    if (String(campaign.sender_id || '') !== String(sender.id) || campaign.sender_email !== sender.email) {
+    const senders = await resolveSendersForCampaign(campaign);
+    const primarySender = senders[0];
+    // Keep legacy single-sender campaigns pointing at the sender actually used.
+    if (!hasSenderPlan && (String(campaign.sender_id || '') !== String(primarySender.id) || campaign.sender_email !== primarySender.email)) {
       await db._pool.query(
         `UPDATE bulk_email_logs SET sender_id = $2, sender_email = $3 WHERE id = $1::bigint`,
-        [id, sender.id, sender.email],
+        [id, primarySender.id, primarySender.email],
       );
     }
-
-    const transporter = getTransportForSender(sender);
-    const fromHeader = buildSenderFromHeader(sender);
     const inline = campaign.html
       ? await buildInlineImageAttachments(campaign.html)
       : { html: campaign.html, attachments: [] };
@@ -609,73 +675,116 @@ export async function runBulkEmailCampaign(id, { unsubscribeBaseUrl } = {}) {
     const batchSize = campaignBatchSize();
     const delayMs = campaignBatchDelayMs();
 
-    for (let i = 0; i < pendingIndexes.length; i += batchSize) {
-      if (cancelRequests.has(key)) {
-        cancelRequests.delete(key);
-        await finishCampaign(id, recipients, 'cancelled');
-        return { status: 'cancelled' };
+    // Assign pending recipients to their sender slot. Recipients beyond the
+    // selected senders' total 180-per-sender capacity stay unsent (no sender).
+    const senderById = new Map(senders.map((item) => [String(item.id), item]));
+    const senderByEmail = new Map(senders.map((item) => [String(item.email || '').toLowerCase(), item]));
+    const pendingBySender = new Map();
+    for (const recipientIndex of pendingIndexes) {
+      const recipient = recipients[recipientIndex];
+      let sender = null;
+      if (hasSenderPlan) {
+        if (recipient.sender_email) sender = senderByEmail.get(String(recipient.sender_email).toLowerCase()) || null;
+        if (!sender && recipient.sender_id) sender = senderById.get(String(recipient.sender_id)) || null;
+        if (!sender) continue; // beyond capacity — remains unsent
+      } else {
+        sender = primarySender;
+        if (!recipient.sender_id && !recipient.sender_email) {
+          recipient.sender_id = String(sender.id);
+          recipient.sender_email = sender.email;
+        }
       }
-
-      const batchIndexes = pendingIndexes.slice(i, i + batchSize);
-      const settled = await Promise.allSettled(batchIndexes.map(async (recipientIndex) => {
-        const recipient = recipients[recipientIndex];
-        // Manual sends (source === 'manual') are one-off messages, not
-        // marketing campaigns, so they must not carry the unsubscribe footer
-        // or List-Unsubscribe headers.
-        const includeUnsubscribe = String(campaign.source || '').toLowerCase() !== 'manual';
-        const unsubscribeUrl = includeUnsubscribe
-          ? buildUnsubscribeUrl(unsubscribeBaseUrl, recipient.email)
-          : '';
-        const personalizedText = personalize(campaign.body, recipient);
-        const personalizedHtml = htmlTemplate
-          ? personalize(htmlTemplate, recipient, { html: true })
-          : textToHtml(personalizedText);
-
-        const htmlWithUnsubscribe = includeUnsubscribe
-          ? appendUnsubscribeHtml(personalizedHtml, unsubscribeUrl)
-          : personalizedHtml;
-        const trackingPixel = buildEmailOpenPixel(unsubscribeBaseUrl, id, recipient.email);
-        const unsubscribeHeaders = includeUnsubscribe
-          ? {
-            'List-Unsubscribe': `<${unsubscribeUrl}>`,
-            'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
-          }
-          : undefined;
-
-        await transporter.sendMail({
-          from: fromHeader,
-          to: recipient.email,
-          subject: personalize(campaign.subject, recipient),
-          text: includeUnsubscribe
-            ? appendUnsubscribeText(personalizedText, unsubscribeUrl)
-            : personalizedText,
-          html: `${htmlWithUnsubscribe}${trackingPixel}`,
-          headers: unsubscribeHeaders,
-          attachments,
-        });
-      }));
-
-      settled.forEach((item, index) => {
-        const recipient = recipients[batchIndexes[index]];
-        recipient.ok = item.status === 'fulfilled';
-        recipient.error = item.status === 'fulfilled' ? null : (item.reason?.message || 'Send failed');
-      });
-
-      if (cancelRequests.has(key)) {
-        cancelRequests.delete(key);
-        await finishCampaign(id, recipients, 'cancelled');
-        return { status: 'cancelled' };
-      }
-
-      await persistCampaignProgress(id, recipients, 'processing');
-
-      if (i + batchSize < pendingIndexes.length) await sleep(delayMs);
+      const senderKey = String(sender.id);
+      if (!pendingBySender.has(senderKey)) pendingBySender.set(senderKey, []);
+      pendingBySender.get(senderKey).push(recipientIndex);
+    }
+    const totalAssignedPending = [...pendingBySender.values()].reduce((sum, list) => sum + list.length, 0);
+    if (!totalAssignedPending) {
+      const { failed } = countResults(recipients);
+      const finalStatus = failed > 0 ? (failed < recipients.length ? 'partial' : 'failed') : 'partial';
+      await finishCampaign(id, recipients, finalStatus);
+      return { status: finalStatus, unsent: recipients.length - countResults(recipients).processed };
     }
 
-    const { failed } = countResults(recipients);
-    const finalStatus = failed > 0 ? (failed < recipients.length ? 'partial' : 'failed') : 'completed';
+    let doneCount = 0;
+    for (const sender of senders) {
+      const senderIndexes = pendingBySender.get(String(sender.id)) || [];
+      if (!senderIndexes.length) continue;
+      const transporter = getTransportForSender(sender);
+      const fromHeader = buildSenderFromHeader(sender);
+
+      for (let i = 0; i < senderIndexes.length; i += batchSize) {
+        if (cancelRequests.has(key)) {
+          cancelRequests.delete(key);
+          await finishCampaign(id, recipients, 'cancelled');
+          return { status: 'cancelled' };
+        }
+
+        const batchIndexes = senderIndexes.slice(i, i + batchSize);
+        const settled = await Promise.allSettled(batchIndexes.map(async (recipientIndex) => {
+          const recipient = recipients[recipientIndex];
+          // Manual sends (source === 'manual') are one-off messages, not
+          // marketing campaigns, so they must not carry the unsubscribe footer
+          // or List-Unsubscribe headers.
+          const includeUnsubscribe = String(campaign.source || '').toLowerCase() !== 'manual';
+          const unsubscribeUrl = includeUnsubscribe
+            ? buildUnsubscribeUrl(unsubscribeBaseUrl, recipient.email)
+            : '';
+          const personalizedText = personalize(campaign.body, recipient);
+          const personalizedHtml = htmlTemplate
+            ? personalize(htmlTemplate, recipient, { html: true })
+            : textToHtml(personalizedText);
+
+          const htmlWithUnsubscribe = includeUnsubscribe
+            ? appendUnsubscribeHtml(personalizedHtml, unsubscribeUrl)
+            : personalizedHtml;
+          const trackingPixel = buildEmailOpenPixel(unsubscribeBaseUrl, id, recipient.email);
+          const unsubscribeHeaders = includeUnsubscribe
+            ? {
+              'List-Unsubscribe': `<${unsubscribeUrl}>`,
+              'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+            }
+            : undefined;
+
+          await transporter.sendMail({
+            from: fromHeader,
+            to: recipient.email,
+            subject: personalize(campaign.subject, recipient),
+            text: includeUnsubscribe
+              ? appendUnsubscribeText(personalizedText, unsubscribeUrl)
+              : personalizedText,
+            html: `${htmlWithUnsubscribe}${trackingPixel}`,
+            headers: unsubscribeHeaders,
+            attachments,
+          });
+        }));
+
+        settled.forEach((item, index) => {
+          const recipient = recipients[batchIndexes[index]];
+          recipient.ok = item.status === 'fulfilled';
+          recipient.error = item.status === 'fulfilled' ? null : (item.reason?.message || 'Send failed');
+        });
+
+        if (cancelRequests.has(key)) {
+          cancelRequests.delete(key);
+          await finishCampaign(id, recipients, 'cancelled');
+          return { status: 'cancelled' };
+        }
+
+        doneCount += batchIndexes.length;
+        await persistCampaignProgress(id, recipients, 'processing');
+
+        if (doneCount < totalAssignedPending) await sleep(delayMs);
+      }
+    }
+
+    const { failed, processed, sent } = countResults(recipients);
+    const unsent = Math.max(0, recipients.length - processed);
+    let finalStatus = 'completed';
+    if (unsent > 0) finalStatus = 'partial';
+    else if (failed > 0) finalStatus = failed < recipients.length ? 'partial' : 'failed';
     await finishCampaign(id, recipients, finalStatus);
-    return { status: finalStatus };
+    return { status: finalStatus, sent, failed, unsent };
   } catch (error) {
     try {
       await db._pool.query(
@@ -758,7 +867,7 @@ export async function listBulkEmailLogs({ page = 1, limit = 20, senderIds = null
     db._pool.query(
       `SELECT id, subject, source, status, total_recipients, sent_count, failed_count,
               processed_count, created_by, created_at, started_at, finished_at,
-              sender_id, sender_email
+              sender_id, sender_email, sender_plan
          FROM bulk_email_logs
          ${where}
         ORDER BY created_at DESC
@@ -780,7 +889,7 @@ export async function getBulkEmailLog(id) {
   const { rows } = await db._pool.query(
     `SELECT id, subject, body, source, status, total_recipients, sent_count, failed_count,
             processed_count, recipients, created_by, created_at, started_at, finished_at, last_error,
-            sender_id, sender_email
+            sender_id, sender_email, sender_plan
        FROM bulk_email_logs
       WHERE id = $1::bigint`,
     [id],

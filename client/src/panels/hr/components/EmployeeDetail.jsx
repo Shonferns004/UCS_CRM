@@ -213,6 +213,7 @@ export default function EmployeeDetail({ worker, onBack, onOffboard, accountsMod
   // (or hands over a scanned image): the endpoint deliberately bypasses the
   // worker-side lock and stamps the record as signed, source "admin".
   const [sigUploading, setSigUploading] = useState(false);
+  const [sigDeleting, setSigDeleting] = useState(false);
   const sigInputRef = useRef(null);
 
   const uploadSignatureBase64 = async (base64, mime_type) => {
@@ -251,6 +252,29 @@ export default function EmployeeDetail({ worker, onBack, onOffboard, accountsMod
     reader.onload = () => uploadSignatureBase64(String(reader.result).split(',')[1], file.type);
     reader.readAsDataURL(file);
     e.target.value = '';
+  };
+
+  const deleteSignature = async () => {
+    if (!worker?.id) return;
+    if (!window.confirm('Delete this signature? The volunteer will need to sign again.')) return;
+    setSigDeleting(true);
+    try {
+      await api(`/onboarding/admin/signature/${worker.id}`, {
+        method: 'DELETE',
+        _prefix: 'ucs',
+      });
+      setData(prev => prev ? {
+        ...prev,
+        signature_url: null,
+        signature_status: null,
+        signature_signed_at: null,
+        signature_source: null,
+      } : prev);
+    } catch (e) {
+      alert(e.message);
+    } finally {
+      setSigDeleting(false);
+    }
   };
 
   useEffect(() => {
@@ -1252,10 +1276,21 @@ export default function EmployeeDetail({ worker, onBack, onOffboard, accountsMod
                       type="button"
                       className="btn btn-sm"
                       onClick={() => sigInputRef.current?.click()}
-                      disabled={sigUploading}
+                      disabled={sigUploading || sigDeleting}
                     >
                       {sigUploading ? 'Uploading\u2026' : data.signature_url ? 'Replace signature' : 'Upload signature'}
                     </button>
+                    {data.signature_url && (
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={deleteSignature}
+                        disabled={sigUploading || sigDeleting}
+                        style={{ color: '#b91c1c', borderColor: '#fecaca' }}
+                      >
+                        {sigDeleting ? 'Deleting\u2026' : 'Delete signature'}
+                      </button>
+                    )}
                     <span style={{ fontSize: 12, color: 'var(--ink-soft)' }}>
                       PNG or JPG image of the signed signature
                     </span>

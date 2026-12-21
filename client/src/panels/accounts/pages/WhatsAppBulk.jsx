@@ -1,6 +1,7 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import * as XLSX from 'xlsx';
 import { apiGet, apiPost } from '../api/auth';
+import { parsePhoneRecipientLines } from '../utils/recipientList';
 import { toast } from '../../../components/Toast';
 import BulkProgressModal from '../components/BulkProgressModal';
 import ConfirmBulkModal from '../components/ConfirmBulkModal';
@@ -35,7 +36,9 @@ const ACTIVE_CAMPAIGN_STATUSES = new Set(['queued', 'processing']);
 const TERMINAL_CAMPAIGN_STATUSES = new Set(['completed', 'partial', 'failed', 'cancelled']);
 
 export default function WhatsAppBulk() {
-  const [mode, setMode] = useState('sheet');
+  const [mode, setMode] = useState('manual');
+  const [manualMode, setManualMode] = useState('write');
+  const [manualLeadsText, setManualLeadsText] = useState('');
   const [accounts, setAccounts] = useState([]);
   const [selectedAccountId, setSelectedAccountId] = useState('');
   const [ngos, setNgos] = useState([]);
@@ -359,6 +362,21 @@ export default function WhatsAppBulk() {
     setSelectedRecipients([]);
     return;
   };
+
+  const manualRecipients = useMemo(() => parsePhoneRecipientLines(manualLeadsText).map((lead) => ({
+    name: lead.name,
+    phone: lead.phone,
+    station: '',
+    ngo: '',
+    source: 'manual',
+    valid: normalizePhone(lead.phone).length >= 10,
+  })), [manualLeadsText]);
+
+  useEffect(() => {
+    if (mode !== 'manual' || manualMode !== 'write') return;
+    setRecipients(dedupeByPhone(manualRecipients));
+    setSelectedRecipients([]);
+  }, [mode, manualMode, manualRecipients]);
 
   // Backward-compatible single-file handler
   const handleSheet = async (file) => {
@@ -833,17 +851,40 @@ export default function WhatsAppBulk() {
       </section>
 
       <div style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
-        <button className={`wa-btn ${mode === 'sheet' ? 'wa-btn-primary' : 'wa-btn-outline'}`} onClick={() => setMode('sheet')}>Sheet Upload</button>
+        <button className={`wa-btn ${mode === 'manual' ? 'wa-btn-primary' : 'wa-btn-outline'}`} onClick={() => setMode('manual')}>Manual Leads</button>
         <button className={`wa-btn ${mode === 'station' ? 'wa-btn-primary' : 'wa-btn-outline'}`} onClick={() => setMode('station')}>Station / Donor</button>
         <button className={`wa-btn ${mode === 'extractor' ? 'wa-btn-primary' : 'wa-btn-outline'}`} onClick={() => setMode('extractor')}>Saved Leads</button>
       </div>
 
-      {mode === 'sheet' && (
+      {mode === 'manual' && (
         <section className="wa-form" style={{ marginBottom: 12, background: '#fff', borderRadius: 16, padding: 16, boxShadow: '0 1px 3px rgba(20,30,60,.10)' }}>
-          <div style={{ padding: 12 }}>
-            <input ref={fileRef} type="file" accept=".xlsx,.xls,.csv" multiple onChange={e => { if (e.target.files?.length) handleSheetFiles(e.target.files); e.target.value = ''; }} />
-            <p style={{ fontSize: 12, color: '#5B6070', marginTop: 6 }}>Upload sheet with Name and Phone columns. Accepted: .xlsx, .xls, .csv</p>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
+            <button type="button" className={`wa-btn ${manualMode === 'write' ? 'wa-btn-primary' : 'wa-btn-outline'}`} onClick={() => setManualMode('write')}>Write manually</button>
+            <button type="button" className={`wa-btn ${manualMode === 'sheet' ? 'wa-btn-primary' : 'wa-btn-outline'}`} onClick={() => { setManualMode('sheet'); setRecipients([]); setSelectedRecipients([]); }}>Upload sheet</button>
           </div>
+          {manualMode === 'write' ? (
+            <div>
+              <label className="wa-f">
+                <span className="wa-f-label">Name &amp; Phone</span>
+                <textarea
+                  className="wa-input"
+                  rows={4}
+                  value={manualLeadsText}
+                  onChange={e => setManualLeadsText(e.target.value)}
+                  placeholder={'Riya Sharma, 9876543210\nAmit Patel, 919876543211'}
+                />
+              </label>
+              <p style={{ fontSize: 12, color: '#5B6070', marginTop: 6 }}>
+                One lead per line with name and phone — e.g. <strong>Name, 9876543210</strong> (phone-only also works).
+                {manualRecipients.length ? ` ${manualRecipients.length} lead${manualRecipients.length === 1 ? '' : 's'} parsed.` : ''}
+              </p>
+            </div>
+          ) : (
+            <div style={{ padding: 12 }}>
+              <input ref={fileRef} type="file" accept=".xlsx,.xls,.csv" multiple onChange={e => { if (e.target.files?.length) handleSheetFiles(e.target.files); e.target.value = ''; }} />
+              <p style={{ fontSize: 12, color: '#5B6070', marginTop: 6 }}>Upload sheet with Name and Phone columns. Accepted: .xlsx, .xls, .csv</p>
+            </div>
+          )}
         </section>
       )}
 

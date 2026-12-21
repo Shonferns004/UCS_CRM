@@ -12,6 +12,7 @@ import {
   getFullWorkerProfile,
   getSignatureState,
   saveSignatureRecord,
+  clearSignatureRecord,
   commitSignature,
 } from '../models/onboardingModel.js';
 import { presignSignatureUrl, presignPhotoUrl } from '../services/signatureMediaLink.js';
@@ -635,6 +636,31 @@ export const uploadSignature = async (req, res) => {
       message: 'Signature uploaded successfully',
       signature_url: await presignSignatureUrl(signatureUrl),
       signature_status: saved?.signature_status ?? 'signed',
+    });
+  } catch (error) {
+    return res.status(500).json({ message: error.message });
+  }
+};
+
+// ---- Admin: Delete digital signature for a worker ----
+//
+// Used by HR when a signature was uploaded by mistake or needs to be captured
+// again. Clears the stored pointer + audit metadata; the next upload/sign
+// stamps the record fresh.
+export const deleteSignature = async (req, res) => {
+  try {
+    const workerId = req.params.workerId;
+    if (!workerId) {
+      return res.status(400).json({ message: 'Worker id is required' });
+    }
+
+    const saved = await clearSignatureRecord(workerId);
+    return res.json({
+      message: 'Signature deleted successfully',
+      signature_url: null,
+      signature_status: saved?.signature_status ?? null,
+      signature_signed_at: null,
+      signature_source: null,
     });
   } catch (error) {
     return res.status(500).json({ message: error.message });

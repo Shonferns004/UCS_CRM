@@ -1,14 +1,17 @@
-export default function Template4({ personal }) {
+import { FormOrgHeader, FormOrgFooter } from './FormOrgBranding';
+
+export default function Template4({ personal, ngoName, ngoCode }) {
   return (
     <div className="print-page">
       <style>{`
         .t4 *{box-sizing:border-box}
-        .t4{width:210mm;height:297mm;margin:40px auto 0;background:#fff;border:8px double #000;padding:8mm 12mm;font-family:"Times New Roman",serif;overflow:hidden;display:flex;flex-direction:column}
-        .t4 .title{text-align:center;color:#1f3f73;font-size:24pt;font-weight:bold;margin:0 0 12px;text-decoration:underline}
-        .t4 .sec{color:#7b2020;font-weight:bold;font-size:12pt;margin-top:5px}
-        .t4 p{font-size:10pt;line-height:1.25;text-align:justify;margin:1.5px 0}
+        .t4{width:210mm;height:297mm;margin:40px auto 0;background:#fff;border:8px double #000;padding:7mm 12mm;font-family:"Times New Roman",serif;overflow:hidden;display:flex;flex-direction:column}
+        .t4 .title{text-align:center;color:#1f3f73;font-size:14pt;font-weight:bold;margin:4px 0 6px;text-decoration:underline}
+        .t4 .sec{color:#7b2020;font-weight:bold;font-size:11pt;margin-top:4px}
+        .t4 p{font-size:9.5pt;line-height:1.22;text-align:justify;margin:1px 0}
       `}</style>
       <div className="t4">
+        <FormOrgHeader ngoName={ngoName} ngoCode={ngoCode} fontSize={20} marginBottom={2} />
         <div className="title">VOLUNTEER GUIDELINES (CONTINUED)</div>
 
         <div className="sec">8. Organization Assets &amp; Resources</div>
@@ -43,6 +46,7 @@ export default function Template4({ personal }) {
 
         <div className="sec">18. Volunteer Appreciation Certificate</div>
         <p>The Organization may issue a Volunteer Appreciation Certificate or Letter of Gratitude to volunteers who have successfully completed their period of service with satisfactory involvement and conduct, subject to the applicable guidelines and approval of the Organization management.</p>
+        <FormOrgFooter ngoName={ngoName} ngoCode={ngoCode} fontSize="8pt" />
       </div>
     </div>
   );

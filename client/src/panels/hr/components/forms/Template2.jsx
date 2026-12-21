@@ -1,14 +1,17 @@
-export default function Template2() {
+import { FormOrgHeader, FormOrgFooter } from './FormOrgBranding';
+
+export default function Template2({ ngoName, ngoCode }) {
   return (
     <div className="print-page">
       <style>{`
         .t2 *{box-sizing:border-box}
         .t2{width:210mm;height:297mm;margin:40px auto 0;background:#fff;border:8px double #000;padding:12px 14px;font-family:"Times New Roman",serif;overflow:hidden;display:flex;flex-direction:column}
-        .t2 .title{text-align:center;color:#1f3f73;font-size:24pt;font-weight:bold;margin:0 0 12px;text-decoration:underline}
-        .t2 .sec{color:#7b2020;font-weight:bold;font-size:12pt;margin-top:12px}
-        .t2 p{font-size:10pt;line-height:1.55;text-align:justify;margin:3px 0}
+        .t2 .title{text-align:center;color:#1f3f73;font-size:15pt;font-weight:bold;margin:8px 0;text-decoration:underline}
+        .t2 .sec{color:#7b2020;font-weight:bold;font-size:12pt;margin-top:10px}
+        .t2 p{font-size:10pt;line-height:1.5;text-align:justify;margin:3px 0}
       `}</style>
       <div className="t2">
+        <FormOrgHeader ngoName={ngoName} ngoCode={ngoCode} fontSize={24} marginBottom={2} />
         <div className="title">VOLUNTEER GUIDELINES</div>
 
         <div className="sec">1. Volunteer Association</div>
@@ -31,6 +34,7 @@ export default function Template2() {
 
         <div className="sec">7. Mobile Phone Usage</div>
         <p>The use of personal mobile phones during volunteer hours shall be limited to emergencies or designated break periods. Volunteers are encouraged to remain focused on their assigned duties while on the Organization premises. Family members and personal contacts should communicate with volunteers during working hours only in cases of genuine emergency to avoid unnecessary interruptions to the Organization's activities.</p>
+        <FormOrgFooter ngoName={ngoName} ngoCode={ngoCode} fontSize="8.5pt" />
       </div>
     </div>
   );

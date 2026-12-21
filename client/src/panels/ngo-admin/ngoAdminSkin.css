@@ -1079,6 +1079,7 @@
 .panel-ngo-admin .nga-stf-empty { border-radius: 0 0 15px 15px; }
 .panel-ngo-admin .nga-stf-row:focus-within,
 .panel-ngo-admin .nga-stf-row:has(.searchable-select:focus-within),
+.panel-ngo-admin .nga-stf-row:has(.searchable-select > div:nth-child(2)),
 .panel-ngo-admin .nga-stf-row:has(.nga-row-menu) {
   position: relative;
   z-index: 60;
@@ -1310,6 +1311,17 @@
 .panel-ngo-admin .nga-lh-email-row:nth-child(n+8),
 .panel-ngo-admin .nga-tk-row:nth-child(n+8),
 .panel-ngo-admin .nga-stf-row:nth-child(n+8) { animation-delay: 300ms; }
+
+/* Station-management entrance animations must not leave a lingering transform
+   on the page blocks, columns or rows: a retained transform turns each row
+   into its own stacking context, which lets later rows paint (and catch clicks)
+   over an open FRO dropdown. `backwards` keeps the staggered entrance but
+   releases the transform once each animation finishes. */
+.panel-ngo-admin .station-mgmt-page > *,
+.panel-ngo-admin .nga-stf-grid > *,
+.panel-ngo-admin .nga-stf-row {
+  animation-fill-mode: backwards;
+}
 
 /* Sidebar stagger */
 .panel-ngo-admin .nga-sidebar-shell .ss-brand-row,

@@ -1,8 +1,9 @@
 import SignatureLine from './SignatureLine';
+import { FormOrgHeader, FormOrgFooter } from './FormOrgBranding';
 
 const titleCase = (s) => (s || '').replace(/\b\w/g, c => c.toUpperCase());
 
-export default function Template6({ personal, declarationDate, place, signatureUrl, signatureDate }) {
+export default function Template6({ personal, declarationDate, place, signatureUrl, signatureDate, ngoName, ngoCode }) {
   return (
     <div className="print-page">
       <style>{`
@@ -24,7 +25,8 @@ export default function Template6({ personal, declarationDate, place, signatureU
       `}</style>
       <div className="t6">
         <div className="inner">
-          <div className="blue" style={{marginTop: 0}}>VOLUNTEER CONFIDENTIALITY / NON-DISCLOSURE AGREEMENT</div>
+          <FormOrgHeader ngoName={ngoName} ngoCode={ngoCode} fontSize={22} marginBottom={2} />
+          <div className="blue" style={{marginTop: 4}}>VOLUNTEER CONFIDENTIALITY / NON-DISCLOSURE AGREEMENT</div>
 
           <p>This agreement is made between the Organization and the Volunteer on <span className="line med">{titleCase(personal?.fullName)}</span>. While volunteering, the Volunteer may receive Confidential Information concerning matters affecting or relating to the Organization. The Volunteer agrees as follows:</p>
 
@@ -63,6 +65,7 @@ export default function Template6({ personal, declarationDate, place, signatureU
             </div>
           </div>
         </div>
+        <FormOrgFooter ngoName={ngoName} ngoCode={ngoCode} fontSize="8pt" />
       </div>
     </div>
   );

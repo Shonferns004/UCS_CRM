@@ -47,6 +47,8 @@ const EMPTY_LIST = (limit) => ({
   total: 0,
   inbox_total: 0,
   sent_total: 0,
+  failed_total: 0,
+  failed_unread: 0,
   unread: 0,
   last_synced_at: null,
   last_error: null,

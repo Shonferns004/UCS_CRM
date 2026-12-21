@@ -1,19 +1,20 @@
 import SignatureLine from './SignatureLine';
+import { FormOrgHeader, FormOrgFooter } from './FormOrgBranding';
 
 const titleCase = (s) => (s || '').replace(/\b\w/g, c => c.toUpperCase());
 
-export default function Template5({ personal, signatureUrl }) {
+export default function Template5({ personal, signatureUrl, ngoName, ngoCode }) {
   return (
     <div className="print-page">
       <style>{`
         @page{size:A4 portrait;margin:0}
         .t5 *{box-sizing:border-box;font-family:'Times New Roman',Times,serif}
         .t5{width:210mm;height:297mm !important;margin:40px auto;background:#fff;border:8px double #000;padding:2mm 8mm 4mm 8mm;position:relative;overflow:hidden !important;display:flex;flex-direction:column}
-        .t5 h1{margin:0 0 10px;text-align:center;font-size:25px;font-family:'Times New Roman',Times,serif;font-weight:bold;line-height:1.1;text-decoration:underline}
-        .t5 p{font-size:11pt;line-height:1.3;text-align:justify;margin:2px 0}
-        .t5 .section{color:#7a2020;font-weight:bold;font-size:12pt;margin:4px 0 2px 0}
-        .t5 table{width:100%;border-collapse:collapse;margin:1.5px 0;page-break-inside:avoid}
-        .t5 th,.t5 td{border:1px solid #000;padding:3px 5px;font-size:10.5pt;vertical-align:top;text-align:left}
+        .t5 h1{margin:0 0 6px;text-align:center;font-size:17px;font-family:'Times New Roman',Times,serif;font-weight:bold;line-height:1.1;text-decoration:underline}
+        .t5 p{font-size:10pt;line-height:1.25;text-align:justify;margin:2px 0}
+        .t5 .section{color:#7a2020;font-weight:bold;font-size:11pt;margin:3px 0 1px 0}
+        .t5 table{width:100%;border-collapse:collapse;margin:1px 0;page-break-inside:avoid}
+        .t5 th,.t5 td{border:1px solid #000;padding:2px 4px;font-size:9.5pt;vertical-align:top;text-align:left}
         .t5 th{background:#d9d9d9;text-align:left}
         .t5 .sign{display:flex;justify-content:space-between;gap:20px;margin:2px 0}
         .t5 .sign .field{flex:1}
@@ -26,6 +27,7 @@ export default function Template5({ personal, signatureUrl }) {
         .t5 .row .line{flex:1;border-bottom:1px solid #000;min-height:13px;padding-left:4px}
       `}</style>
       <div className="t5">
+        <FormOrgHeader ngoName={ngoName} ngoCode={ngoCode} fontSize={20} marginBottom={2} />
         <h1>VOLUNTEER AGREEMENT</h1>
 
         <p>You shall abide by the Organization's guidelines and volunteer policies as presented in the Volunteer Guidelines, and by all general or administrative rules, regulations, and directives of the Organization made from time to time, so long as they are not inconsistent with this agreement. For any work-related matter, issue, or communication, the volunteer must contact the concerned coordinator directly. <strong>Attire Guidelines:</strong> Monday to Friday [Formals]; Saturday [Smart Casuals].</p>
@@ -66,6 +68,7 @@ export default function Template5({ personal, signatureUrl }) {
           <div className="field">Manager Name / HOD <div className="line" style={{display:'block',marginTop:25}}></div></div>
           <div className="field">Signature <div className="line" style={{display:'block',marginTop:25}}></div></div>
         </div>
+        <FormOrgFooter ngoName={ngoName} ngoCode={ngoCode} fontSize="8pt" />
       </div>
     </div>
   );

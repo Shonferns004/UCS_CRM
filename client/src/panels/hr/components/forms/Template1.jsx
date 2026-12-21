@@ -1,6 +1,8 @@
+import { FormOrgHeader, FormOrgFooter } from './FormOrgBranding';
+
 const titleCase = (s) => (s || '').replace(/\b\w/g, c => c.toUpperCase());
 
-export default function Template1({ personal, education, family, organizations, photo_url }) {
+export default function Template1({ personal, education, family, organizations, photo_url, ngoName, ngoCode }) {
   return (
     <div className="print-page">
       <style>{`
@@ -21,7 +23,8 @@ export default function Template1({ personal, education, family, organizations, 
         .t1 .footer{border-top:2px solid #7b2020;margin-top:auto;padding-top:3px;text-align:center;font-size:8pt;line-height:1.3}
       `}</style>
       <div className="t1">
-        <h1>VOLUNTEER JOINING FORM</h1>
+        <FormOrgHeader ngoName={ngoName} ngoCode={ngoCode} fontSize={28} />
+        <div className="form-title">VOLUNTEER JOINING FORM</div>
         <table>
           <tbody>
           <tr><td colSpan="3" className="section">PERSONAL DETAILS</td></tr>
@@ -124,6 +127,7 @@ export default function Template1({ personal, education, family, organizations, 
           })}
           </tbody>
         </table>
+        <FormOrgFooter ngoName={ngoName} ngoCode={ngoCode} fontSize="8pt" />
       </div>
     </div>
   );

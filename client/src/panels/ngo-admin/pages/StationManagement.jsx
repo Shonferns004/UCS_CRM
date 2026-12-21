@@ -1113,12 +1113,12 @@ function SearchableSelect({ options, value, onChange, placeholder }) {
               autoFocus />
           </div>
           <div style={{ maxHeight: 180, overflowY: 'auto', overflowX: 'hidden' }}>
-            <div onClick={() => { onChange(''); setOpen(false); }}
+            <div onMouseDown={e => e.preventDefault()} onClick={() => { onChange(''); setOpen(false); }}
               style={{ padding: '6px 10px', fontSize: 12, cursor: 'pointer', color: '#9ca3af', borderBottom: '1px solid var(--line, #e5e7eb)' }}>
               -- No FRO --
             </div>
             {filtered.map(w => (
-              <div key={w.id} onClick={() => { onChange(w.id); setOpen(false); }}
+              <div key={w.id} onMouseDown={e => e.preventDefault()} onClick={() => { onChange(w.id); setOpen(false); }}
                 style={{ padding: '6px 10px', fontSize: 12, cursor: 'pointer', background: w.id === value ? '#f0fdf4' : 'transparent', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, minWidth: 0 }}
                 onMouseEnter={e => e.currentTarget.style.background = '#f3f4f6'}
                 onMouseLeave={e => e.currentTarget.style.background = w.id === value ? '#f0fdf4' : 'transparent'}>
