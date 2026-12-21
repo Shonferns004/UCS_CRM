@@ -218,7 +218,7 @@ export default function SocialMapsScraper() {
   const [stats, setStats] = useState(null)
   const [kpiPeriods, setKpiPeriods] = useState({})
   const [folders, setFolders] = useState([])
-  const [locations, setLocations] = useState({ states: [], citiesByState: {}, districtsByState: {} })
+  const [locations, setLocations] = useState({ states: [], citiesByState: {}, districtsByState: {}, stationsByState: {} })
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const toastTimer = useRef(null)
@@ -245,8 +245,13 @@ export default function SocialMapsScraper() {
   const [openFolderId, setOpenFolderId] = useState('')
   const [folderLeads, setFolderLeads] = useState([])
   const [folderLeadsTotal, setFolderLeadsTotal] = useState(0)
+  const [folderAllTotal, setFolderAllTotal] = useState(0)
+  const [folderCategories, setFolderCategories] = useState([])
+  const [folderCategory, setFolderCategory] = useState('')
   const [folderLeadsLoading, setFolderLeadsLoading] = useState(false)
   const [folderLeadsError, setFolderLeadsError] = useState('')
+  const [folderExporting, setFolderExporting] = useState(false)
+  const [deletingLeadId, setDeletingLeadId] = useState('')
 
   const notify = useCallback((msg) => {
     setNotice(msg)
@@ -271,7 +276,8 @@ export default function SocialMapsScraper() {
       const states = Array.isArray(d?.states) ? d.states : []
       const citiesByState = d?.citiesByState && typeof d.citiesByState === 'object' ? d.citiesByState : {}
       const districtsByState = d?.districtsByState && typeof d.districtsByState === 'object' ? d.districtsByState : {}
-      setLocations({ states, citiesByState, districtsByState })
+      const stationsByState = d?.stationsByState && typeof d.stationsByState === 'object' ? d.stationsByState : {}
+      setLocations({ states, citiesByState, districtsByState, stationsByState })
       setForm((f) => {
         if (f.state && states.some((s) => s.code === f.state)) return f
         const fallback = states.find((s) => s.code === 'MH')?.code || states[0]?.code || ''
@@ -295,19 +301,23 @@ export default function SocialMapsScraper() {
       if (seq === statsSeq.current) setStats(d)
     } catch { /* ignore */ }
   }, [])
-  const loadFolderLeads = useCallback(async (folderId) => {
+  const loadFolderLeads = useCallback(async (folderId, category = '') => {
     if (!folderId) {
-      setFolderLeads([]); setFolderLeadsTotal(0); setFolderLeadsError('')
+      setFolderLeads([]); setFolderLeadsTotal(0); setFolderAllTotal(0); setFolderCategories([]); setFolderLeadsError('')
       return
     }
     setFolderLeadsLoading(true); setFolderLeadsError('')
     try {
-      const d = await apiGet(`/maps-folders/${folderId}/leads?limit=200`)
+      const qs = new URLSearchParams({ limit: '200' })
+      if (category) qs.set('category', category)
+      const d = await apiGet(`/maps-folders/${folderId}/leads?${qs.toString()}`)
       setFolderLeads(Array.isArray(d?.leads) ? d.leads : [])
       setFolderLeadsTotal(Number(d?.total) || 0)
+      setFolderAllTotal(Number(d?.allTotal ?? d?.total) || 0)
+      setFolderCategories(Array.isArray(d?.categories) ? d.categories : [])
     } catch (e) {
       setFolderLeadsError(e?.message || 'Could not load folder leads.')
-      setFolderLeads([]); setFolderLeadsTotal(0)
+      setFolderLeads([]); setFolderLeadsTotal(0); setFolderAllTotal(0); setFolderCategories([])
     } finally {
       setFolderLeadsLoading(false)
     }
@@ -319,10 +329,10 @@ export default function SocialMapsScraper() {
   )
 
   useEffect(() => {
-    if (openFolderId) loadFolderLeads(openFolderId)
+    if (openFolderId) loadFolderLeads(openFolderId, folderCategory)
   // Reload when folder lead count changes too (e.g. after a new scrape auto-saves).
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [openFolderId, openFolder?.leadCount, loadFolderLeads])
+  }, [openFolderId, folderCategory, openFolder?.leadCount, loadFolderLeads])
 
   const loadFolders = useCallback(async () => {
     try {
@@ -354,10 +364,23 @@ export default function SocialMapsScraper() {
   )
   const cityOptions = useMemo(() => {
     const all = locations.citiesByState?.[form.state] || []
-    if (form.state === 'MH' && form.district && MUMBAI_DISTRICT_CITIES[form.district]) {
-      return MUMBAI_DISTRICT_CITIES[form.district]
-    }
-    return all
+    const baseCities = form.state === 'MH' && form.district && MUMBAI_DISTRICT_CITIES[form.district]
+      ? MUMBAI_DISTRICT_CITIES[form.district]
+      : all
+    const cityOpts = baseCities.map((c) => ({ key: `city:${c}`, value: c, label: c }))
+    const allStations = locations.stationsByState?.[form.state] || []
+    const stations = form.state === 'MH' && form.district
+      ? allStations.filter((s) => Array.isArray(s) && s[2] === form.district)
+      : allStations
+    const stationOpts = stations.map((s) => {
+      const [name, code] = Array.isArray(s) ? s : [s?.name, s?.code]
+      return {
+        key: `station:${code}`,
+        value: `station:${code}`,
+        label: `${name} · Railway Station (${code})`,
+      }
+    })
+    return [...cityOpts, ...stationOpts]
   }, [locations, form.state, form.district])
   const districtOptions = useMemo(
     () => locations.districtsByState?.[form.state] || [],
@@ -373,6 +396,7 @@ export default function SocialMapsScraper() {
         const createdFolder = d.folder
         setFolders((prev) => [createdFolder, ...prev.filter((f) => String(f.id) !== String(createdFolder.id))])
         setForm((f) => ({ ...f, folderId: String(createdFolder.id) }))
+        setFolderCategory('')
         setOpenFolderId(String(createdFolder.id))
       }
       await loadFolders()
@@ -410,6 +434,41 @@ export default function SocialMapsScraper() {
       await loadFolders()
       notify('Folder deleted.')
     } catch (e) { setError(e?.message || 'Could not delete the folder.') }
+  }
+
+  const downloadFolderExcel = async () => {
+    if (!openFolderId || folderExporting) return
+    setFolderExporting(true)
+    try {
+      const qs = folderCategory ? `?category=${encodeURIComponent(folderCategory)}` : ''
+      const blob = await apiGetBlob(`/maps-folders/${openFolderId}/leads/export${qs}`)
+      const suffix = folderCategory ? `-${slugify(folderCategory)}` : ''
+      saveBlob(blob, `folder-${slugify(openFolder?.name || 'leads')}-leads${suffix}.xlsx`)
+      notify('Excel sheet downloaded.')
+    } catch (e) {
+      setError(e?.message || 'Could not download folder leads.')
+    } finally {
+      setFolderExporting(false)
+    }
+  }
+
+  const deleteFolderLeadRow = async (lead) => {
+    if (!lead?.id || !openFolderId || deletingLeadId) return
+    const ok = window.confirm(`Delete "${lead.name || 'this lead'}" from this folder?\n\nThis cannot be undone.`)
+    if (!ok) return
+    setDeletingLeadId(String(lead.id))
+    try {
+      await apiDelete(`/maps-folders/${openFolderId}/leads/${lead.id}`)
+      setFolderLeads((prev) => prev.filter((l) => String(l.id) !== String(lead.id)))
+      setFolderLeadsTotal((n) => Math.max(0, n - 1))
+      setFolderAllTotal((n) => Math.max(0, n - 1))
+      await Promise.all([loadFolderLeads(openFolderId, folderCategory), loadFolders()])
+      notify('Lead deleted.')
+    } catch (e) {
+      setError(e?.message || 'Could not delete the lead.')
+    } finally {
+      setDeletingLeadId('')
+    }
   }
 
   const queryString = useCallback((extra = {}) => {
@@ -742,14 +801,14 @@ export default function SocialMapsScraper() {
               />
             </div>
             <div className="mp-field">
-              <span className="mp-label">Where · City / Area</span>
+              <span className="mp-label">Where · City / Area / Railway Station</span>
               <SearchSelect
                 value={form.city}
-                options={cityOptions.map((c) => ({ value: c, label: c }))}
+                options={cityOptions}
                 onChange={(val) => setField('city', val)}
-                placeholder={!form.state ? 'Select state first' : cityOptions.length ? 'Select city…' : 'Loading cities…'}
+                placeholder={!form.state ? 'Select state first' : cityOptions.length ? 'Select city or railway station…' : 'Loading cities…'}
                 disabled={!cityOptions.length}
-                ariaLabel="City"
+                ariaLabel="City or railway station"
               />
             </div>
           </div>
@@ -879,7 +938,7 @@ export default function SocialMapsScraper() {
           <button
             type="button"
             className="mp-mini-btn"
-            onClick={() => { loadFolders(); if (openFolderId) loadFolderLeads(openFolderId) }}
+            onClick={() => { loadFolders(); if (openFolderId) loadFolderLeads(openFolderId, folderCategory) }}
           >
             Refresh
           </button>
@@ -896,7 +955,10 @@ export default function SocialMapsScraper() {
                   key={f.id}
                   type="button"
                   className={`mp-folder-card${active ? ' is-active' : ''}`}
-                  onClick={() => setOpenFolderId(String(f.id))}
+                  onClick={() => {
+                    if (String(f.id) !== String(openFolderId)) setFolderCategory('')
+                    setOpenFolderId(String(f.id))
+                  }}
                   title={f.ownerName ? `Owned by ${f.ownerName}` : f.name}
                 >
                   <span className="mp-folder-card-icon"><Icon name="folder" size={16} /></span>
@@ -916,19 +978,44 @@ export default function SocialMapsScraper() {
                 <h3>{openFolder?.name || 'Folder'}</h3>
                 <p>
                   {openFolder?.ownerName ? `Owner: ${openFolder.ownerName} · ` : ''}
-                  {folderLeadsLoading ? 'Loading leads…' : `${folderLeadsTotal} saved lead${folderLeadsTotal === 1 ? '' : 's'}`}
+                  {folderLeadsLoading
+                    ? 'Loading leads…'
+                    : folderCategory
+                      ? `${folderLeadsTotal} of ${folderAllTotal} leads in ${folderCategory}`
+                      : `${folderLeadsTotal} saved lead${folderLeadsTotal === 1 ? '' : 's'}`}
                 </p>
               </div>
               <div className="mp-folder-view-actions">
-                <button type="button" className="mp-mini-btn is-primary" onClick={() => loadFolderLeads(openFolderId)} disabled={folderLeadsLoading}>Refresh leads</button>
+                <button type="button" className="mp-mini-btn is-primary" onClick={downloadFolderExcel} disabled={folderExporting || folderLeadsTotal === 0}>
+                  {folderExporting ? 'Preparing…' : 'Download Excel'}
+                </button>
+                <button type="button" className="mp-mini-btn" onClick={() => loadFolderLeads(openFolderId, folderCategory)} disabled={folderLeadsLoading}>Refresh leads</button>
                 <button type="button" className="mp-mini-btn" onClick={() => setOpenFolderId('')}>Close</button>
               </div>
+            </div>
+            <div className="mp-filters mp-folder-filters">
+              <select
+                className="mp-input mp-select mp-filter-select"
+                value={folderCategory}
+                onChange={(e) => setFolderCategory(e.target.value)}
+                aria-label="Filter folder leads by category"
+              >
+                <option value="">All categories ({folderAllTotal})</option>
+                {folderCategories.map((c) => (
+                  <option key={c.name} value={c.name}>{c.name} ({c.count})</option>
+                ))}
+              </select>
+              {folderCategory && (
+                <button type="button" className="mp-mini-btn" onClick={() => setFolderCategory('')}>Clear category</button>
+              )}
             </div>
             {folderLeadsError && <div className="mp-banner is-error" role="alert"><span>{folderLeadsError}</span></div>}
             {folderLeadsLoading && folderLeads.length === 0 ? (
               <div className="mp-empty-note">Loading folder leads…</div>
             ) : folderLeads.length === 0 ? (
-              <div className="mp-empty-note">No saved leads in this folder yet.</div>
+              <div className="mp-empty-note">
+                {folderCategory ? `No leads in category "${folderCategory}".` : 'No saved leads in this folder yet.'}
+              </div>
             ) : (
               <>
                 <div className="mp-table-wrap">
@@ -940,10 +1027,12 @@ export default function SocialMapsScraper() {
                         <th>WhatsApp</th>
                         <th>Email</th>
                         <th>Category</th>
+                        <th>Action</th>
                       </tr>
                     </thead>
                     <tbody>
                       {folderLeads.map((l) => {
+                        const deleting = deletingLeadId === String(l.id)
                         return (
                           <tr key={l.id}>
                             <td>
@@ -967,6 +1056,16 @@ export default function SocialMapsScraper() {
                               ) : <span className="mp-muted">—</span>}
                             </td>
                             <td>{l.category || <span className="mp-muted">—</span>}</td>
+                            <td>
+                              <button
+                                type="button"
+                                className="mp-mini-btn is-danger"
+                                disabled={deleting || Boolean(deletingLeadId)}
+                                onClick={() => deleteFolderLeadRow(l)}
+                              >
+                                {deleting ? 'Deleting…' : 'Delete'}
+                              </button>
+                            </td>
                           </tr>
                         )
                       })}

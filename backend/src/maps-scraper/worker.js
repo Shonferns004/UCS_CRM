@@ -46,7 +46,21 @@ async function getJobStatus(jobId) {
 }
 
 const KEYWORD_STOP = new Set(['the', 'and', 'for', 'with', 'near', 'in', 'at', 'of', 'to']);
-const NON_SCHOOL_CATEGORY_RE = /(driving|motor\s*training|drivers?\s*licen[cs]e|(?:art|music|dance|drama|beauty|bartending|cooking|fashion|martial\s*arts?|sports?|swimming|ballet|language|computer|business)\s+(?:design\s+)?school|training\s+school|coaching|tutoring|test\s+preparation|learning\s+center|after\s+school\s+program|aviation|software|repair|store|shop|restaurant|clinic|hospital|gym|fitness|playground|complex|hostel|apartment|consultant|department|museum|station|company|theat(?:er|re)|parlour|salon|laboratory|diagnostic|dormitory|office|studio)/i;
+const SCHOOL_CATEGORIES = new Set([
+  'preschool', 'kindergarten school', 'nursery school', 'montessori preschool', 'montessori school',
+  'primary school', 'elementary school', 'middle school', 'secondary school', 'high school',
+  'higher secondary school', 'general education school', 'international school', 'cbse school',
+  'icse school', 'state board school', 'charter school', 'combined primary and secondary school',
+  "girls' high school", 'boarding school', 'catholic school', 'waldorf school',
+  'special education school', 'school for the deaf', 'school', 'school center', 'school center',
+  'private educational institution', 'vocational secondary school', 'foreign languages program school',
+  'k-12 school', 'government school', 'technical school', 'public school', 'college', 'junior college',
+  'law college', 'polytechnic college',
+]);
+const BROAD_EDUCATION_CATEGORIES = new Set(['educational institution', 'education center']);
+const SCHOOL_TITLE_RE = /\b(school|preschool|pre[- ]?school|playschool|nursery|kindergarten|montessori|vidyalaya|vidya\s*mandir|vidya\s*niketan|balvatika|pathshala|gurukul|convent|college)\b/i;
+const NON_SCHOOL_TITLE_RE = /(driving|motor\s*training|print|computer|abacus|tutorial|tuition|coaching|classes|institute|academy|film|vfx|multimedia|animation|design|art\b|dance|music|beauty|salon|makeup|make-up|gym|fitness|sports?|football|martial|combat|swimming|bar\b|culinary|cooking|hotel|management|software|erp|clinic|diagnostic|lab\b|medical|health|arogya|yoga|meditation|theat(?:er|re)|uniform|book|stationery|hardware|accessor|repair|garage|liquor|wine|ice\s*cream|restaurant|mall|shop|store|playground|turf|complex|hostel|dormitory|apartment|station|museum|acting|travel|tourism|aviation|iit|neet|gate|exam|toppers?|digital|marketing|hall|recreation|riding|real\s*estate)/i;
+const STATION_ACRONYMS = new Set(['cst', 'csmt']);
 
 function normalizeKeywordToken(token) {
   let t = String(token || '').toLowerCase().trim();
@@ -57,22 +71,32 @@ function normalizeKeywordToken(token) {
   return t;
 }
 
-function rowMatchesKeyword(row, businessType) {
-  const text = String(businessType || '').trim();
-  if (!text) return true;
-  const tokens = text
-    .toLowerCase()
-    .split(/[^a-z0-9]+/)
-    .filter(Boolean)
-    .map(normalizeKeywordToken)
-    .filter((token) => token.length >= 3 && !KEYWORD_STOP.has(token));
-  if (!tokens.length) return true;
-  if (tokens.length === 1 && tokens[0] === 'school') {
-    const category = String(
-      row?.category_label ?? row?.categoryLabel ?? row?.category ?? row?.categories ?? '',
-    );
-    if (NON_SCHOOL_CATEGORY_RE.test(category)) return false;
+function isSchoolCategoryRow(row) {
+  const category = String(
+    row?.category_label ?? row?.categoryLabel ?? row?.category ?? row?.categories ?? '',
+  ).trim().toLowerCase().replace(/\s+/g, ' ');
+  const title = String(row?.title || '');
+  if (BROAD_EDUCATION_CATEGORIES.has(category)) {
+    return SCHOOL_TITLE_RE.test(title) && !NON_SCHOOL_TITLE_RE.test(title);
   }
+  return SCHOOL_CATEGORIES.has(category);
+}
+
+function keywordGroups(text) {
+  return String(text || '')
+    .split(/[,;|\r\n]+/)
+    .map((part) => part
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter(Boolean)
+      .map(normalizeKeywordToken)
+      .filter((token) => token.length >= 3 && !KEYWORD_STOP.has(token)))
+    .filter((tokens) => tokens.length > 0);
+}
+
+function rowMatchesKeyword(row, businessType) {
+  const groups = keywordGroups(businessType);
+  if (!groups.length) return true;
   const haystack = [
     row?.title,
     row?.category,
@@ -80,7 +104,10 @@ function rowMatchesKeyword(row, businessType) {
     row?.category_label,
     row?.categoryLabel,
   ].map((v) => String(v || '').toLowerCase()).join(' ');
-  return tokens.every((token) => haystack.includes(token));
+  return groups.some((tokens) => {
+    if (tokens.length === 1 && tokens[0] === 'school' && !isSchoolCategoryRow(row)) return false;
+    return tokens.every((token) => haystack.includes(token));
+  });
 }
 
 function failsPreFilter(row, params) {
