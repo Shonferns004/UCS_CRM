@@ -22,6 +22,7 @@ router.delete('/force/:id', authenticate, async (req, res) => {
       }
     }
     const client = new pg.Client(poolConfig);
+    client.on('error', (err) => console.error('temp cleanup pg client error:', err?.message || err));
     await client.connect();
     try {
       await client.query('DELETE FROM attendance_corrections WHERE worker_id = $1', [id]);
