@@ -108,8 +108,37 @@ function extractEmails(html, pageUrl) {
     .replace(/<script[\s\S]*?<\/script>/gi, ' ')
     .replace(/<style[\s\S]*?<\/style>/gi, ' ')
     .replace(/<[^>]+>/g, ' ');
-  EMAIL_RE.lastIndex = 0;
-  while ((match = EMAIL_RE.exec(text)) !== null) add(match[0]);
+
+  const scanCandidate = (candidate) => {
+    EMAIL_RE.lastIndex = 0;
+    let m;
+    while ((m = EMAIL_RE.exec(candidate)) !== null) {
+      add(m[0]);
+      if (EMAIL_RE.lastIndex === m.index) EMAIL_RE.lastIndex += 1;
+    }
+  };
+
+  // Scan whitespace-delimited tokens instead of running the email regex over
+  // the whole page text. A single huge token (base64 data URI, inline JSON,
+  // minified script residue) made the unbounded quantifiers backtrack for
+  // minutes and blocked Node's event loop -- freezing every API/login request.
+  // Tokens containing '@' are bounded; long tokens are checked only in a small
+  // window around each '@'.
+  for (const token of text.split(/\s+/)) {
+    if (!token.includes('@')) continue;
+    if (token.length <= 512) {
+      scanCandidate(token);
+      continue;
+    }
+    let from = 0;
+    let at;
+    while ((at = token.indexOf('@', from)) !== -1) {
+      const start = Math.max(0, at - 320);
+      const end = Math.min(token.length, at + 321);
+      scanCandidate(token.slice(start, end));
+      from = at + 1;
+    }
+  }
 
   return [...found.entries()].map(([email, source]) => ({ email, source }));
 }

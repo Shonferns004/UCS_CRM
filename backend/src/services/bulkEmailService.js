@@ -9,6 +9,7 @@ import {
   getUnsubscribedSet,
 } from './bulkEmailUnsubscribe.js';
 import { buildInlineImageAttachments } from './emailImageAssets.js';
+import { validateEmailValue } from '../extractor/emailValidator.js';
 import {
   buildSenderFromHeader,
   getTransportForSender,
@@ -28,6 +29,41 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 // Per-sender cap for one day (Asia/Kolkata) across all campaigns, so no
 // mailbox gets more than 180 emails and the picker can show used/180.
 export const PER_SENDER_LIMIT = 180;
+
+const EMAIL_VALIDATION_REASON = {
+  invalid_syntax: 'invalid email format',
+  disposable_domain: 'disposable email domain',
+  no_mail_server: 'domain has no mail server',
+  mailbox_rejected: 'mailbox does not exist',
+  mailbox_temp_rejected: 'mailbox temporarily rejected',
+  mail_server_unreachable: 'mail server unreachable',
+  validation_error: 'validation check failed',
+};
+
+/**
+ * Check every recipient's mailbox (syntax + MX + SMTP RCPT) immediately before
+ * sending. Nothing is handed to SMTP unless the address validates, so invalid
+ * addresses are reported as failed in the campaign history instead of being
+ * sent and bouncing later.
+ */
+async function validateCampaignRecipient(email) {
+  try {
+    const result = await validateEmailValue(email);
+    if (result.valid) return { valid: true };
+    const reason = result.reason || 'invalid';
+    return {
+      valid: false,
+      reason,
+      message: `Invalid email: ${EMAIL_VALIDATION_REASON[reason] || reason}`,
+    };
+  } catch (error) {
+    return {
+      valid: false,
+      reason: 'validation_error',
+      message: `Invalid email: validation check failed (${String(error?.message || 'unknown error').slice(0, 120)})`,
+    };
+  }
+}
 
 /**
  * How many emails each sender has sent (plus pending reservations from
@@ -780,6 +816,8 @@ export async function runBulkEmailCampaign(id, { unsubscribeBaseUrl } = {}) {
         const batchIndexes = senderIndexes.slice(i, i + batchSize);
         const settled = await Promise.allSettled(batchIndexes.map(async (recipientIndex) => {
           const recipient = recipients[recipientIndex];
+          const check = await validateCampaignRecipient(recipient.email);
+          if (!check.valid) throw new Error(check.message);
           // Manual sends (source === 'manual') are one-off messages, not
           // marketing campaigns, so they must not carry the unsubscribe footer
           // or List-Unsubscribe headers.

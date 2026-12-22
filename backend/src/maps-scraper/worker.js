@@ -45,7 +45,40 @@ async function getJobStatus(jobId) {
   }
 }
 
-const KEYWORD_STOP = new Set(['the', 'and', 'for', 'with', 'near', 'in', 'at', 'of', 'to']);
+const KEYWORD_STOP = new Set([
+  'the', 'and', 'for', 'with', 'near', 'in', 'at', 'of', 'to', 'a', 'an', 'me', 'my',
+  'best', 'top', 'good', 'great', 'cheap', 'affordable', 'budget', 'luxury', 'trusted',
+  'local', 'list', 'price', 'cost', 'nearby', 'nearme',
+  'service', 'servic', 'services', 'shop', 'shops', 'store', 'stores', 'stor',
+  'center', 'centre', 'company', 'companies', 'firm', 'firms', 'agency', 'agencies',
+  'class', 'classes', 'course', 'courses',
+]);
+const KEYWORD_ALIASES = {
+  gym: ['gym', 'fitness'],
+  fitness: ['fitness', 'gym'],
+  dentist: ['dentist', 'dental'],
+  dental: ['dental', 'dentist'],
+  doctor: ['doctor', 'clinic', 'hospital', 'physician'],
+  physician: ['physician', 'doctor', 'clinic'],
+  clinic: ['clinic', 'hospital', 'medical', 'doctor'],
+  hospital: ['hospital', 'clinic', 'medical'],
+  medical: ['medical', 'pharmacy', 'chemist', 'clinic', 'hospital'],
+  hotel: ['hotel', 'lodging', 'resort', 'guest'],
+  restaurant: ['restaurant', 'cafe', 'diner', 'eatery', 'food'],
+  cafe: ['cafe', 'coffee'],
+  coffee: ['coffee', 'cafe'],
+  salon: ['salon', 'parlour', 'parlor', 'beauty'],
+  parlour: ['parlour', 'parlor', 'salon', 'beauty'],
+  parlor: ['parlor', 'parlour', 'salon', 'beauty'],
+  pharmacy: ['pharmacy', 'chemist', 'medical'],
+  chemist: ['chemist', 'pharmacy', 'medical'],
+  bakery: ['bakery', 'bake', 'cake'],
+  lab: ['lab', 'laboratory'],
+  laboratory: ['laboratory', 'lab'],
+  ca: ['chartered', 'accountant', 'ca'],
+  advocate: ['advocate', 'lawyer', 'legal'],
+  lawyer: ['lawyer', 'advocate', 'legal'],
+};
 const SCHOOL_CATEGORIES = new Set([
   'preschool', 'kindergarten school', 'nursery school', 'montessori preschool', 'montessori school',
   'primary school', 'elementary school', 'middle school', 'secondary school', 'high school',
@@ -61,6 +94,12 @@ const BROAD_EDUCATION_CATEGORIES = new Set(['educational institution', 'educatio
 const SCHOOL_TITLE_RE = /\b(school|preschool|pre[- ]?school|playschool|nursery|kindergarten|montessori|vidyalaya|vidya\s*mandir|vidya\s*niketan|balvatika|pathshala|gurukul|convent|college)\b/i;
 const NON_SCHOOL_TITLE_RE = /(driving|motor\s*training|print|computer|abacus|tutorial|tuition|coaching|classes|institute|academy|film|vfx|multimedia|animation|design|art\b|dance|music|beauty|salon|makeup|make-up|gym|fitness|sports?|football|martial|combat|swimming|bar\b|culinary|cooking|hotel|management|software|erp|clinic|diagnostic|lab\b|medical|health|arogya|yoga|meditation|theat(?:er|re)|uniform|book|stationery|hardware|accessor|repair|garage|liquor|wine|ice\s*cream|restaurant|mall|shop|store|playground|turf|complex|hostel|dormitory|apartment|station|museum|acting|travel|tourism|aviation|iit|neet|gate|exam|toppers?|digital|marketing|hall|recreation|riding|real\s*estate)/i;
 const STATION_ACRONYMS = new Set(['cst', 'csmt']);
+const NON_K12_SCHOOL_MODIFIERS = new Set([
+  'driving', 'motor', 'motorcycle', 'music', 'dance', 'drama', 'art', 'beauty',
+  'bartending', 'cooking', 'culinary', 'fashion', 'martial', 'sports', 'swimming',
+  'ballet', 'language', 'computer', 'business', 'horse', 'riding', 'real', 'estate',
+  'coaching', 'training', 'tuition', 'aviation', 'photography',
+]);
 
 function normalizeKeywordToken(token) {
   let t = String(token || '').toLowerCase().trim();
@@ -79,34 +118,66 @@ function isSchoolCategoryRow(row) {
   if (BROAD_EDUCATION_CATEGORIES.has(category)) {
     return SCHOOL_TITLE_RE.test(title) && !NON_SCHOOL_TITLE_RE.test(title);
   }
-  return SCHOOL_CATEGORIES.has(category);
+  if (SCHOOL_CATEGORIES.has(category)) return true;
+  if (!category) return SCHOOL_TITLE_RE.test(title) && !NON_SCHOOL_TITLE_RE.test(title);
+  return false;
 }
 
 function keywordGroups(text) {
   return String(text || '')
     .split(/[,;|\r\n]+/)
-    .map((part) => part
-      .toLowerCase()
-      .split(/[^a-z0-9]+/)
-      .filter(Boolean)
-      .map(normalizeKeywordToken)
-      .filter((token) => token.length >= 3 && !KEYWORD_STOP.has(token)))
+    .map((part) => {
+      // Ignore a trailing place phrase typed inside the keyword field
+      // ("best gyms in Mumbai" -> "best gyms").
+      const withoutPlace = part.replace(/\b(?:in|near|at|around|within)\b[\s\S]*$/i, ' ').trim();
+      const raw = (withoutPlace || part)
+        .toLowerCase()
+        .split(/[^a-z0-9]+/)
+        .filter(Boolean)
+        .map(normalizeKeywordToken)
+        .filter((token) => token.length >= 2);
+      const filtered = raw.filter((token) => !KEYWORD_STOP.has(token));
+      return filtered.length ? filtered : raw;
+    })
     .filter((tokens) => tokens.length > 0);
 }
 
-function rowMatchesKeyword(row, businessType) {
-  const groups = keywordGroups(businessType);
-  if (!groups.length) return true;
-  const haystack = [
+function keywordWords(row) {
+  const text = [
     row?.title,
     row?.category,
     row?.categories,
     row?.category_label,
     row?.categoryLabel,
   ].map((v) => String(v || '').toLowerCase()).join(' ');
+  return { text, words: text.match(/[a-z0-9]+/g) || [] };
+}
+
+function keywordTokenMatches(token, haystack) {
+  const candidates = KEYWORD_ALIASES[token] || [token];
+  return candidates.some((candidate) => {
+    const c = String(candidate || '').toLowerCase();
+    if (!c) return false;
+    if (haystack.words.includes(c)) return true;
+    if (c.length >= 4) {
+      if (haystack.words.some((word) => word === c || (word.length >= 4 && (word.startsWith(c) || c.startsWith(word))))) return true;
+      if (haystack.words.some((word) => word.startsWith(c.slice(0, 4)))) return true;
+      if (haystack.text.includes(c)) return true;
+    }
+    return false;
+  });
+}
+
+function rowMatchesKeyword(row, businessType) {
+  const groups = keywordGroups(businessType);
+  if (!groups.length) return true;
+  const allSchoolGroups = groups.length > 0 && groups.every((tokens) => tokens.includes('school')
+    && !tokens.some((token) => NON_K12_SCHOOL_MODIFIERS.has(token)));
+  if (allSchoolGroups) return isSchoolCategoryRow(row);
+  const haystack = keywordWords(row);
   return groups.some((tokens) => {
     if (tokens.length === 1 && tokens[0] === 'school' && !isSchoolCategoryRow(row)) return false;
-    return tokens.every((token) => haystack.includes(token));
+    return tokens.every((token) => keywordTokenMatches(token, haystack));
   });
 }
 

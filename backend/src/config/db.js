@@ -62,6 +62,10 @@ const poolConfig = {
   connectionTimeoutMillis: 20000,
   maxUses: 1000,
   query_timeout: 30000,
+  // TCP keepalive probes keep NAT/firewall/Tailscale tunnel state alive between
+  // packets so long-lived connections are not silently dropped as dead.
+  keepAlive: true,
+  keepAliveInitialDelayMillis: 10000,
 };
 if (process.env.DATABASE_URL) {
   poolConfig.connectionString = process.env.DATABASE_URL;
@@ -108,6 +112,21 @@ poolConfig.options = [
   `-c idle_in_transaction_session_timeout=${IDLE_IN_TX_TIMEOUT_MS}`,
 ].filter(Boolean).join(' ');
 const pgPool = new pg.Pool(poolConfig);
+// pg-pool only listens for 'error' on IDLE clients: when a client is checked
+// out (pool.connect(), db.transaction(), raw _pool.connect()) the pool removes
+// its own error listener. If the DB socket drops mid-query, the client emits
+// 'error' with no listener, Node turns it into an uncaught exception and the
+// whole API exits. Keep a permanent listener on every client: the in-flight
+// query still rejects and the dead client is discarded on release, but the
+// process stays up and other requests continue on a fresh connection.
+function attachPoolClientErrorLogger(pool, label) {
+  pool.on('connect', (client) => {
+    client.on('error', (err) => {
+      console.error(`${label} checked-out client connection error (discarded):`, err?.message || err);
+    });
+  });
+}
+attachPoolClientErrorLogger(pgPool, 'pg pool');
 pgPool.on('error', (err) => console.error('pg pool idle client error:', err.message));
 
 // Route every pool.query() call through the active transaction's connection
@@ -1883,9 +1902,12 @@ if (READ_DATABASE_URL) {
     max: Math.max(1, Math.min(POOL_MAX, 5)),
     idleTimeoutMillis: 10000,
     connectionTimeoutMillis: 10000,
+    keepAlive: true,
+    keepAliveInitialDelayMillis: 10000,
     // Same guards as the primary, so a runaway report cannot pin the replica.
     options: poolConfig.options,
   });
+  attachPoolClientErrorLogger(readPool, 'read replica pool');
   readPool.on('error', (err) => {
     // Fail open onto the primary rather than surfacing an error to a user: the
     // replica is an optimisation, not a dependency.

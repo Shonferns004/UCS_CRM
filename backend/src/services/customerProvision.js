@@ -73,11 +73,15 @@ function adminPool() {
   if (!url) {
     throw new Error('ADMIN_DATABASE_URL is not set in backend/.env. Add a connection string for a role with CREATEDB (e.g. ucs_admin).');
   }
-  return new pg.Pool({
+  const pool = new pg.Pool({
     connectionString: url,
     ssl: process.env.DATABASE_SSL !== 'false' ? { rejectUnauthorized: false } : false,
     max: 2,
+    keepAlive: true,
+    keepAliveInitialDelayMillis: 10000,
   });
+  pool.on('error', (err) => console.error('customer provisioning pg pool error:', err?.message || err));
+  return pool;
 }
 
 function bucketPolicy(bucket) {

@@ -64,6 +64,7 @@ import googlePlacesRoutes from './routes/googlePlacesRoutes.js';
 import businessFinderRoutes from './routes/businessFinderRoutes.js';
 import mapsFolderRoutes from './routes/mapsFolderRoutes.js';
 import mapsScraperRoutes from './routes/mapsScraperRoutes.js';
+import aiScrapperRoutes from './routes/aiScrapperRoutes.js';
 import socialSettingsRoutes from './routes/socialSettingsRoutes.js';
 import socialAccessRoutes from './routes/socialAccessRoutes.js';
 import { ensureSocialAccessSchema } from './bootstrap/ensureSocialAccessSchema.js';
@@ -170,6 +171,7 @@ import { ensureAudienceVotingSchema } from './bootstrap/ensureAudienceVotingSche
 import { ensureBusinessFinderSchema } from './bootstrap/ensureBusinessFinderSchema.js';
 import { ensureExtractorSchema } from './bootstrap/ensureExtractorSchema.js';
 import { ensureMapsScraperSchema } from './bootstrap/ensureMapsScraperSchema.js';
+import { ensureAiScraperSchema } from './bootstrap/ensureAiScraperSchema.js';
 import { startMapsScraperWorker } from './maps-scraper/worker.js';
 import { startExtractorAiWorker } from './extractor/aiWorker.js';
 import { ensureSignatureSchema } from './bootstrap/ensureSignatureSchema.js';
@@ -396,6 +398,7 @@ app.use('/api/daily-reports', dailyReportRoutes);
 app.use('/api/task-assignments', taskAssignmentRoutes);
 app.use('/api/social/leads', socialLeadsRoutes);
 app.use('/api/social/maps-scraper', mapsScraperRoutes);
+app.use('/api/social/ai-scrapper', aiScrapperRoutes);
 app.use('/api/dashboard', dashboardRoutes);
 app.use('/api/events', eventRoutes);
 app.use('/api/notices', noticeRoutes);
@@ -1468,10 +1471,25 @@ const TRANSIENT_SOCKET_CODES = new Set([
   'NoConnection',
 ]);
 
+// A dropped Postgres socket (network blip / RDS failover / tunnel reset) is
+// transport noise, not a code bug. The pool now listens for these on every
+// checked-out client, but standalone pg.Client callers and any future code path
+// can still surface one here; keep the API alive instead of exiting.
+function isTransientPgDisconnect(error) {
+  const message = String(error?.message || '');
+  const stack = String(error?.stack || '');
+  return /Connection terminated unexpectedly|Connection terminated due to connection timeout|Client has encountered a connection error|Connection terminated$/.test(message)
+    && /node_modules[\\/]pg[\\/]/.test(stack);
+}
+
 process.on('uncaughtException', (error) => {
   const code = String(error?.code || '');
   if (error?._connId || TRANSIENT_SOCKET_CODES.has(code)) {
     rawError(`[socket] transient ${code || 'IMAP'} error ignored, API stays up:`, error?.message || error);
+    return;
+  }
+  if (isTransientPgDisconnect(error)) {
+    rawError('[db] dropped Postgres connection ignored, API stays up:', error?.message || error);
     return;
   }
   writeCrashLog(`Uncaught Exception${code ? ` [${code}]` : ''}`, error);
@@ -1551,6 +1569,7 @@ await ensureBugsSchema().catch(e => console.error('ensureBugsSchema failed:', e?
     await ensureExtractorSchema().catch(e => console.error('ensureExtractorSchema failed:', e?.message || e));
     await ensureSocialAccessSchema().catch(e => console.error('ensureSocialAccessSchema failed:', e?.message || e));
     await ensureMapsScraperSchema().catch(e => console.error('ensureMapsScraperSchema failed:', e?.message || e));
+await ensureAiScraperSchema().catch(e => console.error('ensureAiScraperSchema failed:', e?.message || e));
     startMapsScraperWorker();
     startExtractorAiWorker();
     await ensureReminderPushSchema().catch(e => console.error('ensureReminderPushSchema failed:', e?.message || e));

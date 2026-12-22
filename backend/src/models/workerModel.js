@@ -243,6 +243,7 @@ export const deleteWorker = async (id) => {
     connectionString: connStr,
     ssl: process.env.DATABASE_SSL !== 'false' ? { rejectUnauthorized: false } : false,
   });
+  client.on('error', (err) => console.error('worker delete pg client error:', err?.message || err));
   await client.connect();
   try {
     await client.query('DELETE FROM attendance_corrections WHERE worker_id = $1', [id]);

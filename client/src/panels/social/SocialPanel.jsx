@@ -31,6 +31,7 @@ const SocialBulk = lazy(() => import('./pages/SocialBulk'))
 const MetaAdsPage = lazy(() => import('./pages/SocialMetaAds'))
 const SocialGoogleAds = lazy(() => import('./pages/SocialGoogleAds'))
 const SocialMapsScraper = lazy(() => import('./pages/SocialMapsScraper'))
+const SocialAiScrapper = lazy(() => import('./pages/SocialAiScrapper'))
 const SocialSettings = lazy(() => import('./pages/SocialSettings'))
 const SocialAccess = lazy(() => import('./pages/SocialAccess'))
 
@@ -40,6 +41,7 @@ const SocialAccess = lazy(() => import('./pages/SocialAccess'))
 
 const NAV = [
   { id: 'maps-scraper', path: '/social/maps-scraper', label: 'Scrapper', icon: 'scrapper' },
+  { id: 'ai-scrapper', path: '/social/ai-scrapper', label: 'AI Scrapper', icon: 'sparkle' },
   { id: 'calendar', path: '/social/calendar', label: 'Calendar', icon: 'calendar' },
   { id: 'planner', path: '/social/planner', label: 'Monthly Planner', icon: 'planner' },
   { id: 'suggest-programmes', path: '/social/suggest-programmes', label: 'Suggest Programmes', icon: 'sparkle' },
@@ -406,6 +408,11 @@ export default function SocialPanel() {
             <Route path="maps-scraper" element={
               <Suspense fallback={<div style={{ padding: 8, color: 'var(--ink-soft)', fontSize: 13 }}>Loading maps scraper…</div>}>
                 <SocialMapsScraper />
+              </Suspense>
+            } />
+            <Route path="ai-scrapper" element={
+              <Suspense fallback={<div style={{ padding: 8, color: 'var(--ink-soft)', fontSize: 13 }}>Loading AI scrapper…</div>}>
+                <SocialAiScrapper />
               </Suspense>
             } />
             <Route path="settings" element={canManageAccess === null ? (

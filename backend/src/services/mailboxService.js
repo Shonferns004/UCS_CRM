@@ -4,6 +4,7 @@ import { closeImapClient, createImapClient } from './imapClient.js';
 import db from '../config/db.js';
 import { emitDbChange } from '../socket.js';
 import { getSenderByEmail, listActiveSenders } from '../models/bulkEmailSenderModel.js';
+import { validateEmailValue } from '../extractor/emailValidator.js';
 import {
   buildSenderFromHeader,
   getTransportForSender,
@@ -782,6 +783,32 @@ async function findTrashFolder(client) {
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+const EMAIL_VALIDATION_REASON = {
+  invalid_syntax: 'invalid email format',
+  disposable_domain: 'disposable email domain',
+  no_mail_server: 'domain has no mail server',
+  mailbox_rejected: 'mailbox does not exist',
+  mailbox_temp_rejected: 'mailbox temporarily rejected',
+  mail_server_unreachable: 'mail server unreachable',
+  validation_error: 'validation check failed',
+};
+
+/** Validate every To/Cc/Bcc mailbox before a message is handed to SMTP. */
+async function validateRecipientAddresses(addresses, fieldLabel = 'recipient') {
+  if (!addresses.length) return;
+  const results = await Promise.all(addresses.map(async (email) => {
+    try {
+      return { email, result: await validateEmailValue(email) };
+    } catch (error) {
+      return { email, result: { valid: false, reason: 'validation_error', error } };
+    }
+  }));
+  const bad = results.find(({ result }) => !result.valid);
+  if (!bad) return;
+  const reason = EMAIL_VALIDATION_REASON[bad.result.reason] || bad.result.reason || 'invalid email';
+  throw new Error(`"${bad.email}" is not a valid ${fieldLabel} address (${reason})`);
+}
+
 /** Split "a@x.com, b@y.com" into validated addresses. */
 export function parseAddressList(value, fieldLabel = 'recipient') {
   const list = String(value || '')
@@ -813,6 +840,7 @@ export async function sendMailboxReply(id, { text, html, attachments, to, cc, bc
   if (!toList.length) throw new Error('Add at least one recipient');
   const ccList = parseAddressList(cc, 'Cc');
   const bccList = parseAddressList(bcc, 'Bcc');
+  await validateRecipientAddresses([...toList, ...ccList, ...bccList], 'recipient');
 
   const sender = await getSenderByEmail(message.account_email);
   if (!sender) throw new Error(`${message.account_email} is not added as a sender email`);
@@ -999,6 +1027,7 @@ export async function sendMailboxMessage({
   if (!toList.length) throw new Error('Add at least one recipient');
   const ccList = parseAddressList(cc, 'Cc');
   const bccList = parseAddressList(bcc, 'Bcc');
+  await validateRecipientAddresses([...toList, ...ccList, ...bccList], 'recipient');
 
   const body = String(text || '').trim();
   const bodyHtml = String(html || '').trim();

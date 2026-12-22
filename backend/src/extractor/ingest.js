@@ -4,7 +4,7 @@ import { buildRowHash } from './hash.js';
 import { matchCategory } from './taxonomy.js';
 import { kickExtractorAiWorkerNow } from './aiWorker.js';
 import { scheduleEmailFinder } from './emailFinder.js';
-import { scheduleEmailValidation } from './emailValidator.js';
+import { scheduleEmailValidation, validateEmailValue } from './emailValidator.js';
 import { scheduleWhatsAppValidation } from './phoneValidator.js';
 
 /**
@@ -92,6 +92,9 @@ function mapRow(rawRow, index, batch, result, inputs) {
     phoneLineType: phone.lineType,
     website: text(rawRow.website, 500),
     email: text(rawRow.email, 320),
+    emailValid: null,
+    emailValidatedAt: null,
+    emailValidationReason: null,
     sourceNames: [batch.sourceName],
     sourceUrl: batch.sourceUrl,
     folderId: batch.folderId || null,
@@ -114,6 +117,57 @@ function mapRow(rawRow, index, batch, result, inputs) {
   });
 }
 
+const INGEST_EMAIL_VALIDATION_CONCURRENCY = Math.min(
+  16,
+  Math.max(1, Number(process.env.EXTRACTOR_INGEST_VALIDATE_CONCURRENCY || 10)),
+);
+
+/**
+ * Validate every unique email in the batch before the rows are written to the
+ * database. Valid emails are stored with email_valid=true; invalid emails are
+ * stored with email_valid=false plus the reason, so folder/UI/Bulk Email never
+ * treat an unchecked bad address as usable. Runs outside the DB transaction so
+ * slow DNS/SMTP checks do not hold the workspace ingest lock.
+ */
+async function validateInputEmails(inputs) {
+  const unique = new Map();
+  for (const input of inputs) {
+    const email = input.lead.email ? String(input.lead.email).trim() : '';
+    if (!email) continue;
+    const key = email.toLowerCase();
+    if (!unique.has(key)) unique.set(key, { email, result: null });
+  }
+  const list = [...unique.values()];
+  if (!list.length) return;
+
+  let cursor = 0;
+  const worker = async () => {
+    while (cursor < list.length) {
+      const item = list[cursor];
+      cursor += 1;
+      try {
+        item.result = await validateEmailValue(item.email);
+      } catch (error) {
+        item.result = { valid: false, reason: 'validation_error' };
+      }
+    }
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(INGEST_EMAIL_VALIDATION_CONCURRENCY, list.length) }, () => worker()),
+  );
+
+  const checkedAt = new Date().toISOString();
+  const byKey = new Map(list.map((item) => [item.email.toLowerCase(), item.result]));
+  for (const input of inputs) {
+    const email = input.lead.email ? String(input.lead.email).trim().toLowerCase() : '';
+    if (!email) continue;
+    const checked = byKey.get(email) || { valid: false, reason: 'validation_error' };
+    input.lead.emailValid = checked.valid === true;
+    input.lead.emailValidatedAt = checkedAt;
+    input.lead.emailValidationReason = checked.reason || (checked.valid ? 'smtp_ok' : 'invalid');
+  }
+}
+
 /**
  * Upsert one validated capture batch. `batch` must already be normalised:
  *   { batchId, sessionId, sourceUrl, sourceName, capturedAt, country, rows }
@@ -134,6 +188,7 @@ export async function ingestCaptureBatch({ batch, userId = null }) {
   /** @type {Array<{lead: object, rowHash: string, rowIndex: number}>} */
   const inputs = [];
   batch.rows.forEach((rawRow, index) => mapRow(rawRow, index, batch, result, inputs));
+  await validateInputEmails(inputs);
 
   const client = await db._pool.connect();
   try {
@@ -247,10 +302,10 @@ export async function ingestCaptureBatch({ batch, userId = null }) {
            phone_region_source, phone_line_type, website, email,
            source_names, source_url, captured_at, verification_status,
            lead_status, last_fetched_at, row_hash, first_batch_id, last_batch_id, folder_id,
-           owner_user_id
+           owner_user_id, email_valid, email_validated_at, email_validation_reason
          ) VALUES (
            $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,
-           $18,$19,$20,$21,$22,$23,$24,$25
+           $18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28
          )
          ON CONFLICT (row_hash) DO UPDATE SET
            display_name = EXCLUDED.display_name,
@@ -265,6 +320,9 @@ export async function ingestCaptureBatch({ batch, userId = null }) {
            phone_line_type = COALESCE(EXCLUDED.phone_line_type, extractor_leads.phone_line_type),
            website = COALESCE(EXCLUDED.website, extractor_leads.website),
            email = COALESCE(EXCLUDED.email, extractor_leads.email),
+           email_valid = CASE WHEN EXCLUDED.email IS NOT NULL THEN EXCLUDED.email_valid ELSE extractor_leads.email_valid END,
+           email_validated_at = CASE WHEN EXCLUDED.email IS NOT NULL THEN EXCLUDED.email_validated_at ELSE extractor_leads.email_validated_at END,
+           email_validation_reason = CASE WHEN EXCLUDED.email IS NOT NULL THEN EXCLUDED.email_validation_reason ELSE extractor_leads.email_validation_reason END,
            source_names = (
              SELECT array_agg(DISTINCT name)
              FROM unnest(
@@ -304,6 +362,9 @@ export async function ingestCaptureBatch({ batch, userId = null }) {
           batch.batchId,
           lead.folderId,
           ownerUserId,
+          lead.emailValid,
+          lead.emailValidatedAt,
+          lead.emailValidationReason,
         ],
       );
 
