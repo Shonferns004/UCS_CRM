@@ -5,9 +5,23 @@ import './socialMapsScraper.css'
 import './socialAiScrapper.css'
 
 const apiGet = (path) => api(path, { _prefix: 'ucs', cache: 'no-store' })
+const apiGetBlob = (path) => api(path, { _prefix: 'ucs', raw: true, cache: 'no-store' }).then((response) => response.blob())
 const apiPost = (path, body) => api(path, { method: 'POST', body: JSON.stringify(body || {}), _prefix: 'ucs' })
 const apiPut = (path, body) => api(path, { method: 'PUT', body: JSON.stringify(body || {}), _prefix: 'ucs' })
+const apiPatch = (path, body) => api(path, { method: 'PATCH', body: JSON.stringify(body || {}), _prefix: 'ucs' })
 const apiDelete = (path) => api(path, { method: 'DELETE', _prefix: 'ucs' })
+
+const slugify = (value) => String(value || 'leads').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 50) || 'leads'
+const saveBlob = (blob, name) => {
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = name
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  URL.revokeObjectURL(url)
+}
 
 const STATUS_META = {
   pending: { label: 'Queued', cls: 'is-running' },
@@ -29,11 +43,14 @@ function Icon({ name, size = 16 }) {
     case 'mail': return <svg {...c}><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M3 7l9 6 9-6" /></svg>
     case 'phone': return <svg {...c}><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.2 4.2 2 2 0 0 1 4.2 2h3a2 2 0 0 1 2 1.7c.1.9.3 1.8.7 2.7a2 2 0 0 1-.4 2.1L8.1 9.9a16 16 0 0 0 6 6l1.4-1.4a2 2 0 0 1 2.1-.4c.9.4 1.8.6 2.7.7a2 2 0 0 1 1.7 2.1z" /></svg>
     case 'globe': return <svg {...c}><circle cx="12" cy="12" r="10" /><line x1="2" y1="12" x2="22" y2="12" /><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" /></svg>
+    case 'users': return <svg {...c}><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M23 21v-2a4 4 0 0 0-3-3.87" /><path d="M16 3.13a4 4 0 0 1 0 7.75" /></svg>
+    case 'trending': return <svg {...c}><path d="M22 7l-8.5 8.5-5-5L2 17" /><path d="M16 7h6v6" /></svg>
     case 'play': return <svg {...c}><polygon points="6 4 20 12 6 20 6 4" /></svg>
     case 'external': return <svg {...c}><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" /><polyline points="15 3 21 3 21 9" /><line x1="10" y1="14" x2="21" y2="3" /></svg>
     case 'refresh': return <svg {...c}><polyline points="23 4 23 10 17 10" /><polyline points="1 20 1 14 7 14" /><path d="M3.5 9a9 9 0 0 1 14.9-3.4L23 10" /><path d="M20.5 15a9 9 0 0 1-14.9 3.4L1 14" /></svg>
     case 'trash': return <svg {...c}><polyline points="3 6 5 6 21 6" /><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" /></svg>
     case 'key': return <svg {...c}><circle cx="7.5" cy="15.5" r="4" /><path d="m10.5 12.5 8.5-8.5 2 2-2 2 2 2-2.5 2.5-2-2-1.5 1.5" /></svg>
+    case 'close': return <svg {...c}><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
     default: return null
   }
 }
@@ -121,6 +138,8 @@ const fmtDate = (value) => {
   return date.toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })
 }
 
+const pct = (part, whole) => (whole > 0 ? `${Math.round((Number(part || 0) / Number(whole)) * 100)}%` : '—')
+
 const progressFor = (job) => {
   if (!job) return 0
   if (['ok', 'failed'].includes(job.status)) return 100
@@ -158,19 +177,47 @@ export default function SocialAiScrapper() {
   const [geminiKeyInput, setGeminiKeyInput] = useState('')
   const [selectedKeyId, setSelectedKeyId] = useState('')
   const [savingKey, setSavingKey] = useState(false)
-  const [deletingKeyId, setDeletingKeyId] = useState('')
+  const [keyModalOpen, setKeyModalOpen] = useState(false)
+  const [keyModalError, setKeyModalError] = useState('')
   const [folders, setFolders] = useState([])
   const [jobs, setJobs] = useState([])
+  const [summary, setSummary] = useState(null)
+  const [kpiPeriod, setKpiPeriod] = useState('all')
   const [activeJobId, setActiveJobId] = useState('')
   const [activeJob, setActiveJob] = useState(null)
   const [loadingJob, setLoadingJob] = useState(false)
   const [starting, setStarting] = useState(false)
+  const [openFolderId, setOpenFolderId] = useState('')
+  const [folderLeads, setFolderLeads] = useState([])
+  const [folderLeadsTotal, setFolderLeadsTotal] = useState(0)
+  const [folderAllTotal, setFolderAllTotal] = useState(0)
+  const [folderCategories, setFolderCategories] = useState([])
+  const [folderCategory, setFolderCategory] = useState('')
+  const [folderSearchInput, setFolderSearchInput] = useState('')
+  const [folderSearch, setFolderSearch] = useState('')
+  const [folderLeadsLoading, setFolderLeadsLoading] = useState(false)
+  const [folderLeadsError, setFolderLeadsError] = useState('')
+  const [folderExporting, setFolderExporting] = useState(false)
+  const [deletingLeadId, setDeletingLeadId] = useState('')
   const [error, setError] = useState('')
   const [form, setForm] = useState({
     businessType: '', state: 'MH', district: '', city: '', targetCount: 10, folderId: '',
   })
   const activeRef = useRef('')
+  const summarySeq = useRef(0)
   useEffect(() => { activeRef.current = activeJobId }, [activeJobId])
+
+  useEffect(() => {
+    if (!keyModalOpen) return undefined
+    const onKey = (event) => {
+      if (event.key === 'Escape') {
+        setKeyModalOpen(false)
+        setKeyModalError('')
+      }
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [keyModalOpen])
 
   const loadFolders = useCallback(async (preferId = '') => {
     try {
@@ -186,10 +233,57 @@ export default function SocialAiScrapper() {
     } catch { setFolders([]) }
   }, [])
 
+  const loadFolderLeads = useCallback(async (folderId, category = '', search = '') => {
+    if (!folderId) {
+      setFolderLeads([]); setFolderLeadsTotal(0); setFolderAllTotal(0); setFolderCategories([]); setFolderLeadsError('')
+      return
+    }
+    setFolderLeadsLoading(true); setFolderLeadsError('')
+    try {
+      const qs = new URLSearchParams({ limit: '200' })
+      if (category) qs.set('category', category)
+      if (search) qs.set('search', search)
+      const data = await apiGet(`/maps-folders/${folderId}/leads?${qs.toString()}`)
+      setFolderLeads(Array.isArray(data?.leads) ? data.leads : [])
+      setFolderLeadsTotal(Number(data?.total) || 0)
+      setFolderAllTotal(Number(data?.allTotal ?? data?.total) || 0)
+      setFolderCategories(Array.isArray(data?.categories) ? data.categories : [])
+    } catch (e) {
+      setFolderLeadsError(e?.message || 'Could not load folder leads.')
+      setFolderLeads([]); setFolderLeadsTotal(0); setFolderAllTotal(0); setFolderCategories([])
+    } finally {
+      setFolderLeadsLoading(false)
+    }
+  }, [])
+
+  const openFolder = useMemo(
+    () => folders.find((folder) => String(folder.id) === String(openFolderId)) || null,
+    [folders, openFolderId],
+  )
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setFolderSearch(folderSearchInput.trim()), 300)
+    return () => window.clearTimeout(timer)
+  }, [folderSearchInput])
+
+  useEffect(() => {
+    if (openFolderId) loadFolderLeads(openFolderId, folderCategory, folderSearch)
+  // Reload when the folder lead count changes too (e.g. after an AI scrape saves leads).
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openFolderId, folderCategory, folderSearch, openFolder?.leadCount, loadFolderLeads])
+
   const loadJobs = useCallback(async () => {
     try {
       const data = await apiGet('/social/ai-scrapper/jobs?limit=25')
       setJobs(Array.isArray(data?.jobs) ? data.jobs : [])
+    } catch { /* keep */ }
+  }, [])
+
+  const loadSummary = useCallback(async () => {
+    const seq = ++summarySeq.current
+    try {
+      const data = await apiGet('/social/ai-scrapper/summary')
+      if (seq === summarySeq.current) setSummary(data)
     } catch { /* keep */ }
   }, [])
 
@@ -236,9 +330,10 @@ export default function SocialAiScrapper() {
     apiGet('/social/ai-scrapper/config').then((data) => { if (alive) applyConfig(data) }).catch(() => {})
     loadFolders()
     loadJobs()
-    const timer = window.setInterval(loadJobs, 5000)
+    loadSummary()
+    const timer = window.setInterval(() => { loadJobs(); loadSummary() }, 5000)
     return () => { alive = false; window.clearInterval(timer) }
-  }, [applyConfig, loadFolders, loadJobs])
+  }, [applyConfig, loadFolders, loadJobs, loadSummary])
 
   const activeIsLive = activeJob && ['pending', 'working'].includes(activeJob.status)
   useEffect(() => {
@@ -260,6 +355,7 @@ export default function SocialAiScrapper() {
   useEffect(() => {
     if (!activeJob || activeJob.status === 'working' || activeJob.status === 'pending') return
     if (activeJob.status === 'ok') loadFolders()
+    loadSummary()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeJob?.status, activeJob?.savedCount])
 
@@ -276,9 +372,9 @@ export default function SocialAiScrapper() {
     if (savingKey) return
     const name = geminiKeyName.trim()
     const key = geminiKeyInput.trim()
-    if (!name) { setError('Give this Gemini key a name.'); return }
-    if (!key) { setError('Paste your Gemini API key first.'); return }
-    setError('')
+    if (!name) { setKeyModalError('Give this Gemini key a name.'); return }
+    if (!key) { setKeyModalError('Paste your Gemini API key first.'); return }
+    setKeyModalError('')
     setSavingKey(true)
     try {
       const data = await apiPut('/social/ai-scrapper/config', { name, apiKey: key })
@@ -286,31 +382,12 @@ export default function SocialAiScrapper() {
       if (data?.savedKeyId) setSelectedKeyId(String(data.savedKeyId))
       setGeminiKeyName('')
       setGeminiKeyInput('')
+      setKeyModalOpen(false)
       toast('success', `Gemini key "${name}" saved.`)
     } catch (e) {
-      setError(e?.message || 'Could not save the Gemini API key.')
+      setKeyModalError(e?.message || 'Could not save the Gemini API key.')
     } finally {
       setSavingKey(false)
-    }
-  }
-
-  const removeGeminiKey = async (key) => {
-    if (deletingKeyId) return
-    if (!window.confirm(`Remove Gemini key "${key.name}"?`)) return
-    setError('')
-    setDeletingKeyId(String(key.id))
-    try {
-      const data = await apiDelete(`/social/ai-scrapper/config/${key.id}`)
-      applyConfig(data)
-      if (String(selectedKeyId) === String(key.id)) {
-        const remaining = Array.isArray(data?.keys) ? data.keys : []
-        setSelectedKeyId(remaining[0] ? String(remaining[0].id) : '')
-      }
-      toast('success', `Gemini key "${key.name}" removed.`)
-    } catch (e) {
-      setError(e?.message || 'Could not remove the Gemini API key.')
-    } finally {
-      setDeletingKeyId('')
     }
   }
 
@@ -319,9 +396,91 @@ export default function SocialAiScrapper() {
     if (!name || !name.trim()) return
     try {
       const data = await apiPost('/maps-folders', { name: name.trim() })
+      if (data?.folder?.id) {
+        const createdFolder = data.folder
+        setFolders((prev) => [createdFolder, ...prev.filter((f) => String(f.id) !== String(createdFolder.id))])
+        setForm((f) => ({ ...f, folderId: String(createdFolder.id) }))
+        setFolderCategory('')
+        setFolderSearch('')
+        setFolderSearchInput('')
+        setOpenFolderId(String(createdFolder.id))
+      }
       await loadFolders(data?.folder?.id ? String(data.folder.id) : '')
       toast('success', 'Folder created.')
     } catch (e) { setError(e?.message || 'Could not create the folder.') }
+  }
+
+  const renameFolder = async (target = null) => {
+    const selected = (target && target.id ? target : null) || folders.find((f) => String(f.id) === String(form.folderId))
+    if (!selected) return
+    const name = window.prompt('Rename folder', selected.name)
+    if (name == null) return
+    const trimmed = name.trim()
+    if (!trimmed || trimmed === selected.name) return
+    try {
+      await apiPatch(`/maps-folders/${selected.id}`, { name: trimmed })
+      await loadFolders()
+      toast('success', 'Folder renamed.')
+    } catch (e) { setError(e?.message || 'Could not rename the folder.') }
+  }
+
+  const deleteFolder = async (target = null) => {
+    const selected = (target && target.id ? target : null) || folders.find((f) => String(f.id) === String(form.folderId))
+    if (!selected) return
+    const count = Number(selected.leadCount) || 0
+    const ok = window.confirm(
+      `Delete folder "${selected.name}"?` +
+      (count > 0 ? `\n\nAll ${count} saved lead${count === 1 ? '' : 's'} inside it will also be deleted.` : '') +
+      '\n\nThis cannot be undone.',
+    )
+    if (!ok) return
+    try {
+      await apiDelete(`/maps-folders/${selected.id}`)
+      if (String(openFolderId) === String(selected.id)) {
+        setOpenFolderId('')
+        setFolderLeads([]); setFolderLeadsTotal(0); setFolderAllTotal(0); setFolderCategories([])
+      }
+      await loadFolders()
+      toast('success', 'Folder deleted.')
+    } catch (e) { setError(e?.message || 'Could not delete the folder.') }
+  }
+
+  const downloadFolderExcel = async () => {
+    if (!openFolderId || folderExporting) return
+    setFolderExporting(true)
+    try {
+      const qs = new URLSearchParams()
+      if (folderCategory) qs.set('category', folderCategory)
+      if (folderSearch) qs.set('search', folderSearch)
+      const query = qs.toString()
+      const blob = await apiGetBlob(`/maps-folders/${openFolderId}/leads/export${query ? `?${query}` : ''}`)
+      const suffix = `${folderCategory ? `-${slugify(folderCategory)}` : ''}${folderSearch ? `-${slugify(folderSearch)}` : ''}`
+      saveBlob(blob, `folder-${slugify(openFolder?.name || 'leads')}-leads${suffix}.xlsx`)
+      toast('success', 'Excel sheet downloaded.')
+    } catch (e) {
+      setError(e?.message || 'Could not download folder leads.')
+    } finally {
+      setFolderExporting(false)
+    }
+  }
+
+  const deleteFolderLeadRow = async (lead) => {
+    if (!lead?.id || !openFolderId || deletingLeadId) return
+    const ok = window.confirm(`Delete "${lead.name || 'this lead'}" from this folder?\n\nThis cannot be undone.`)
+    if (!ok) return
+    setDeletingLeadId(String(lead.id))
+    try {
+      await apiDelete(`/maps-folders/${openFolderId}/leads/${lead.id}`)
+      setFolderLeads((prev) => prev.filter((l) => String(l.id) !== String(lead.id)))
+      setFolderLeadsTotal((n) => Math.max(0, n - 1))
+      setFolderAllTotal((n) => Math.max(0, n - 1))
+      await Promise.all([loadFolderLeads(openFolderId, folderCategory, folderSearch), loadFolders()])
+      toast('success', 'Lead deleted.')
+    } catch (e) {
+      setError(e?.message || 'Could not delete the lead.')
+    } finally {
+      setDeletingLeadId('')
+    }
   }
 
   const startScrape = async () => {
@@ -354,6 +513,7 @@ export default function SocialAiScrapper() {
       }
       toast('success', 'AI Scrapper started — searching public websites and extracting contact details.')
       loadJobs()
+      loadSummary()
     } catch (e) {
       setError(e?.message || 'Could not start the AI scrape.')
     } finally {
@@ -371,6 +531,7 @@ export default function SocialAiScrapper() {
         setActiveJob(null)
       }
       await loadJobs()
+      loadSummary()
       toast('success', 'AI scrape removed.')
     } catch (e) { setError(e?.message || 'Could not delete the scrape.') }
   }
@@ -382,8 +543,60 @@ export default function SocialAiScrapper() {
   }
 
   const folderName = (id) => folders.find((folder) => String(folder.id) === String(id))?.name || ''
+  const selectedFolder = useMemo(
+    () => folders.find((folder) => String(folder.id) === String(form.folderId)) || null,
+    [folders, form.folderId],
+  )
   const results = Array.isArray(activeJob?.results) ? activeJob.results : []
   const savedFolder = folderName(activeJob?.savedFolderId || activeJob?.folderId)
+
+  const kpis = useMemo(() => {
+    const cards = [
+      { id: 'leads', label: 'Total Leads Scraped', icon: 'sparkle' },
+      { id: 'emails', label: 'Valid Emails', icon: 'mail' },
+      { id: 'whatsapp', label: 'WhatsApp Valid', icon: 'phone' },
+      { id: 'social', label: 'Social Profiles', icon: 'users' },
+      { id: 'jobs', label: 'Scrapes Run', icon: 'trending' },
+    ]
+    return cards.map((card) => {
+      const s = kpiPeriod === 'today' ? (summary?.today || {}) : (summary || {})
+      const total = s.totalLeads ?? 0
+      const withEmail = s.savedWithEmail ?? 0
+      const withPhone = s.savedWithPhone ?? 0
+      const valid = s.validEmails ?? 0
+      const waValid = s.whatsappValid ?? 0
+      if (card.id === 'leads') {
+        return {
+          ...card, value: total,
+          pill: kpiPeriod === 'today' ? 'today' : 'all scrapes',
+          hint: kpiPeriod === 'today' ? "Today's AI-scraped leads after filters" : 'Kept after filters, across every AI scrape',
+        }
+      }
+      if (card.id === 'emails') {
+        return {
+          ...card, value: valid, pill: pct(valid, withEmail),
+          hint: `${withEmail} found · ${s.invalidEmails ?? 0} invalid`,
+        }
+      }
+      if (card.id === 'whatsapp') {
+        return {
+          ...card, value: waValid, pill: pct(waValid, withPhone),
+          hint: `${withPhone} saved · ${s.whatsappInvalid ?? 0} not on WA`,
+        }
+      }
+      if (card.id === 'social') {
+        return {
+          ...card, value: s.withSocial ?? 0, pill: pct(s.withSocial, total),
+          hint: 'Instagram, Facebook, LinkedIn & more',
+        }
+      }
+      return {
+        ...card, value: s.jobs ?? 0,
+        pill: s.activeJobs ? `${s.activeJobs} running` : 'idle',
+        hint: 'AI reads public websites for each run',
+      }
+    })
+  }, [summary, kpiPeriod])
 
   return (
     <div className="social-mp ai-scrapper-page">
@@ -398,92 +611,56 @@ export default function SocialAiScrapper() {
         <div className={`ai-sc-model${config.configured ? ' is-ready' : ' is-off'}`}>
           <span className="ai-sc-dot" />
           {config.configured
-            ? `Gemini AI - ${config.model || 'configured'}${config.keys?.length ? (config.keys.length > 1 ? ' - Your keys' : ' - Your key') : ''}`
+            ? `Gemini AI - ${config.model || 'configured'}${config.keys?.length ? (config.canViewAllKeys ? ' - All users keys' : config.keys.length > 1 ? ' - Your keys' : ' - Your key') : ''}`
             : 'Gemini API key not configured'}
         </div>
       </div>
 
       {error && <div className="mp-banner is-error" role="alert"><span>{error}</span></div>}
 
-      <section className="mp-card ai-sc-key-card" aria-label="Gemini API key settings">
-        <div className="mp-card-head">
-          <span className="mp-card-icon"><Icon name="key" size={18} /></span>
-          <div>
-            <h2>Your Gemini API keys</h2>
-            <p>Save one or more named Gemini API keys. Each scrape can use whichever key you choose, and keys are never shown again in full.</p>
-          </div>
-        </div>
-        <div className="ai-sc-key-row">
-          <input
-            className="mp-input ai-sc-key-name"
-            value={geminiKeyName}
-            onChange={(e) => setGeminiKeyName(e.target.value)}
-            placeholder="Key name (e.g. Personal, Office)"
-            aria-label="Gemini key name"
-            maxLength={80}
-          />
-          <input
-            className="mp-input"
-            type="password"
-            autoComplete="off"
-            value={geminiKeyInput}
-            onChange={(e) => setGeminiKeyInput(e.target.value)}
-            placeholder="Paste Gemini API key (AIza...)"
-            aria-label="Gemini API key"
-            onKeyDown={(e) => { if (e.key === 'Enter') saveGeminiKey() }}
-          />
+      <div className="mp-kpi-bar ai-sc-kpi-bar">
+        <div className="ai-sc-kpi-bar-right">
+          <span className="mp-kpi-bar-label">Summary period</span>
+          <span className="mp-kpi-period" role="group" aria-label="Summary period">
+            <button
+              type="button"
+              className={kpiPeriod === 'today' ? 'is-active' : ''}
+              onClick={() => setKpiPeriod('today')}
+            >Today</button>
+            <button
+              type="button"
+              className={kpiPeriod === 'all' ? 'is-active' : ''}
+              onClick={() => setKpiPeriod('all')}
+            >All</button>
+          </span>
           <button
             type="button"
             className="mp-btn mp-btn-primary"
-            onClick={saveGeminiKey}
-            disabled={savingKey || !geminiKeyName.trim() || !geminiKeyInput.trim()}
+            onClick={() => { setKeyModalError(''); setKeyModalOpen(true) }}
           >
-            {savingKey ? <span className="mp-spin" /> : <Icon name="key" size={14} />}
-            <span>{savingKey ? 'Checking...' : 'Add key'}</span>
+            <Icon name="key" size={14} />
+            <span>Add API key</span>
           </button>
         </div>
-        {(config.keys || []).length > 0 ? (
-          <div className="ai-sc-key-list">
-            {(config.keys || []).map((key) => {
-              const active = String(selectedKeyId) === String(key.id)
-              return (
-                <div key={key.id} className={`ai-sc-key-item${active ? ' is-active' : ''}`}>
-                  <div className="ai-sc-key-item-main">
-                    <strong>{key.name}</strong>
-                    <span>{key.maskedKey}</span>
-                  </div>
-                  {active ? (
-                    <span className="mp-pill is-blue">Selected</span>
-                  ) : (
-                    <button type="button" className="mp-mini-btn" onClick={() => setSelectedKeyId(String(key.id))}>
-                      Use key
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="mp-icon-btn is-danger"
-                    title={`Remove ${key.name}`}
-                    onClick={() => removeGeminiKey(key)}
-                    disabled={deletingKeyId === String(key.id)}
-                  >
-                    <Icon name="trash" size={13} />
-                  </button>
-                </div>
-              )
-            })}
-          </div>
-        ) : (
-          <span className="ai-sc-key-status">No saved personal keys yet.</span>
-        )}
-        <span className="ai-sc-key-status">
-          {config.systemConfigured
-            ? 'Shared system Gemini key is also available in the key selector below.'
-            : (config.keys || []).length === 0
-              ? 'Add a key to use Gemini AI extraction.'
-              : 'Choose a key for each scrape in the form below.'}
-        </span>
+      </div>
+
+      <section className="mp-kpis" aria-label="AI Scrapper summary">
+        {kpis.map((k) => (
+          <article key={k.id} className="mp-kpi">
+            <div className="mp-kpi-top">
+              <span>{k.label}</span>
+              <Icon name={k.icon} size={16} />
+            </div>
+            <div className="mp-kpi-value">
+              <strong>{k.value}</strong>
+              <span className="mp-pill is-green">{k.pill}</span>
+            </div>
+            <p>{k.hint}</p>
+          </article>
+        ))}
       </section>
 
+      <div className="ai-sc-top-grid">
       <section className="mp-card ai-sc-form-card" aria-label="AI Scrapper form">
         <div className="mp-card-head">
           <span className="mp-card-icon"><Icon name="sparkle" size={18} /></span>
@@ -571,6 +748,12 @@ export default function SocialAiScrapper() {
               ))}
             </select>
             <button type="button" className="mp-btn mp-btn-soft" onClick={createFolder}>+ New folder</button>
+            {selectedFolder?.canManage && (
+              <>
+                <button type="button" className="mp-btn mp-btn-ghost" onClick={() => renameFolder(selectedFolder)} title="Rename this folder">Rename</button>
+                <button type="button" className="mp-btn mp-btn-danger" onClick={() => deleteFolder(selectedFolder)} title="Delete this folder and its saved leads">Delete</button>
+              </>
+            )}
           </div>
         </div>
 
@@ -592,7 +775,9 @@ export default function SocialAiScrapper() {
             )}
             {(config.keys || []).map((key) => (
               <option key={key.id} value={key.id}>
-                {key.name} ({key.maskedKey})
+                {key.name}
+                {config.canViewAllKeys ? ` — ${key.isMine ? 'You' : (key.ownerName || key.ownerUserId || 'User')}` : ''}
+                {' '}({key.maskedKey})
               </option>
             ))}
           </select>
@@ -612,8 +797,8 @@ export default function SocialAiScrapper() {
         </div>
       </section>
 
-      <div className="ai-sc-grid">
         <section className="mp-card ai-sc-runs-card" aria-label="AI Scrape history">
+          <div className="ai-sc-runs-inner">
           <div className="mp-runs-head">
             <div>
               <h2>Recent AI Scrapes</h2>
@@ -651,9 +836,11 @@ export default function SocialAiScrapper() {
               })}
             </div>
           )}
+          </div>
         </section>
+      </div>
 
-        <section className="mp-card ai-sc-results-card" aria-label="AI Scrape Results">
+      <section className="mp-card ai-sc-results-card" aria-label="AI Scrape Results">
           {!activeJobId ? (
             <div className="ai-sc-empty">
               <span className="ai-sc-empty-ico"><Icon name="sparkle" size={24} /></span>
@@ -784,7 +971,297 @@ export default function SocialAiScrapper() {
             <div className="mp-empty-note">Select a job to view results.</div>
           )}
         </section>
-      </div>
+
+      <section className="mp-card mp-folders-card" aria-label="Saved folders">
+        <div className="mp-folders-head">
+          <div className="mp-card-head">
+            <span className="mp-card-icon"><Icon name="folder" size={19} /></span>
+            <div>
+              <h2>Folders</h2>
+              <p>Click a folder to open its saved leads and check them.</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            className="mp-mini-btn"
+            onClick={() => { loadFolders(); if (openFolderId) loadFolderLeads(openFolderId, folderCategory, folderSearch) }}
+          >
+            Refresh
+          </button>
+        </div>
+        {folders.length === 0 ? (
+          <div className="mp-empty-note">No folders yet. Create one above with + New folder.</div>
+        ) : (
+          <div className="mp-folder-cards">
+            {folders.map((folder) => {
+              const active = String(folder.id) === String(openFolderId)
+              const count = Number(folder.leadCount) || 0
+              return (
+                <button
+                  key={folder.id}
+                  type="button"
+                  className={`mp-folder-card${active ? ' is-active' : ''}`}
+                  onClick={() => {
+                    if (String(folder.id) !== String(openFolderId)) {
+                      setFolderCategory('')
+                      setFolderSearch('')
+                      setFolderSearchInput('')
+                    }
+                    setOpenFolderId(String(folder.id))
+                  }}
+                  title={folder.ownerName ? `Owned by ${folder.ownerName}` : folder.name}
+                >
+                  <span className="mp-folder-card-icon"><Icon name="folder" size={16} /></span>
+                  <span className="mp-folder-card-body">
+                    <strong>{folder.name}</strong>
+                    <span>{folder.ownerName ? `${folder.ownerName} · ` : ''}{count} lead{count === 1 ? '' : 's'}</span>
+                  </span>
+                </button>
+              )
+            })}
+          </div>
+        )}
+        {openFolderId && (
+          <div className="mp-folder-view">
+            <div className="mp-folder-view-head">
+              <div>
+                <h3>{openFolder?.name || 'Folder'}</h3>
+                <p>
+                  {openFolder?.ownerName ? `Owner: ${openFolder.ownerName} · ` : ''}
+                  {folderLeadsLoading
+                    ? 'Loading leads…'
+                    : (folderCategory || folderSearch)
+                      ? `${folderLeadsTotal} of ${folderAllTotal} leads${folderCategory ? ` in ${folderCategory}` : ''}${folderSearch ? `${folderCategory ? ' · ' : ' '}matching "${folderSearch}"` : ''}`
+                      : `${folderLeadsTotal} saved lead${folderLeadsTotal === 1 ? '' : 's'}`}
+                </p>
+              </div>
+              <div className="mp-folder-view-actions">
+                {openFolder?.canManage && (
+                  <button type="button" className="mp-mini-btn" onClick={() => renameFolder(openFolder)} title="Rename this folder">Rename</button>
+                )}
+                <button type="button" className="mp-mini-btn is-primary" onClick={downloadFolderExcel} disabled={folderExporting || folderLeadsTotal === 0}>
+                  {folderExporting ? 'Preparing…' : 'Download Excel'}
+                </button>
+                <button type="button" className="mp-mini-btn" onClick={() => loadFolderLeads(openFolderId, folderCategory, folderSearch)} disabled={folderLeadsLoading}>Refresh leads</button>
+                <button type="button" className="mp-mini-btn" onClick={() => setOpenFolderId('')}>Close</button>
+              </div>
+            </div>
+            <div className="mp-filters mp-folder-filters">
+              <div className="mp-search mp-folder-search">
+                <Icon name="search" size={14} />
+                <input
+                  type="search"
+                  value={folderSearchInput}
+                  onChange={(e) => setFolderSearchInput(e.target.value)}
+                  placeholder="Search name, phone, email, address or category…"
+                  aria-label="Search saved leads in this folder"
+                />
+              </div>
+              <select
+                className="mp-input mp-select mp-filter-select"
+                value={folderCategory}
+                onChange={(e) => setFolderCategory(e.target.value)}
+                aria-label="Filter folder leads by category"
+              >
+                <option value="">All categories ({folderAllTotal})</option>
+                {folderCategories.map((category) => (
+                  <option key={category.name} value={category.name}>{category.name} ({category.count})</option>
+                ))}
+              </select>
+              {folderCategory && (
+                <button type="button" className="mp-mini-btn" onClick={() => setFolderCategory('')}>Clear category</button>
+              )}
+              {folderSearchInput && (
+                <button type="button" className="mp-mini-btn" onClick={() => setFolderSearchInput('')}>Clear search</button>
+              )}
+            </div>
+            {folderLeadsError && <div className="mp-banner is-error" role="alert"><span>{folderLeadsError}</span></div>}
+            {folderLeadsLoading && folderLeads.length === 0 ? (
+              <div className="mp-empty-note">Loading folder leads…</div>
+            ) : folderLeads.length === 0 ? (
+              <div className="mp-empty-note">
+                {folderCategory || folderSearch
+                  ? `No leads match${folderSearch ? ` "${folderSearch}"` : ''}${folderCategory ? `${folderSearch ? ' in' : ''} category "${folderCategory}"` : ''}.`
+                  : 'No saved leads in this folder yet.'}
+              </div>
+            ) : (
+              <>
+                <div className="mp-table-wrap">
+                  <table className="mp-table">
+                    <thead>
+                      <tr>
+                        <th>Business</th>
+                        <th>Phone</th>
+                        <th>WhatsApp</th>
+                        <th>Email</th>
+                        <th>Category</th>
+                        <th>Action</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {folderLeads.map((lead) => {
+                        const deleting = deletingLeadId === String(lead.id)
+                        return (
+                          <tr key={lead.id}>
+                            <td>
+                              <div className="mp-biz-name">{lead.name || '—'}</div>
+                              {lead.address ? <div className="mp-biz-address" title={lead.address}>{lead.address}</div> : null}
+                            </td>
+                            <td>{lead.phone || <span className="mp-muted">—</span>}</td>
+                            <td>
+                              {lead.whatsappValid === true ? <span className="mp-pill is-green">Valid</span>
+                                : lead.whatsappValid === false ? <span className="mp-pill is-red">Not on WA</span>
+                                : <span className="mp-pill is-amber">Pending</span>}
+                            </td>
+                            <td>
+                              {lead.email ? (
+                                <>
+                                  <div className="mp-email-text">{lead.email}</div>
+                                  {lead.emailValid === true ? <span className="mp-pill is-green">Valid</span>
+                                    : lead.emailValid === false ? <span className="mp-pill is-red">Invalid</span>
+                                    : <span className="mp-pill is-amber">Pending</span>}
+                                </>
+                              ) : <span className="mp-muted">—</span>}
+                            </td>
+                            <td>{lead.category || <span className="mp-muted">—</span>}</td>
+                            <td>
+                              <button
+                                type="button"
+                                className="mp-mini-btn is-danger"
+                                disabled={deleting || Boolean(deletingLeadId)}
+                                onClick={() => deleteFolderLeadRow(lead)}
+                              >
+                                {deleting ? 'Deleting…' : 'Delete'}
+                              </button>
+                            </td>
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+                {folderLeadsTotal > folderLeads.length && (
+                  <div className="mp-hint">Showing first {folderLeads.length} of {folderLeadsTotal} leads.</div>
+                )}
+              </>
+            )}
+          </div>
+        )}
+      </section>
+
+      {keyModalOpen && (
+        <div
+          className="ai-sc-modal-backdrop"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget && !savingKey) {
+              setKeyModalOpen(false)
+              setKeyModalError('')
+            }
+          }}
+        >
+          <div className="ai-sc-modal" role="dialog" aria-modal="true" aria-labelledby="ai-sc-key-modal-title">
+            <div className="ai-sc-modal-head">
+              <div>
+                <h2 id="ai-sc-key-modal-title">Add Gemini API key</h2>
+                <p>Save a named key for AI Scrapper runs. The key is verified with Gemini and only shown masked after saving.</p>
+              </div>
+              <button
+                type="button"
+                className="mp-icon-btn"
+                aria-label="Close add API key dialog"
+                disabled={savingKey}
+                onClick={() => { setKeyModalOpen(false); setKeyModalError('') }}
+              >
+                <Icon name="close" size={15} />
+              </button>
+            </div>
+            {config.canViewAllKeys && (config.keys || []).length > 0 && (
+              <div className="ai-sc-modal-keys">
+                <div className="ai-sc-modal-keys-head">
+                  <strong>Saved keys from all users</strong>
+                  <span>{config.keys.length} key{config.keys.length === 1 ? '' : 's'}</span>
+                </div>
+                <div className="ai-sc-modal-key-list">
+                  {(config.keys || []).map((key) => {
+                    const active = String(selectedKeyId) === String(key.id)
+                    const owner = key.isMine ? 'You' : (key.ownerName || key.ownerUserId || 'User')
+                    return (
+                      <div key={key.id} className={`ai-sc-modal-key${active ? ' is-active' : ''}`}>
+                        <div className="ai-sc-modal-key-main">
+                          <strong>{key.name}</strong>
+                          <span>{key.maskedKey} · {owner}</span>
+                        </div>
+                        {active ? (
+                          <span className="mp-pill is-blue">Selected</span>
+                        ) : (
+                          <button
+                            type="button"
+                            className="mp-mini-btn"
+                            onClick={() => {
+                              setSelectedKeyId(String(key.id))
+                              setKeyModalOpen(false)
+                              setKeyModalError('')
+                              toast('success', `Selected Gemini key "${key.name}" by ${owner}.`)
+                            }}
+                          >
+                            Use key
+                          </button>
+                        )}
+                      </div>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
+            <label className="ai-sc-modal-field">
+              <span className="mp-label">Key name</span>
+              <input
+                className="mp-input"
+                autoFocus
+                value={geminiKeyName}
+                onChange={(e) => setGeminiKeyName(e.target.value)}
+                placeholder="Key name (e.g. Personal, Office)"
+                aria-label="Gemini key name"
+                maxLength={80}
+              />
+            </label>
+            <label className="ai-sc-modal-field">
+              <span className="mp-label">Gemini API key</span>
+              <input
+                className="mp-input"
+                type="password"
+                autoComplete="off"
+                value={geminiKeyInput}
+                onChange={(e) => setGeminiKeyInput(e.target.value)}
+                placeholder="Paste Gemini API key (AIza...)"
+                aria-label="Gemini API key"
+                onKeyDown={(e) => { if (e.key === 'Enter') saveGeminiKey() }}
+              />
+            </label>
+            {keyModalError && <div className="mp-banner is-error" role="alert"><span>{keyModalError}</span></div>}
+            <div className="ai-sc-modal-actions">
+              <button
+                type="button"
+                className="mp-btn mp-btn-ghost"
+                disabled={savingKey}
+                onClick={() => { setKeyModalOpen(false); setKeyModalError('') }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="mp-btn mp-btn-primary"
+                onClick={saveGeminiKey}
+                disabled={savingKey || !geminiKeyName.trim() || !geminiKeyInput.trim()}
+              >
+                {savingKey ? <span className="mp-spin" /> : <Icon name="key" size={14} />}
+                <span>{savingKey ? 'Checking...' : 'Save API key'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

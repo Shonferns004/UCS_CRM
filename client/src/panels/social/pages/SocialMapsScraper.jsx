@@ -216,7 +216,7 @@ const progressPct = (job) => {
 export default function SocialMapsScraper() {
   const [jobs, setJobs] = useState([])
   const [stats, setStats] = useState(null)
-  const [kpiPeriods, setKpiPeriods] = useState({})
+  const [kpiPeriod, setKpiPeriod] = useState('all')
   const [folders, setFolders] = useState([])
   const [locations, setLocations] = useState({ states: [], citiesByState: {}, districtsByState: {}, stationsByState: {} })
   const [error, setError] = useState('')
@@ -570,8 +570,7 @@ export default function SocialMapsScraper() {
       { id: 'jobs', label: 'Scrapes Run', icon: 'trending' },
     ]
     return cards.map((card) => {
-      const period = kpiPeriods[card.id] || 'all'
-      const s = period === 'today' ? (stats?.today || {}) : (stats || {})
+      const s = kpiPeriod === 'today' ? (stats?.today || {}) : (stats || {})
       const total = s.totalLeads ?? 0
       const withEmail = s.savedWithEmail ?? 0
       const withPhone = s.savedWithPhone ?? 0
@@ -579,36 +578,36 @@ export default function SocialMapsScraper() {
       const waValid = s.whatsappValid ?? 0
       if (card.id === 'leads') {
         return {
-          ...card, period, value: total,
-          pill: period === 'today' ? 'today' : 'all scrapes',
-          hint: period === 'today' ? "Today's scraped leads after filters" : 'Kept after filters, across every scrape',
+          ...card, value: total,
+          pill: kpiPeriod === 'today' ? 'today' : 'all scrapes',
+          hint: kpiPeriod === 'today' ? "Today's scraped leads after filters" : 'Kept after filters, across every scrape',
         }
       }
       if (card.id === 'emails') {
         return {
-          ...card, period, value: valid, pill: pct(valid, withEmail),
+          ...card, value: valid, pill: pct(valid, withEmail),
           hint: `${withEmail} found · ${s.invalidEmails ?? 0} invalid`,
         }
       }
       if (card.id === 'whatsapp') {
         return {
-          ...card, period, value: waValid, pill: pct(waValid, withPhone),
+          ...card, value: waValid, pill: pct(waValid, withPhone),
           hint: `${withPhone} saved · ${s.whatsappInvalid ?? 0} not on WA`,
         }
       }
       if (card.id === 'social') {
         return {
-          ...card, period, value: s.withSocial ?? 0, pill: pct(s.withSocial, total),
+          ...card, value: s.withSocial ?? 0, pill: pct(s.withSocial, total),
           hint: 'Instagram, Facebook, LinkedIn & more',
         }
       }
       return {
-        ...card, period, value: s.jobs ?? 0,
+        ...card, value: s.jobs ?? 0,
         pill: s.activeJobs ? `${s.activeJobs} running` : 'idle',
         hint: 'Up to 3 scrapes run in parallel',
       }
     })
-  }, [stats, kpiPeriods])
+  }, [stats, kpiPeriod])
 
   const startScrape = async () => {
     setError(''); setNotice('')
@@ -736,26 +735,28 @@ export default function SocialMapsScraper() {
       {notice && <div className="mp-banner is-notice" role="status"><span>{notice}</span></div>}
 
       {/* KPI row */}
+      <div className="mp-kpi-bar">
+        <span className="mp-kpi-bar-label">Summary period</span>
+        <span className="mp-kpi-period" role="group" aria-label="Summary period">
+          <button
+            type="button"
+            className={kpiPeriod === 'today' ? 'is-active' : ''}
+            onClick={() => setKpiPeriod('today')}
+          >Today</button>
+          <button
+            type="button"
+            className={kpiPeriod === 'all' ? 'is-active' : ''}
+            onClick={() => setKpiPeriod('all')}
+          >All</button>
+        </span>
+      </div>
+
       <section className="mp-kpis" aria-label="Maps scraper summary">
         {kpis.map((k) => (
           <article key={k.label} className="mp-kpi">
             <div className="mp-kpi-top">
               <span>{k.label}</span>
-              <div className="mp-kpi-top-right">
-                <span className="mp-kpi-period" role="group" aria-label={`${k.label} period`}>
-                  <button
-                    type="button"
-                    className={k.period === 'today' ? 'is-active' : ''}
-                    onClick={() => setKpiPeriods((p) => ({ ...p, [k.id]: 'today' }))}
-                  >Today</button>
-                  <button
-                    type="button"
-                    className={k.period === 'all' ? 'is-active' : ''}
-                    onClick={() => setKpiPeriods((p) => ({ ...p, [k.id]: 'all' }))}
-                  >All</button>
-                </span>
-                <Icon name={k.icon} size={16} />
-              </div>
+              <Icon name={k.icon} size={16} />
             </div>
             <div className="mp-kpi-value">
               <strong>{k.value}</strong>

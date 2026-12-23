@@ -427,6 +427,41 @@ export async function listUserGeminiKeys(userId) {
   return rows;
 }
 
+export async function listAllGeminiKeys() {
+  const { rows } = await db._pool.query(
+    `SELECT k.id, k.user_id, k.name, k.gemini_api_key, k.created_at, k.updated_at,
+            COALESCE(NULLIF(BTRIM(w.name), ''), k.user_id) AS owner_name
+       FROM ai_scrape_gemini_keys k
+       LEFT JOIN workers w ON w.id::text = k.user_id
+      ORDER BY k.created_at ASC`,
+  );
+  return rows;
+}
+
+export async function getGeminiKeyById(keyId) {
+  const kid = String(keyId || '').trim();
+  if (!kid) return null;
+  const { rows } = await db._pool.query(
+    `SELECT k.id, k.user_id, k.name, k.gemini_api_key, k.created_at, k.updated_at,
+            COALESCE(NULLIF(BTRIM(w.name), ''), k.user_id) AS owner_name
+       FROM ai_scrape_gemini_keys k
+       LEFT JOIN workers w ON w.id::text = k.user_id
+      WHERE k.id = $1::uuid`,
+    [kid],
+  );
+  return rows[0] || null;
+}
+
+export async function deleteGeminiKeyById(keyId) {
+  const kid = String(keyId || '').trim();
+  if (!kid) return false;
+  const { rowCount } = await db._pool.query(
+    'DELETE FROM ai_scrape_gemini_keys WHERE id = $1::uuid',
+    [kid],
+  );
+  return (rowCount || 0) > 0;
+}
+
 export async function getUserGeminiKeyById(userId, keyId) {
   const id = String(userId || '').trim();
   const kid = String(keyId || '').trim();
@@ -615,7 +650,9 @@ export async function runAiScrapeJob(jobId) {
     let selectedKey = null;
     if (!useSystem) {
       if (job.gemini_key_id) {
-        selectedKey = userKeys.find((row) => String(row.id) === String(job.gemini_key_id)) || null;
+        // The chosen key may belong to another user when a Social Head starts
+        // the run with someone else's saved key; load it directly by id.
+        selectedKey = await getGeminiKeyById(job.gemini_key_id).catch(() => null);
       }
       if (!selectedKey) selectedKey = userKeys[0] || null;
     }

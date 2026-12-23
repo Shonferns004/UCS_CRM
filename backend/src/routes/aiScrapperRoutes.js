@@ -6,6 +6,7 @@ import {
   deleteAiScrapperJob,
   getAiScrapperConfig,
   getAiScrapperJob,
+  getAiScrapperSummary,
   listAiScrapeJobs,
   saveAiScrapperConfig,
 } from '../controllers/aiScrapperController.js';
@@ -29,6 +30,7 @@ router.get('/config', guard, safe(getAiScrapperConfig));
 router.put('/config', guard, safe(saveAiScrapperConfig));
 router.delete('/config', guard, safe(deleteAiScrapperConfig));
 router.delete('/config/:keyId', guard, safe(deleteAiScrapperConfig));
+router.get('/summary', guard, safe(getAiScrapperSummary));
 router.get('/jobs', guard, safe(listAiScrapeJobs));
 router.post('/jobs', guard, safe(createAiScrapperJob));
 router.get('/jobs/:id', guard, safe(getAiScrapperJob));

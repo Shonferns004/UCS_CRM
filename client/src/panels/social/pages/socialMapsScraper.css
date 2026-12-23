@@ -49,6 +49,11 @@
 .social-mp .mp-banner ul { margin: 4px 0 0; padding-left: 16px; }
 
 /* KPI cards */
+.social-mp .mp-kpi-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: -6px; }
+.ai-sc-kpi-bar-right { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-left: auto; }
+.social-mp .mp-kpi-bar-label { font-size: 12px; line-height: 18px; font-weight: 600; color: var(--mp-ink-soft); }
+.social-mp .mp-kpi-bar .mp-kpi-period { padding: 2px; }
+.social-mp .mp-kpi-bar .mp-kpi-period button { font-size: 10.5px; line-height: 15px; padding: 4px 11px; }
 .social-mp .mp-kpis { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; }
 .social-mp .mp-kpi { background: var(--mp-card); border: 1px solid var(--mp-line); border-radius: 16px; box-shadow: 0 1px 3px rgba(20, 25, 18, 0.06); padding: 14px; display: flex; flex-direction: column; gap: 7px; min-width: 0; }
 .social-mp .mp-kpi-top { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; font-size: 12px; line-height: 18px; color: var(--mp-ink-soft); }
