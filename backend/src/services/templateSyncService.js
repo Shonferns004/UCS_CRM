@@ -90,22 +90,66 @@ async function syncLocalTemplates(accountProject, templates) {
   return { inserted, updated };
 }
 
+async function resolveMetaAppCandidates(account, apiVersion) {
+  const ids = [];
+  const add = (v) => {
+    const s = String(v || '').trim();
+    if (s && !ids.includes(s)) ids.push(s);
+  };
+  add(config.appId);
+  add(process.env.WHATSAPP_APP_ID);
+  add(process.env.META_APP_ID);
+  add(process.env.META_ADS_APP_ID);
+
+  // No WHATSAPP_APP_ID in env: ask Meta which apps are subscribed to this WABA
+  // (the same token that manages templates usually has permission to read it).
+  if (account?.waba_id && account?.access_token) {
+    try {
+      const res = await fetch(
+        `https://graph.facebook.com/${apiVersion}/${account.waba_id}/subscribed_apps`,
+        { headers: { Authorization: `Bearer ${account.access_token}` } }
+      );
+      const json = await res.json();
+      if (!res.ok) {
+        console.warn('[templateSync] subscribed_apps lookup failed:', json?.error?.message || res.status);
+      } else {
+        for (const app of json?.data || []) {
+          add(app?.whatsapp_business_api_data?.id);
+          add(app?.id);
+        }
+      }
+    } catch (e) {
+      console.warn('[templateSync] subscribed_apps lookup error:', e?.message || e);
+    }
+  }
+  return ids;
+}
+
 export async function uploadTemplateHeaderMedia(accountId, { buffer, mimeType }) {
   const account = await getAccountById(accountId);
   if (!account) throw new Error('WhatsApp account not found');
   if (!account.access_token) throw new Error('WhatsApp account needs access_token');
-  const appId = config.appId;
-  if (!appId) throw new Error('WHATSAPP_APP_ID is not configured');
   const apiVersion = config.apiVersion || 'v23.0';
+  const appIds = await resolveMetaAppCandidates(account, apiVersion);
+  if (!appIds.length) {
+    throw new Error('WHATSAPP_APP_ID is not configured. Add your Meta App ID to backend .env as WHATSAPP_APP_ID and restart the server.');
+  }
 
-  // 1. Create an upload session.
-  const sessionRes = await fetch(
-    `https://graph.facebook.com/${apiVersion}/${appId}/uploads?file_length=${buffer.length}&file_type=${encodeURIComponent(mimeType)}&access_token=${encodeURIComponent(account.access_token)}`,
-    { method: 'POST' }
-  );
-  const sessionJson = await sessionRes.json();
-  if (!sessionRes.ok || !sessionJson?.id) {
-    throw new Error(sessionJson?.error?.message || 'Failed to create Meta upload session');
+  // 1. Create an upload session, trying each candidate Meta app ID.
+  let sessionJson = null;
+  let lastError = '';
+  for (const appId of appIds) {
+    const sessionRes = await fetch(
+      `https://graph.facebook.com/${apiVersion}/${appId}/uploads?file_length=${buffer.length}&file_type=${encodeURIComponent(mimeType)}&access_token=${encodeURIComponent(account.access_token)}`,
+      { method: 'POST' }
+    );
+    sessionJson = await sessionRes.json();
+    if (sessionRes.ok && sessionJson?.id) break;
+    lastError = sessionJson?.error?.message || 'Failed to create Meta upload session';
+    sessionJson = null;
+  }
+  if (!sessionJson?.id) {
+    throw new Error(lastError || 'Failed to create Meta upload session');
   }
   const sessionId = sessionJson.id;
 
