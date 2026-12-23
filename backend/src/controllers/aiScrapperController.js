@@ -1,11 +1,15 @@
 import db from '../config/db.js';
-import { extractorOwnerScope } from '../utils/socialAccess.js';
+import { extractorOwnerScope, leadVisibilitySql, resolveSocialAccess } from '../utils/socialAccess.js';
+import { WORKSPACE } from '../extractor/ingest.js';
 import {
   clearUserGeminiKey,
   createAiScrapeJob,
+  deleteGeminiKeyById,
   deleteUserGeminiKey,
   getAiScrapeJob,
+  getGeminiKeyById,
   getUserGeminiKeyById,
+  listAllGeminiKeys,
   listUserGeminiKeys,
   maskGeminiKey,
   runAiScrapeJob,
@@ -57,19 +61,30 @@ function aiScrapperModel() {
 
 async function configView(req) {
   const userId = userIdOf(req);
-  const keys = userId ? await listUserGeminiKeys(userId).catch(() => []) : [];
+  const access = await resolveSocialAccess(req.user);
+  const canViewAllKeys = access.canManage === true;
+  const keys = canViewAllKeys
+    ? await listAllGeminiKeys().catch(() => [])
+    : (userId ? await listUserGeminiKeys(userId).catch(() => []) : []);
   const systemKey = String(process.env.GEMINI_API_KEY || '').trim();
   return {
     configured: Boolean(systemKey || keys.length),
     source: keys.length ? 'user' : systemKey ? 'system' : 'missing',
     systemConfigured: Boolean(systemKey),
-    keys: keys.map((row) => ({
-      id: row.id,
-      name: row.name,
-      maskedKey: maskGeminiKey(row.gemini_api_key),
-      createdAt: row.created_at,
-      updatedAt: row.updated_at,
-    })),
+    canViewAllKeys,
+    keys: keys.map((row) => {
+      const isMine = String(row.user_id || '') === String(userId || '');
+      return {
+        id: row.id,
+        name: row.name,
+        maskedKey: maskGeminiKey(row.gemini_api_key),
+        ownerUserId: row.user_id || null,
+        ownerName: row.owner_name || (isMine ? 'You' : row.user_id) || '',
+        isMine,
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
+      };
+    }),
     model: aiScrapperModel(),
   };
 }
@@ -101,7 +116,14 @@ export const deleteAiScrapperConfig = async (req, res) => {
     const keyId = String(req.params.keyId || '').trim();
     if (keyId) {
       if (!UUID_RE.test(keyId)) return res.status(400).json({ message: 'Invalid Gemini key id.' });
-      await deleteUserGeminiKey(userId, keyId);
+      const access = await resolveSocialAccess(req.user);
+      if (access.canManage) {
+        const keyRow = await getGeminiKeyById(keyId);
+        if (!keyRow) return res.status(404).json({ message: 'Gemini API key not found.' });
+        await deleteGeminiKeyById(keyId);
+      } else {
+        await deleteUserGeminiKey(userId, keyId);
+      }
     } else {
       await clearUserGeminiKey(userId);
     }
@@ -109,6 +131,99 @@ export const deleteAiScrapperConfig = async (req, res) => {
   } catch (error) {
     return res.status(500).json({ message: error?.message || 'Could not remove the Gemini API key.' });
   }
+};
+
+export const getAiScrapperSummary = async (req, res) => {
+  const ownerScope = await extractorOwnerScope(req.user);
+  const todaySql = "(date_trunc('day', now() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata')";
+  const [jobsRes, leadsRes] = await Promise.all([
+    db._pool.query(
+      `SELECT COUNT(*)::int AS jobs,
+              COUNT(*) FILTER (WHERE status IN ('pending','working'))::int AS active,
+              COUNT(*) FILTER (WHERE status = 'ok')::int AS completed,
+              COALESCE(SUM(found_count), 0)::int AS found,
+              COALESCE(SUM(saved_count), 0)::int AS saved,
+              COUNT(*) FILTER (WHERE created_at >= ${todaySql})::int AS today_jobs,
+              COUNT(*) FILTER (WHERE created_at >= ${todaySql} AND status IN ('pending','working'))::int AS today_active,
+              COALESCE(SUM(found_count) FILTER (WHERE created_at >= ${todaySql}), 0)::int AS today_found,
+              COALESCE(SUM(saved_count) FILTER (WHERE created_at >= ${todaySql}), 0)::int AS today_saved
+         FROM ai_scrape_jobs
+        WHERE ($1::text IS NULL OR user_id = $1)`,
+      [ownerScope],
+    ),
+    db._pool.query(
+      `WITH ai_leads AS (
+         SELECT DISTINCT l.id, l.phone_e164, l.email, l.email_valid, l.whatsapp_valid, l.website, l.captured_at
+           FROM extractor_capture_batches b
+           JOIN extractor_capture_batch_items bi
+             ON bi.batch_id = b.batch_id AND bi.workspace_id = b.workspace_id
+           JOIN extractor_leads l
+             ON l.row_hash = bi.row_hash AND l.workspace_id = bi.workspace_id
+          WHERE b.workspace_id = $1
+            AND b.session_id LIKE 'ai-%'
+            AND ($2::text IS NULL OR ${leadVisibilitySql('l', '$2')})
+       )
+       SELECT COUNT(*)::int AS total,
+              COUNT(*) FILTER (WHERE phone_e164 IS NOT NULL AND phone_e164 <> '')::int AS with_phone,
+              COUNT(*) FILTER (WHERE phone_e164 IS NOT NULL AND phone_e164 <> '' AND whatsapp_valid IS TRUE)::int AS wa_valid,
+              COUNT(*) FILTER (WHERE phone_e164 IS NOT NULL AND phone_e164 <> '' AND whatsapp_valid IS FALSE)::int AS wa_invalid,
+              COUNT(*) FILTER (WHERE phone_e164 IS NOT NULL AND phone_e164 <> '' AND whatsapp_valid IS NULL)::int AS wa_unchecked,
+              COUNT(DISTINCT lower(email)) FILTER (WHERE email IS NOT NULL AND email <> '')::int AS with_email,
+              COUNT(DISTINCT lower(email)) FILTER (WHERE email IS NOT NULL AND email <> '' AND email_valid IS TRUE)::int AS email_valid,
+              COUNT(DISTINCT lower(email)) FILTER (WHERE email IS NOT NULL AND email <> '' AND email_valid IS FALSE)::int AS email_invalid,
+              COUNT(DISTINCT lower(email)) FILTER (WHERE email IS NOT NULL AND email <> '' AND email_valid IS NULL)::int AS email_unchecked,
+              COUNT(*) FILTER (WHERE website ~* '(instagram\\.com|facebook\\.com|fb\\.com|linkedin\\.com|tiktok\\.com|youtube\\.com|youtu\\.be|twitter\\.com|//x\\.com)')::int AS with_social,
+              COUNT(*) FILTER (WHERE captured_at >= ${todaySql})::int AS today_total,
+              COUNT(*) FILTER (WHERE captured_at >= ${todaySql} AND phone_e164 IS NOT NULL AND phone_e164 <> '')::int AS today_with_phone,
+              COUNT(*) FILTER (WHERE captured_at >= ${todaySql} AND phone_e164 IS NOT NULL AND phone_e164 <> '' AND whatsapp_valid IS TRUE)::int AS today_wa_valid,
+              COUNT(*) FILTER (WHERE captured_at >= ${todaySql} AND phone_e164 IS NOT NULL AND phone_e164 <> '' AND whatsapp_valid IS FALSE)::int AS today_wa_invalid,
+              COUNT(*) FILTER (WHERE captured_at >= ${todaySql} AND phone_e164 IS NOT NULL AND phone_e164 <> '' AND whatsapp_valid IS NULL)::int AS today_wa_unchecked,
+              COUNT(DISTINCT lower(email)) FILTER (WHERE captured_at >= ${todaySql} AND email IS NOT NULL AND email <> '')::int AS today_with_email,
+              COUNT(DISTINCT lower(email)) FILTER (WHERE captured_at >= ${todaySql} AND email IS NOT NULL AND email <> '' AND email_valid IS TRUE)::int AS today_email_valid,
+              COUNT(DISTINCT lower(email)) FILTER (WHERE captured_at >= ${todaySql} AND email IS NOT NULL AND email <> '' AND email_valid IS FALSE)::int AS today_email_invalid,
+              COUNT(DISTINCT lower(email)) FILTER (WHERE captured_at >= ${todaySql} AND email IS NOT NULL AND email <> '' AND email_valid IS NULL)::int AS today_email_unchecked,
+              COUNT(*) FILTER (WHERE captured_at >= ${todaySql} AND website ~* '(instagram\\.com|facebook\\.com|fb\\.com|linkedin\\.com|tiktok\\.com|youtube\\.com|youtu\\.be|twitter\\.com|//x\\.com)')::int AS today_with_social
+         FROM ai_leads`,
+      [WORKSPACE, ownerScope],
+    ),
+  ]);
+  const j = jobsRes.rows[0] || {};
+  const l = leadsRes.rows[0] || {};
+  return res.json({
+    jobs: j.jobs || 0,
+    activeJobs: j.active || 0,
+    completedJobs: j.completed || 0,
+    totalLeads: j.found || 0,
+    savedLeads: j.saved || 0,
+    withEmail: l.with_email || 0,
+    savedWithEmail: l.with_email || 0,
+    withPhone: l.with_phone || 0,
+    savedWithPhone: l.with_phone || 0,
+    whatsappValid: l.wa_valid || 0,
+    whatsappInvalid: l.wa_invalid || 0,
+    whatsappUnchecked: l.wa_unchecked || 0,
+    validEmails: l.email_valid || 0,
+    invalidEmails: l.email_invalid || 0,
+    uncheckedEmails: l.email_unchecked || 0,
+    withSocial: l.with_social || 0,
+    today: {
+      jobs: j.today_jobs || 0,
+      activeJobs: j.today_active || 0,
+      totalLeads: j.today_found || 0,
+      savedLeads: j.today_saved || 0,
+      withEmail: l.today_with_email || 0,
+      savedWithEmail: l.today_with_email || 0,
+      withPhone: l.today_with_phone || 0,
+      savedWithPhone: l.today_with_phone || 0,
+      whatsappValid: l.today_wa_valid || 0,
+      whatsappInvalid: l.today_wa_invalid || 0,
+      whatsappUnchecked: l.today_wa_unchecked || 0,
+      validEmails: l.today_email_valid || 0,
+      invalidEmails: l.today_email_invalid || 0,
+      uncheckedEmails: l.today_email_unchecked || 0,
+      withSocial: l.today_with_social || 0,
+    },
+  });
 };
 
 export const listAiScrapeJobs = async (req, res) => {
@@ -169,7 +284,10 @@ export const createAiScrapperJob = async (req, res) => {
     const useSystemGemini = body.useSystemGemini === true;
     if (geminiKeyId) {
       if (!UUID_RE.test(geminiKeyId)) return res.status(400).json({ message: 'Invalid Gemini key selection.' });
-      const keyRow = await getUserGeminiKeyById(userIdOf(req), geminiKeyId);
+      const access = await resolveSocialAccess(req.user);
+      const keyRow = access.canManage
+        ? await getGeminiKeyById(geminiKeyId)
+        : await getUserGeminiKeyById(userIdOf(req), geminiKeyId);
       if (!keyRow) return res.status(400).json({ message: 'The selected Gemini API key was not found. Choose another saved key.' });
     }
 
