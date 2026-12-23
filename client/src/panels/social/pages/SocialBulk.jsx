@@ -26,6 +26,7 @@ const EMAIL_MAIN_TABS = [
 ]
 const WA_MAIN_TABS = [
   { id: 'whatsapp-bulk', label: 'Bulk WhatsApp', icon: 'forum' },
+  { id: 'whatsapp-templates', label: 'Templates', icon: 'template' },
   { id: 'whatsapp', label: 'Chat', icon: 'chat' },
 ]
 const SOURCES = [
@@ -2415,7 +2416,12 @@ export default function SocialBulk({ channel = 'email' }) {
         </>
       )}
 
-      {isWhatsApp && tab === 'whatsapp' && <SocialWhatsAppBulk />}
+      {isWhatsApp && (tab === 'whatsapp' || tab === 'whatsapp-templates') && (
+        <SocialWhatsAppBulk
+          view={tab === 'whatsapp-templates' ? 'templates' : 'chat'}
+          onViewChange={(next) => setTab(next === 'templates' ? 'whatsapp-templates' : 'whatsapp')}
+        />
+      )}
     </div>
   )
 }
