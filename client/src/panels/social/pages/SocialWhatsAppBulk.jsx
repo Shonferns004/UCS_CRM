@@ -917,7 +917,6 @@ export default function SocialWhatsAppBulk({ view = 'chat', onViewChange } = {})
   const [toast, setToast] = useState('')
   const [quickOpen, setQuickOpen] = useState(false)
   const [templateView, setTemplateView] = useState('list')
-  const [canManageTemplates, setCanManageTemplates] = useState(false)
   const [createOpen, setCreateOpen] = useState(false)
   const [templates, setTemplates] = useState([])
   const [templatesLoading, setTemplatesLoading] = useState(false)
@@ -971,12 +970,6 @@ export default function SocialWhatsAppBulk({ view = 'chat', onViewChange } = {})
         if (def) setNewAccountId((cur) => cur || String(def.id))
       })
       .catch(() => setAccounts([]))
-  }, [])
-
-  useEffect(() => {
-    apiGet('/social-access/access')
-      .then((d) => setCanManageTemplates(Boolean(d?.can_manage_accounts)))
-      .catch(() => setCanManageTemplates(false))
   }, [])
 
   const loadThreads = useCallback(async ({ silent = false } = {}) => {
@@ -1090,7 +1083,7 @@ export default function SocialWhatsAppBulk({ view = 'chat', onViewChange } = {})
   }, [templateAccountId])
 
   const loadAccountTemplates = useCallback(async ({ silent = false } = {}) => {
-    if (!templateAccountId || !canManageTemplates) return
+    if (!templateAccountId) return
     if (!silent) setAccountTemplatesLoading(true)
     try {
       const data = await apiGet(`/whatsapp/accounts/${encodeURIComponent(templateAccountId)}/templates`)
@@ -1116,27 +1109,27 @@ export default function SocialWhatsAppBulk({ view = 'chat', onViewChange } = {})
     } finally {
       if (!silent) setAccountTemplatesLoading(false)
     }
-  }, [templateAccountId, canManageTemplates, loadApprovedTemplates, notify])
+  }, [templateAccountId, loadApprovedTemplates, notify])
 
   useEffect(() => {
     if (view !== 'templates') return
     loadApprovedTemplates()
-    if (canManageTemplates) loadAccountTemplates()
-  }, [view, templateView, templateAccountId, canManageTemplates, loadApprovedTemplates, loadAccountTemplates])
+    loadAccountTemplates()
+  }, [view, templateView, templateAccountId, loadApprovedTemplates, loadAccountTemplates])
 
   useEffect(() => { prevTemplateStatusesRef.current = new Map(); setAccountTemplates([]) }, [templateAccountId])
 
   // Poll Meta approval status while the Templates tab is open, so a PENDING
   // template becomes sendable automatically once Meta approves it.
   useEffect(() => {
-    if (view !== 'templates' || !canManageTemplates) return undefined
+    if (view !== 'templates') return undefined
     const id = window.setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
       loadAccountTemplates({ silent: true })
       if (templateView !== 'status') loadApprovedTemplates({ silent: true })
     }, 20000)
     return () => window.clearInterval(id)
-  }, [view, canManageTemplates, templateView, loadAccountTemplates, loadApprovedTemplates])
+  }, [view, templateView, loadAccountTemplates, loadApprovedTemplates])
 
   useEffect(() => {
     const el = streamRef.current
@@ -1395,9 +1388,7 @@ export default function SocialWhatsAppBulk({ view = 'chat', onViewChange } = {})
                 <p>
                   {selectedTemplate
                     ? `${selectedTemplate.name} · ${selectedTemplate.language || 'en'} · approved`
-                    : canManageTemplates
-                      ? `${templateStatusCounts.approved} approved · ${templateStatusCounts.pending} pending${templateStatusCounts.rejected ? ` · ${templateStatusCounts.rejected} rejected` : ''}`
-                      : `${templates.length} approved template${templates.length === 1 ? '' : 's'} ready to send`}
+                    : `${templateStatusCounts.approved} approved · ${templateStatusCounts.pending} pending${templateStatusCounts.rejected ? ` · ${templateStatusCounts.rejected} rejected` : ''}`}
                 </p>
               </div>
               <div className="wa-tpl-page-actions">
@@ -1415,19 +1406,17 @@ export default function SocialWhatsAppBulk({ view = 'chat', onViewChange } = {})
                   className="wa-icon-btn"
                   aria-label="Refresh templates"
                   title="Refresh templates"
-                  onClick={() => { loadApprovedTemplates(); if (canManageTemplates) loadAccountTemplates() }}
+                  onClick={() => { loadApprovedTemplates(); loadAccountTemplates() }}
                 >
                   <Icon name="refresh" size={17} />
                 </button>
-                {canManageTemplates ? (
-                  <button type="button" className="wa-btn wa-btn-primary wa-tpl-new-btn" onClick={openCreateTemplate}>
-                    + Create template
-                  </button>
-                ) : null}
+                <button type="button" className="wa-btn wa-btn-primary wa-tpl-new-btn" onClick={openCreateTemplate}>
+                  + Create template
+                </button>
               </div>
             </div>
 
-            {!selectedTemplate && canManageTemplates ? (
+            {!selectedTemplate ? (
               <div className="wa-tpl-view-switch" role="tablist" aria-label="Template views">
                 <button
                   type="button"
@@ -1532,7 +1521,7 @@ export default function SocialWhatsAppBulk({ view = 'chat', onViewChange } = {})
                   </div>
                 </div>
               </div>
-            ) : templateView === 'status' && canManageTemplates ? (
+            ) : templateView === 'status' ? (
               <div className="wa-tpl-status-panel wa-tpl-status-page">
                 <div className="wa-tpl-status-bar">
                   <span>Meta approval status · auto-checking every 20s</span>
@@ -1603,7 +1592,7 @@ export default function SocialWhatsAppBulk({ view = 'chat', onViewChange } = {})
                   {!templatesLoading && templatesError && <div className="wa-template-note is-error">{templatesError}</div>}
                   {!templatesLoading && !templatesError && templates.length === 0 && (
                     <div className="wa-template-note">
-                      No approved templates for this account.{canManageTemplates ? ' Create one and submit it to Meta — it will appear here automatically after approval.' : ''}
+                      No approved templates for this account. Create one and submit it to Meta — it will appear here automatically after approval.
                     </div>
                   )}
                   {!templatesLoading && !templatesError && templates.length > 0 && filteredTemplates.length === 0 && (
@@ -1639,15 +1628,13 @@ export default function SocialWhatsAppBulk({ view = 'chat', onViewChange } = {})
                     )
                   })}
                 </div>
-                {canManageTemplates ? (
-                  <div className="wa-tpl-status-foot">
-                    <span className="wa-tpl-foot-hint">Approved templates become sendable automatically.</span>
-                    <button type="button" className="wa-btn wa-btn-ghost" onClick={() => setTemplateView('status')}>
-                      Approval status{templateStatusCounts.pending > 0 ? ` (${templateStatusCounts.pending} pending)` : ''}
-                    </button>
-                    <button type="button" className="wa-btn wa-btn-primary" onClick={openCreateTemplate}>+ Create template</button>
-                  </div>
-                ) : null}
+                <div className="wa-tpl-status-foot">
+                  <span className="wa-tpl-foot-hint">Approved templates become sendable automatically.</span>
+                  <button type="button" className="wa-btn wa-btn-ghost" onClick={() => setTemplateView('status')}>
+                    Approval status{templateStatusCounts.pending > 0 ? ` (${templateStatusCounts.pending} pending)` : ''}
+                  </button>
+                  <button type="button" className="wa-btn wa-btn-primary" onClick={openCreateTemplate}>+ Create template</button>
+                </div>
               </>
             )}
           </section>
