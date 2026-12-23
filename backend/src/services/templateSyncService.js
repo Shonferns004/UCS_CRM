@@ -19,8 +19,21 @@ export async function syncTemplatesForProject(accountProject) {
     url = result.paging?.next || null;
   }
 
+  const { inserted, updated } = await syncLocalTemplates(accountProject, templates);
+  return { project: accountProject, fetched: templates.length, inserted, updated };
+}
+
+/** Mirror Meta's current template statuses into the local `whatsapp_templates` table. */
+async function syncLocalTemplates(accountProject, templates) {
   let inserted = 0;
   let updated = 0;
+
+  let ngoId = null;
+  try { ngoId = await ngoIdFromProjectId(accountProject); } catch { ngoId = null; }
+  if (!ngoId) {
+    const { data: ngos } = await db.from('ngos').select('id').limit(1);
+    ngoId = ngos?.[0]?.id || null;
+  }
 
   for (const tpl of templates) {
     const { data: existing } = await db
@@ -31,11 +44,6 @@ export async function syncTemplatesForProject(accountProject) {
       .eq('language', tpl.language || 'en')
       .maybeSingle();
 
-    let ngoId = await ngoIdFromProjectId(accountProject);
-    if (!ngoId) {
-      const { data: ngos } = await db.from('ngos').select('id').limit(1);
-      ngoId = ngos?.[0]?.id || null;
-    }
     const row = {
       name: tpl.name,
       language: tpl.language || 'en',
@@ -79,7 +87,7 @@ export async function syncTemplatesForProject(accountProject) {
     console.warn('[templateSync] stale-mark failed:', e?.message || e);
   }
 
-  return { project: accountProject, fetched: templates.length, inserted, updated };
+  return { inserted, updated };
 }
 
 export async function uploadTemplateHeaderMedia(accountId, { buffer, mimeType }) {
@@ -134,6 +142,10 @@ export async function createTemplateForAccount(accountId, input) {
   const headerHandle = String(input?.headerHandle || input?.header_handle || '').trim();
   const footer = String(input?.footer || '').trim();
   if (!name) throw new Error('Template name is required');
+  if (!/^[a-z0-9_]+$/.test(name)) {
+    throw new Error('Template name can only contain lowercase letters, numbers and underscores');
+  }
+  if (name.length > 80) throw new Error('Template name must be 80 characters or fewer');
   if (!body) throw new Error('Template body is required');
 
   const components = [];
@@ -149,7 +161,13 @@ export async function createTemplateForAccount(accountId, input) {
   const varMatches = [...body.matchAll(/\{\{(\d+)\}\}/g)];
   if (varMatches.length > 0) {
     const maxVar = Math.max(...varMatches.map((m) => parseInt(m[1], 10)));
-    const exampleValues = Array.from({ length: maxVar }, (_, i) => `sample${i + 1}`);
+    const rawExamples = Array.isArray(input?.bodyExamples)
+      ? input.bodyExamples
+      : Array.isArray(input?.exampleValues) ? input.exampleValues : [];
+    const exampleValues = Array.from({ length: maxVar }, (_, i) => {
+      const value = String(rawExamples[i] ?? '').trim();
+      return value || `sample${i + 1}`;
+    });
     bodyComponent.example = { body_text: [exampleValues] };
   }
   components.push(bodyComponent);
@@ -159,11 +177,63 @@ export async function createTemplateForAccount(accountId, input) {
   const btnComponents = buttons.map((b) => {
     const type = String(b?.type || 'QUICK_REPLY').toUpperCase();
     const text = String(b?.text || '').trim();
-    if (!text) return null;
-    if (type === 'URL') return { type: 'URL', text, url: String(b?.url || '').trim() };
-    if (type === 'PHONE_NUMBER') return { type: 'PHONE_NUMBER', text, phone_number: String(b?.phone_number || b?.phone || '').trim() };
-    if (type === 'COPY_CODE') return { type: 'COPY_CODE', text };
-    return { type: 'QUICK_REPLY', text };
+    if (type === 'URL') {
+      if (!text) return null;
+      const button = { type: 'URL', text, url: String(b?.url || '').trim() };
+      const example = String(b?.example || '').trim();
+      if (example && /\{\{\d+\}\}/.test(button.url)) button.example = [example];
+      return button;
+    }
+    if (type === 'VOICE_CALL') return text ? { type: 'VOICE_CALL', text } : null;
+    if (type === 'PHONE_NUMBER') {
+      if (!text) return null;
+      return { type: 'PHONE_NUMBER', text, phone_number: String(b?.phone_number || b?.phone || '').trim() };
+    }
+    if (type === 'FLOW') {
+      if (!text) return null;
+      const flowId = String(b?.flowId || b?.flow_id || '').trim();
+      const flowName = String(b?.flowName || b?.flow_name || '').trim();
+      if (!flowId && !flowName) return null;
+      const button = {
+        type: 'FLOW',
+        text,
+        flow_action: String(b?.flowAction || b?.flow_action || 'navigate').toLowerCase(),
+      };
+      if (flowId) button.flow_id = flowId;
+      else button.flow_name = flowName;
+      const navigateScreen = String(b?.navigateScreen || b?.navigate_screen || '').trim();
+      if (button.flow_action === 'navigate' && navigateScreen) button.navigate_screen = navigateScreen;
+      return button;
+    }
+    if (type === 'COPY_CODE') {
+      const example = String(b?.example || '').trim();
+      return example ? { type: 'COPY_CODE', example } : null;
+    }
+    if (type === 'PAYMENT_REQUEST') {
+      const paymentType = String(b?.paymentType || b?.payment_type || '').trim();
+      const paymentValue = String(b?.paymentValue || b?.payment_value || '').trim();
+      let textOut = '';
+      let paymentSetting = null;
+      if (paymentType === 'payment_link' && paymentValue) {
+        textOut = 'Open payment link';
+        paymentSetting = { type: 'payment_link', payment_link: { uri: paymentValue } };
+      } else if (paymentType === 'pix_dynamic_code' && paymentValue) {
+        textOut = 'Copy Pix code';
+        paymentSetting = { type: 'pix_dynamic_code', pix_dynamic_code: { code: paymentValue } };
+      } else if (paymentType === 'boleto' && paymentValue) {
+        textOut = 'Copy Boleto code';
+        paymentSetting = { type: 'boleto', boleto: { digitable_line: paymentValue } };
+      } else if (paymentType === 'offsite_card_pay') {
+        textOut = 'Review payment';
+        paymentSetting = { type: 'offsite_card_pay' };
+      }
+      if (!paymentSetting) return null;
+      return { type: 'PAYMENT_REQUEST', text: textOut, payment_setting: paymentSetting };
+    }
+    if (type === 'REQUEST_CONTACT_INFO') {
+      return { type: 'REQUEST_CONTACT_INFO', text: text || 'Share Contact Info' };
+    }
+    return text ? { type: 'QUICK_REPLY', text } : null;
   }).filter(Boolean);
   if (btnComponents.length) components.push({ type: 'BUTTONS', buttons: btnComponents });
 
@@ -218,7 +288,7 @@ export async function createTemplateForAccount(accountId, input) {
     await db.from('whatsapp_templates').insert(row);
   }
 
-  return { ...result, name, language, category, status: row.status };
+  return { ...result, name, language, category, status: row.status, components };
 }
 
 export async function listTemplatesForAccountAll(accountId) {
@@ -227,18 +297,31 @@ export async function listTemplatesForAccountAll(accountId) {
   if (!account.waba_id || !account.access_token) {
     throw new Error('WhatsApp account needs waba_id and access_token');
   }
-  const res = await fetch(
-    `https://graph.facebook.com/${config.apiVersion}/${account.waba_id}/message_templates?fields=name,language,status,category&limit=200`,
-    { headers: { Authorization: `Bearer ${account.access_token}` } }
-  );
-  const result = await res.json();
+  const base = `https://graph.facebook.com/${config.apiVersion}/${account.waba_id}/message_templates`;
+  const headers = { Authorization: `Bearer ${account.access_token}` };
+  let res = await fetch(`${base}?fields=id,name,language,status,category,components,rejection_reason&limit=200`, { headers });
+  let result = await res.json();
+  if (!res.ok && /rejection_reason|components/.test(String(result?.error?.message || ''))) {
+    // Older Meta API versions may not expose these fields; fall back to basics.
+    res = await fetch(`${base}?fields=name,language,status,category&limit=200`, { headers });
+    result = await res.json();
+  }
   if (!res.ok) throw new Error(result?.error?.message || 'Meta API error while listing templates');
-  return (result?.data || []).map(t => ({
+  const templates = (result?.data || []).map(t => ({
+    id: t.id ? String(t.id) : null,
     name: t.name,
     language: t.language,
     status: t.status,
     category: t.category,
+    components: t.components || [],
+    rejection_reason: t.rejection_reason || null,
   }));
+  // Keep local whatsapp_templates in sync so newly approved templates are
+  // immediately sendable by every surface that reads the local mirror.
+  try { await syncLocalTemplates(account.project, templates); } catch (e) {
+    console.warn('[templateSync] local status sync failed:', e?.message || e);
+  }
+  return templates;
 }
 
 export async function deleteTemplateForAccount(accountId, templateName) {

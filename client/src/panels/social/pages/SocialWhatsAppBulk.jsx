@@ -5,6 +5,7 @@ import './socialWhatsAppBulk.css'
 const apiGet = (p) => api(p, { _prefix: 'ucs' })
 const apiPost = (p, b) => api(p, { method: 'POST', body: JSON.stringify(b), _prefix: 'ucs' })
 const apiUpload = (p, fd) => api(p, { method: 'POST', body: fd, _prefix: 'ucs' })
+const apiDelete = (p) => api(p, { method: 'DELETE', _prefix: 'ucs' })
 
 const QUICK_REPLIES = [
   'Sharing 80G PDF shortly',
@@ -32,8 +33,9 @@ function Icon({ name, size = 18 }) {
     case 'chat': return <svg {...common} width="32" height="32"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
     case 'close': return <svg {...common}><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
     case 'attach': return <svg {...common}><path d="m21.4 11.6-8.8 8.8a6 6 0 0 1-8.5-8.5l9.4-9.4a4 4 0 0 1 5.7 5.7l-9.4 9.4a2 2 0 0 1-2.8-2.8l8.4-8.4"/></svg>
+    case 'template': return <svg {...common}><rect x="3" y="3" width="18" height="18" rx="3"/><line x1="8" y1="9" x2="16" y2="9"/><line x1="8" y1="13" x2="14" y2="13"/><line x1="8" y1="17" x2="11" y2="17"/></svg>
+    case 'back': return <svg {...common}><polyline points="15 18 9 12 15 6"/></svg>
     case 'zap': return <svg {...common}><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
-    case 'receipt': return <svg {...common} width="16" height="16"><path d="M6 2h12a1 1 0 0 1 1 1v19l-3-2-2 2-2-2-2 2-2-2-3 2V3a1 1 0 0 1 1-1z"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="9" y1="12" x2="15" y2="12"/></svg>
     case 'done_all': return <svg {...common} width="14" height="14"><polyline points="2 12 6 16 14 7"/><polyline points="9 13 11 16 20 5"/></svg>
     case 'tick': return <svg {...common} width="13" height="13"><polyline points="5 13 9.5 17.5 19 7"/></svg>
     case 'clock': return <svg {...common} width="13" height="13"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>
@@ -120,7 +122,785 @@ const chipClass = (chip) => {
   return ''
 }
 
-export default function SocialWhatsAppBulk() {
+const templatePartOf = (template, type) =>
+  (Array.isArray(template?.components) ? template.components : [])
+    .find((c) => String(c?.type || '').toUpperCase() === type) || null
+
+const templateHeaderOf = (template) => templatePartOf(template, 'HEADER')
+const templateBodyOf = (template) => templatePartOf(template, 'BODY')?.text || ''
+const templateFooterOf = (template) => templatePartOf(template, 'FOOTER')?.text || ''
+const templateButtonsOf = (template) => {
+  const buttons = templatePartOf(template, 'BUTTONS')?.buttons
+  return Array.isArray(buttons) ? buttons : []
+}
+
+const handleUrl = (header) => {
+  const handle = header?.example?.header_handle
+  const value = Array.isArray(handle) ? handle[0] : handle
+  return typeof value === 'string' ? value : ''
+}
+
+const templateMediaPreviewUrl = (template) => {
+  const header = templateHeaderOf(template)
+  const format = String(header?.format || '').toUpperCase()
+  const url = handleUrl(header)
+  return ['IMAGE', 'VIDEO', 'DOCUMENT'].includes(format) && /^https?:\/\//i.test(url) ? url : ''
+}
+
+const templateVariables = (template) => {
+  const tokens = [...templateBodyOf(template).matchAll(/{{\s*([A-Za-z0-9_]+)\s*}}/g)].map((m) => m[1])
+  const named = [...new Set(tokens.filter((token) => !/^\d+$/.test(token)))]
+  if (named.length) return named.map((name) => ({ key: `name:${name}`, label: name, name }))
+  const numbers = tokens.filter((token) => /^\d+$/.test(token)).map(Number)
+  if (!numbers.length) return []
+  return Array.from({ length: Math.max(...numbers) }, (_, i) => ({
+    key: `pos:${i + 1}`,
+    label: String(i + 1),
+    name: null,
+  }))
+}
+
+const dynamicUrlButtonsFor = (template) => templateButtonsOf(template)
+  .map((button, index) => ({ ...(button || {}), index }))
+  .filter((button) => String(button.type || '').toUpperCase() === 'URL' && /\{\{\s*\d+\s*\}\}/.test(String(button.url || '')))
+
+function TemplateHeaderMedia({ header }) {
+  if (!header) return null
+  const format = String(header.format || '').toUpperCase()
+  const url = handleUrl(header)
+  if (format === 'IMAGE' && url) {
+    return (
+      <div className="wa-bubble-media">
+        <a href={url} target="_blank" rel="noreferrer" title="Open template image">
+          <img
+            src={url}
+            alt="Template header"
+            loading="lazy"
+            onError={(e) => { const box = e.currentTarget.closest('.wa-bubble-media'); if (box) box.style.display = 'none' }}
+          />
+        </a>
+      </div>
+    )
+  }
+  if (format === 'VIDEO' && url) {
+    return <div className="wa-bubble-media"><video src={url} controls preload="metadata" /></div>
+  }
+  if (format === 'DOCUMENT' && url) {
+    return <a className="wa-media-link" href={url} target="_blank" rel="noreferrer">View document</a>
+  }
+  if (format === 'TEXT' && header.text) {
+    return <p className="wa-template-heading">{header.text}</p>
+  }
+  return null
+}
+
+function MessageMedia({ message }) {
+  const url = message.media_url
+  if (!url) return null
+  const type = String(message.message_type || '').toLowerCase()
+  if (type === 'image' || type === 'sticker') {
+    return (
+      <div className="wa-bubble-media">
+        <a href={url} target="_blank" rel="noreferrer" title="Open image">
+          <img
+            src={url}
+            alt=""
+            loading="lazy"
+            onError={(e) => { const box = e.currentTarget.closest('.wa-bubble-media'); if (box) box.style.display = 'none' }}
+          />
+        </a>
+      </div>
+    )
+  }
+  if (type === 'video') {
+    return <div className="wa-bubble-media"><video src={url} controls preload="metadata" /></div>
+  }
+  if (type === 'audio') {
+    return <audio className="wa-bubble-audio" src={url} controls preload="metadata" />
+  }
+  return <a className="wa-media-link" href={url} target="_blank" rel="noreferrer">View {type || 'attachment'}</a>
+}
+
+function TemplatePreviewBubble({ template, params, mediaUrlOverride = '' }) {
+  const header = templateHeaderOf(template)
+  const format = String(header?.format || '').toUpperCase()
+  const mediaUrl = mediaUrlOverride || templateMediaPreviewUrl(template)
+  const bodyText = templateBodyOf(template)
+  const footerText = templateFooterOf(template)
+  const buttons = templateButtonsOf(template)
+  const namedVariables = templateVariables(template).filter((v) => v.name)
+  const fill = (text) => String(text || '').replace(/{{\s*([A-Za-z0-9_]+)\s*}}/g, (match, key) => {
+    const index = /^\d+$/.test(key) ? Number(key) - 1 : namedVariables.findIndex((v) => v.name === key)
+    const value = params[index]
+    return value !== undefined && String(value).trim() !== '' ? String(value) : match
+  })
+  return (
+    <div className="wa-template-preview-bubble">
+      {format === 'TEXT' && header?.text ? <div className="wa-template-preview-heading">{fill(header.text)}</div> : null}
+      {format === 'IMAGE' && mediaUrl ? (
+        <div className="wa-template-preview-media">
+          <img src={mediaUrl} alt="" loading="lazy" onError={(e) => { const box = e.currentTarget.parentElement; if (box) box.style.display = 'none' }} />
+        </div>
+      ) : null}
+      {format === 'VIDEO' && mediaUrl ? (
+        <div className="wa-template-preview-media"><video src={mediaUrl} controls preload="metadata" /></div>
+      ) : null}
+      {format === 'DOCUMENT' && mediaUrl ? (
+        <a className="wa-media-link" href={mediaUrl} target="_blank" rel="noreferrer">View document</a>
+      ) : null}
+      {['IMAGE', 'VIDEO', 'DOCUMENT'].includes(format) && !mediaUrl ? (
+        <div className="wa-template-media-note">{format.charAt(0) + format.slice(1).toLowerCase()} header</div>
+      ) : null}
+      <p>{fill(bodyText) || 'No body text in this template.'}</p>
+      {footerText ? <div className="wa-template-preview-footer">{fill(footerText)}</div> : null}
+      {buttons.length > 0 ? (
+        <div className="wa-template-preview-buttons">
+          {buttons.slice(0, 3).map((button, i) => <span key={i}>{button.text || button.type || 'Button'}</span>)}
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+const TEMPLATE_CATEGORIES = ['UTILITY', 'MARKETING', 'AUTHENTICATION']
+const UTILITY_SUBCATEGORIES = [
+  { value: 'DEFAULT', label: 'Default', description: 'Send messages with media and customized buttons to engage your customers.' },
+  { value: 'CATALOG', label: 'Catalog', description: 'Send messages that drive sales by connecting your product catalog.' },
+  { value: 'FLOWS', label: 'Flows', description: 'Send a form to capture customer interests, appointment requests or run surveys.' },
+  { value: 'ORDER_DETAILS', label: 'Order Details', description: 'Send messages through which customers can pay you.' },
+  { value: 'CALLING_PERMISSIONS_REQUEST', label: 'Calling permissions request', description: 'Ask customers if you can call them on WhatsApp.' },
+  { value: 'CAROUSEL', label: 'Carousel', description: 'Send a single text message accompanied by a set of up to 10 media cards in a horizontally scrollable view.' },
+]
+const HEADER_TYPES = ['NONE', 'TEXT', 'IMAGE', 'VIDEO', 'DOCUMENT']
+const BODY_VARIABLE_LIMIT = 1024
+const BODY_EMOJIS = ['😀', '😊', '🙏', '❤️', '👍', '🎉', '🎁', '✅', '📄', '📞', '💰', '⏰']
+const BUTTON_TYPES = [
+  { value: 'QUICK_REPLY', label: 'Custom' },
+  { value: 'URL', label: 'Visit website' },
+  { value: 'VOICE_CALL', label: 'Call on WhatsApp' },
+  { value: 'PHONE_NUMBER', label: 'Call phone number' },
+  { value: 'FLOW', label: 'Complete Flow' },
+  { value: 'COPY_CODE', label: 'Copy offer code' },
+  { value: 'PAYMENT_REQUEST', label: 'Request payment' },
+  { value: 'REQUEST_CONTACT_INFO', label: 'Share Contact Info' },
+]
+const PAYMENT_TYPES = [
+  { value: 'payment_link', label: 'Payment link', placeholder: 'https://pay.example.com/order' },
+  { value: 'pix_dynamic_code', label: 'Pix code', placeholder: 'Pix dynamic code' },
+  { value: 'boleto', label: 'Boleto code', placeholder: 'Boleto digitable line' },
+  { value: 'offsite_card_pay', label: 'One-click payment (review)' },
+]
+const PAYMENT_BUTTON_TEXT = {
+  payment_link: 'Open payment link',
+  pix_dynamic_code: 'Copy Pix code',
+  boleto: 'Copy Boleto code',
+  offsite_card_pay: 'Review payment',
+}
+const buttonTypeLabel = (type) => BUTTON_TYPES.find((t) => t.value === type)?.label || String(type || '')
+const buttonNeedsText = (type) => ['QUICK_REPLY', 'URL', 'VOICE_CALL', 'PHONE_NUMBER', 'FLOW'].includes(String(type || '').toUpperCase())
+const defaultButton = (type = 'QUICK_REPLY') => ({
+  type,
+  text: '',
+  url: '',
+  phone: '',
+  example: '',
+  flowId: '',
+  flowName: '',
+  paymentType: 'payment_link',
+  paymentValue: '',
+})
+const defaultButtonLabel = (type) => ({
+  URL: 'Visit website',
+  VOICE_CALL: 'Call on WhatsApp',
+  PHONE_NUMBER: 'Call phone number',
+  FLOW: 'Complete Flow',
+}[type] || '')
+const buttonLabelOf = (btn) => {
+  const type = String(btn?.type || 'QUICK_REPLY').toUpperCase()
+  if (type === 'REQUEST_CONTACT_INFO') return 'Share Contact Info'
+  if (type === 'PAYMENT_REQUEST') return PAYMENT_BUTTON_TEXT[btn?.paymentType || 'payment_link'] || 'Request payment'
+  if (type === 'COPY_CODE') return String(btn?.text || '').trim() || 'Copy offer code'
+  return String(btn?.text || '').trim()
+}
+const buildButtonPayload = (b) => {
+  const type = String(b?.type || 'QUICK_REPLY').toUpperCase()
+  const text = String(b?.text || '').trim()
+  const example = String(b?.example || '').trim()
+  if (type === 'URL') return { type, text, url: String(b?.url || '').trim(), example: example || undefined }
+  if (type === 'VOICE_CALL') return { type, text }
+  if (type === 'PHONE_NUMBER') return { type, text, phone_number: String(b?.phone || '').trim() }
+  if (type === 'FLOW') return {
+    type,
+    text,
+    flowId: String(b?.flowId || '').trim() || undefined,
+    flowName: String(b?.flowName || '').trim() || undefined,
+  }
+  if (type === 'COPY_CODE') return { type, example }
+  if (type === 'PAYMENT_REQUEST') return {
+    type,
+    paymentType: b?.paymentType || 'payment_link',
+    paymentValue: String(b?.paymentValue || '').trim() || undefined,
+  }
+  if (type === 'REQUEST_CONTACT_INFO') return { type }
+  return { type: 'QUICK_REPLY', text }
+}
+
+const defaultTemplateForm = (accountId = '') => ({
+  accountId,
+  name: '',
+  language: 'en',
+  category: 'UTILITY',
+  subCategory: 'DEFAULT',
+  headerType: 'NONE',
+  headerText: '',
+  headerHandle: '',
+  headerFileName: '',
+  headerPreview: '',
+  body: '',
+  bodyExamples: [],
+  footer: '',
+  buttons: [],
+})
+
+const bodyVariableCount = (body) => {
+  const numbers = [...String(body || '').matchAll(/\{\{\s*(\d+)\s*\}\}/g)].map((m) => Number(m[1]))
+  return numbers.length ? Math.max(...numbers) : 0
+}
+
+const statusLabelOf = (status) => {
+  const s = String(status || '').toUpperCase()
+  if (s === 'APPROVED') return 'Approved'
+  if (s === 'PENDING') return 'Pending'
+  if (s === 'REJECTED') return 'Rejected'
+  if (s === 'PAUSED' || s === 'DISABLED') return 'Paused'
+  return s || 'Unknown'
+}
+
+const rejectionReasonOf = (reason) => {
+  if (!reason) return ''
+  if (typeof reason === 'string') return reason.trim()
+  return String(reason?.reason || reason?.message || JSON.stringify(reason) || '').trim()
+}
+
+const statusClassOf = (status) => {
+  const s = String(status || '').toUpperCase()
+  if (s === 'APPROVED') return 'is-approved'
+  if (s === 'PENDING') return 'is-pending'
+  if (s === 'REJECTED') return 'is-rejected'
+  return 'is-paused'
+}
+
+function CreateTemplateModal({ accounts, defaultAccountId, onClose, onSubmitted }) {
+  const [form, setForm] = useState(() => defaultTemplateForm(defaultAccountId))
+  const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [uploading, setUploading] = useState(false)
+  const [emojiOpen, setEmojiOpen] = useState(false)
+  const headerFileRef = useRef(null)
+  const bodyRef = useRef(null)
+
+  const varCount = bodyVariableCount(form.body)
+  const examples = Array.from({ length: varCount }, (_, i) => String(form.bodyExamples?.[i] ?? ''))
+  const utilitySubcategory = UTILITY_SUBCATEGORIES.find((s) => s.value === form.subCategory) || UTILITY_SUBCATEGORIES[0]
+
+  const bodyValidation = useMemo(() => {
+    const raw = String(form.body || '')
+    if (!raw.trim()) return ''
+    const varMatches = [...raw.matchAll(/\{\{\s*(\d+)\s*\}\}/g)]
+    if (!varMatches.length) return ''
+    const fixedText = raw.replace(/\{\{\s*\d+\s*\}\}/g, ' ').trim()
+    const fixedWords = fixedText ? fixedText.split(/\s+/).filter(Boolean).length : 0
+    if (fixedWords < (2 * varMatches.length + 1)) {
+      return 'This template has too many variables for its length. Reduce the number of variables or increase the message length.'
+    }
+    if (/^\s*\{\{\s*\d+\s*\}\}/.test(raw) || /\{\{\s*\d+\s*\}\}\s*[.!?,;:]*\s*$/.test(raw)) {
+      return "Variables can't be at the start or end of the template."
+    }
+    return ''
+  }, [form.body])
+
+  const setField = (key, value) => setForm((prev) => ({ ...prev, [key]: value }))
+
+  const setExample = (index, value) => setForm((prev) => {
+    const next = [...(prev.bodyExamples || [])]
+    next[index] = value
+    return { ...prev, bodyExamples: next }
+  })
+
+  const insertBodyText = (text, selectionStart = null, selectionEnd = null) => {
+    const el = bodyRef.current
+    const start = selectionStart ?? el?.selectionStart ?? form.body.length
+    const end = selectionEnd ?? el?.selectionEnd ?? form.body.length
+    const next = form.body.slice(0, start) + text + form.body.slice(end)
+    setField('body', next)
+    requestAnimationFrame(() => {
+      if (!el) return
+      el.focus()
+      const pos = start + text.length
+      el.setSelectionRange(pos, pos)
+    })
+  }
+
+  const wrapBodySelection = (prefix, suffix = prefix) => {
+    const el = bodyRef.current
+    const start = el?.selectionStart ?? form.body.length
+    const end = el?.selectionEnd ?? form.body.length
+    const selected = form.body.slice(start, end) || 'text'
+    insertBodyText(`${prefix}${selected}${suffix}`, start, end)
+    // Keep the selected sample text highlighted so formatting can be layered.
+    requestAnimationFrame(() => {
+      if (el) el.setSelectionRange(start + prefix.length, start + prefix.length + selected.length)
+    })
+  }
+
+  const addBodyVariable = () => {
+    insertBodyText(`{{${varCount + 1}}}`)
+  }
+
+  const onHeaderFile = async (event) => {
+    const file = event.target.files?.[0]
+    if (event.target) event.target.value = ''
+    if (!file || !form.accountId) return
+    setError('')
+    setUploading(true)
+    try {
+      const fd = new FormData()
+      fd.append('file', file)
+      const res = await apiUpload(`/whatsapp/accounts/${encodeURIComponent(form.accountId)}/templates/upload-media`, fd)
+      if (!res?.handle) throw new Error('Meta did not return a media handle')
+      const preview = file.type.startsWith('image/') ? URL.createObjectURL(file) : ''
+      setForm((prev) => ({
+        ...prev,
+        headerHandle: res.handle,
+        headerFileName: file.name,
+        headerPreview: preview,
+      }))
+    } catch (e) {
+      setError(e?.message || 'Could not upload header media to Meta.')
+    } finally {
+      setUploading(false)
+    }
+  }
+
+  const clearHeaderMedia = () => setForm((prev) => ({ ...prev, headerHandle: '', headerFileName: '', headerPreview: '' }))
+
+  const addButton = () => {
+    if (form.buttons.length >= 3) return
+    setField('buttons', [...form.buttons, defaultButton('QUICK_REPLY')])
+  }
+
+  const changeButtonType = (index, type) => updateButton(index, {
+    ...defaultButton(type),
+    text: defaultButtonLabel(type),
+  })
+
+  const updateButton = (index, patch) => setForm((prev) => ({
+    ...prev,
+    buttons: prev.buttons.map((b, i) => (i === index ? { ...b, ...patch } : b)),
+  }))
+
+  const removeButton = (index) => setForm((prev) => ({ ...prev, buttons: prev.buttons.filter((_, i) => i !== index) }))
+
+  const previewTemplate = useMemo(() => {
+    const components = []
+    const headerType = String(form.headerType || 'NONE').toUpperCase()
+    if (headerType === 'TEXT' && form.headerText.trim()) {
+      components.push({ type: 'HEADER', format: 'TEXT', text: form.headerText.trim() })
+    } else if (['IMAGE', 'VIDEO', 'DOCUMENT'].includes(headerType)) {
+      components.push({ type: 'HEADER', format: headerType })
+    }
+    components.push({ type: 'BODY', text: form.body })
+    if (form.footer.trim()) components.push({ type: 'FOOTER', text: form.footer.trim() })
+    const buttons = form.buttons
+      .map((b) => ({ type: b.type, text: buttonLabelOf(b) }))
+      .filter((b) => b.text)
+    if (buttons.length) components.push({ type: 'BUTTONS', buttons })
+    return { components }
+  }, [form.headerType, form.headerText, form.body, form.footer, form.buttons])
+
+  const previewParams = examples.map((value, i) => value.trim() || `sample${i + 1}`)
+
+  const submit = async () => {
+    const name = form.name.trim().toLowerCase().replace(/\s+/g, '_')
+    const body = form.body.trim()
+    if (!form.accountId) { setError('Select a WhatsApp account first.'); return }
+    if (!name) { setError('Template name is required.'); return }
+    if (!/^[a-z0-9_]+$/.test(name)) { setError('Name must use lowercase letters, numbers and underscores only.'); return }
+    if (!body) { setError('Template body is required.'); return }
+    if (bodyValidation) { setError(bodyValidation); return }
+    const headerType = String(form.headerType || 'NONE').toUpperCase()
+    if (['IMAGE', 'VIDEO', 'DOCUMENT'].includes(headerType) && !form.headerHandle) {
+      setError('Upload the header image/video/document to Meta first.'); return
+    }
+    if (varCount && examples.some((v) => !v.trim())) {
+      setError('Fill every sample value so Meta can approve the template.'); return
+    }
+    for (const button of form.buttons) {
+      const type = String(button.type || 'QUICK_REPLY').toUpperCase()
+      if (buttonNeedsText(type) && !String(button.text || '').trim()) {
+        setError(`Enter button text for the ${buttonTypeLabel(type)} button.`); return
+      }
+      if (type === 'URL') {
+        if (!/^https:\/\//i.test(String(button.url || '').trim())) {
+          setError('URL button links must start with https://'); return
+        }
+        if (/\{\{\d+\}\}/.test(String(button.url || '')) && !String(button.example || '').trim()) {
+          setError('Enter a sample URL for each dynamic URL button.'); return
+        }
+      }
+      if (type === 'PHONE_NUMBER' && !String(button.phone || '').trim()) {
+        setError('Enter a phone number for the Call phone number button.'); return
+      }
+      if (type === 'FLOW' && !String(button.flowId || '').trim() && !String(button.flowName || '').trim()) {
+        setError('Enter a Flow ID or Flow name for the Complete Flow button.'); return
+      }
+      if (type === 'COPY_CODE' && !String(button.example || '').trim()) {
+        setError('Enter an example offer code for the Copy offer code button.'); return
+      }
+      if (type === 'PAYMENT_REQUEST' && button.paymentType !== 'offsite_card_pay' && !String(button.paymentValue || '').trim()) {
+        setError('Enter payment details for the Request payment button.'); return
+      }
+    }
+    setError('')
+    setSaving(true)
+    try {
+      const payload = {
+        name,
+        language: (form.language || 'en').trim() || 'en',
+        category: form.category,
+        subCategory: form.category === 'UTILITY' ? form.subCategory : undefined,
+        headerType,
+        headerText: headerType === 'TEXT' ? form.headerText.trim() : undefined,
+        headerHandle: ['IMAGE', 'VIDEO', 'DOCUMENT'].includes(headerType) ? form.headerHandle : undefined,
+        body,
+        bodyExamples: examples.map((v) => v.trim()),
+        footer: form.footer.trim() || undefined,
+        buttons: form.buttons.map(buildButtonPayload),
+      }
+      const result = await apiPost(`/whatsapp/accounts/${encodeURIComponent(form.accountId)}/templates`, payload)
+      onSubmitted({ accountId: form.accountId, result })
+    } catch (e) {
+      setError(e?.message || 'Could not submit the template to Meta.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  useEffect(() => () => { if (form.headerPreview) URL.revokeObjectURL(form.headerPreview) }, [form.headerPreview])
+
+  return (
+    <div className="wa-modal-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget && !saving) onClose() }}>
+      <div className="wa-modal wa-tpl-create-modal" role="dialog" aria-label="Create Meta template">
+        <div className="wa-modal-head">
+          <div>
+            <h3>Create Meta template</h3>
+            <p className="wa-tpl-create-sub">Submit to Meta for approval. Approved templates appear in the library automatically.</p>
+          </div>
+          <button type="button" className="wa-icon-btn" onClick={onClose} disabled={saving} aria-label="Close"><Icon name="close" size={16} /></button>
+        </div>
+        <div className="wa-modal-body">
+          <label className="wa-field">
+            <span className="wa-label">WhatsApp account *</span>
+            <select className="wa-input wa-select-input" value={form.accountId} onChange={(e) => { setField('accountId', e.target.value); clearHeaderMedia() }}>
+              {accounts.map((a) => <option key={a.id} value={String(a.id)}>{a.name}</option>)}
+            </select>
+          </label>
+          <div className="wa-tpl-form-grid">
+            <label className="wa-field">
+              <span className="wa-label">Template name *</span>
+              <input className="wa-input" value={form.name} onChange={(e) => setField('name', e.target.value)} placeholder="donor_threshold_alert" />
+            </label>
+            <label className="wa-field">
+              <span className="wa-label">Language</span>
+              <input className="wa-input" value={form.language} onChange={(e) => setField('language', e.target.value)} placeholder="en" />
+            </label>
+          </div>
+          <label className="wa-field">
+            <span className="wa-label">Category</span>
+            <select
+              className="wa-input wa-select-input"
+              value={form.category}
+              onChange={(e) => {
+                const next = e.target.value
+                setForm((prev) => ({
+                  ...prev,
+                  category: next,
+                  subCategory: next === 'UTILITY' ? (prev.subCategory || 'DEFAULT') : 'DEFAULT',
+                }))
+              }}
+            >
+              {TEMPLATE_CATEGORIES.map((c) => <option key={c} value={c}>{c.charAt(0) + c.slice(1).toLowerCase()}</option>)}
+            </select>
+          </label>
+          {form.category === 'UTILITY' ? (
+            <div className="wa-field wa-tpl-subcategory">
+              <label className="wa-field" htmlFor="wa-tpl-utility-subcategory">
+                <span className="wa-label">Utility sub-category</span>
+                <select
+                  id="wa-tpl-utility-subcategory"
+                  className="wa-input wa-select-input"
+                  value={form.subCategory}
+                  onChange={(e) => setField('subCategory', e.target.value)}
+                >
+                  {UTILITY_SUBCATEGORIES.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
+                </select>
+              </label>
+              <p className="wa-tpl-subcategory-hint">
+                <strong>{utilitySubcategory.label}:</strong> {utilitySubcategory.description}
+              </p>
+            </div>
+          ) : null}
+          <label className="wa-field">
+            <span className="wa-label">Header</span>
+            <select
+              className="wa-input wa-select-input"
+              value={form.headerType}
+              onChange={(e) => { setField('headerType', e.target.value); clearHeaderMedia(); setField('headerText', '') }}
+            >
+              {HEADER_TYPES.map((h) => <option key={h} value={h}>{h === 'NONE' ? 'No header' : h.charAt(0) + h.slice(1).toLowerCase()}</option>)}
+            </select>
+          </label>
+          {form.headerType === 'TEXT' ? (
+            <label className="wa-field">
+              <span className="wa-label">Header text (max 60 chars)</span>
+              <input className="wa-input" value={form.headerText} maxLength={60} onChange={(e) => setField('headerText', e.target.value)} placeholder="Donation update" />
+            </label>
+          ) : null}
+          {['IMAGE', 'VIDEO', 'DOCUMENT'].includes(form.headerType) ? (
+            <div className="wa-field">
+              <span className="wa-label">Upload header {form.headerType.toLowerCase()} to Meta *</span>
+              <input
+                ref={headerFileRef}
+                type="file"
+                style={{ display: 'none' }}
+                accept={form.headerType === 'IMAGE' ? 'image/png,image/jpeg' : form.headerType === 'VIDEO' ? 'video/mp4' : 'application/pdf'}
+                onChange={onHeaderFile}
+                aria-hidden="true"
+                tabIndex={-1}
+              />
+              <div className="wa-tpl-upload-row">
+                <button type="button" className="wa-btn wa-btn-ghost" onClick={() => headerFileRef.current?.click()} disabled={uploading || !form.accountId}>
+                  {uploading ? 'Uploading to Meta…' : form.headerHandle ? 'Replace file' : 'Choose file'}
+                </button>
+                {form.headerHandle && (
+                  <button type="button" className="wa-tpl-link-btn" onClick={clearHeaderMedia}>Remove</button>
+                )}
+                <span className="wa-tpl-upload-name">{form.headerFileName || (form.headerHandle ? 'Uploaded to Meta' : 'JPG/PNG · MP4 · PDF')}</span>
+              </div>
+              {form.headerPreview ? <img className="wa-tpl-upload-preview" src={form.headerPreview} alt="Header preview" /> : null}
+            </div>
+          ) : null}
+          <div className="wa-field">
+            <span className="wa-label">Body *</span>
+            <div className="wa-tpl-body-editor">
+              <textarea
+                ref={bodyRef}
+                className={`wa-input wa-tpl-body-input${bodyValidation ? ' is-invalid' : ''}`}
+                rows={4}
+                maxLength={BODY_VARIABLE_LIMIT}
+                value={form.body}
+                onChange={(e) => setField('body', e.target.value)}
+                placeholder="Namaste {{1}}, your donation receipt for {{2}} is ready."
+                aria-label="Template body"
+              />
+              <span className={`wa-tpl-body-count${form.body.length >= BODY_VARIABLE_LIMIT ? ' is-limit' : ''}`}>
+                {form.body.length}/{BODY_VARIABLE_LIMIT}
+              </span>
+            </div>
+            {bodyValidation ? <div className="wa-tpl-field-error" role="alert">{bodyValidation}</div> : null}
+            <div className="wa-tpl-body-toolbar">
+              <div className="wa-tpl-emoji-wrap">
+                <button
+                  type="button"
+                  className={`wa-tpl-tool-btn${emojiOpen ? ' is-active' : ''}`}
+                  aria-label="Insert emoji"
+                  title="Insert emoji"
+                  aria-expanded={emojiOpen}
+                  onClick={() => setEmojiOpen((v) => !v)}
+                >
+                  ☺
+                </button>
+                {emojiOpen ? (
+                  <div className="wa-tpl-emoji-menu" role="menu" aria-label="Emojis">
+                    {BODY_EMOJIS.map((emoji) => (
+                      <button
+                        key={emoji}
+                        type="button"
+                        role="menuitem"
+                        className="wa-tpl-emoji-btn"
+                        onClick={() => { insertBodyText(emoji); setEmojiOpen(false) }}
+                      >
+                        {emoji}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+              <button type="button" className="wa-tpl-tool-btn is-bold" title="Bold" aria-label="Bold" onClick={() => wrapBodySelection('*')}>B</button>
+              <button type="button" className="wa-tpl-tool-btn is-italic" title="Italic" aria-label="Italic" onClick={() => wrapBodySelection('_')}>I</button>
+              <button type="button" className="wa-tpl-tool-btn is-strike" title="Strikethrough" aria-label="Strikethrough" onClick={() => wrapBodySelection('~')}>S</button>
+              <button type="button" className="wa-tpl-tool-btn is-code" title="Monospace" aria-label="Monospace" onClick={() => wrapBodySelection('```')}>{'</>'}</button>
+              <button type="button" className="wa-tpl-tool-btn is-add-var" title="Add variable" onClick={addBodyVariable}>+ Add variable</button>
+              <span
+                className="wa-tpl-info"
+                tabIndex={0}
+                title="WhatsApp formatting: *bold*, _italic_, ~strikethrough~, ```monospace```. Variables like {{1}} need fixed words before and after them."
+                aria-label="Formatting help"
+              >
+                i
+              </span>
+            </div>
+          </div>
+          {varCount > 0 ? (
+            <div className="wa-tpl-samples-card">
+              <span className="wa-tpl-samples-title">Variable samples</span>
+              <p className="wa-tpl-samples-desc">
+                Add a sample for each variable so Meta can review your template. Samples are only used for review — they won't be sent to your customers. Remember not to include any customer information to protect your privacy.
+              </p>
+              <span className="wa-label">Body</span>
+              <div className="wa-tpl-samples-list">
+                {examples.map((value, index) => {
+                  const empty = !String(value || '').trim()
+                  return (
+                    <div className="wa-tpl-sample-row" key={index}>
+                      <span className="wa-tpl-sample-token">{`{{${index + 1}}}`}</span>
+                      <div className="wa-tpl-sample-control">
+                        <input
+                          className={`wa-input wa-tpl-sample-input${empty ? ' is-invalid' : ''}`}
+                          value={value}
+                          onChange={(e) => setExample(index, e.target.value)}
+                          placeholder={`Enter content for {{${index + 1}}}`}
+                          aria-label={`Sample value for {{${index + 1}}}`}
+                        />
+                        {empty ? <span className="wa-tpl-sample-error">Add sample text</span> : null}
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
+          ) : null}
+          <label className="wa-field">
+            <span className="wa-label">Footer (optional)</span>
+            <input className="wa-input" value={form.footer} maxLength={60} onChange={(e) => setField('footer', e.target.value)} placeholder="Thank you for supporting us" />
+          </label>
+          <div className="wa-tpl-buttons-head">
+            <span className="wa-label">Buttons ({form.buttons.length}/3)</span>
+            {form.buttons.length < 3 ? <button type="button" className="wa-tpl-link-btn" onClick={addButton}>+ Add button</button> : null}
+          </div>
+          {form.buttons.map((btn, index) => (
+            <div className="wa-tpl-btn-row" key={index}>
+              <select
+                className="wa-input wa-select-input wa-tpl-btn-type"
+                value={btn.type}
+                onChange={(e) => changeButtonType(index, e.target.value)}
+              >
+                {BUTTON_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
+              </select>
+              {buttonNeedsText(btn.type) ? (
+                <input
+                  className="wa-input"
+                  value={btn.text || ''}
+                  onChange={(e) => updateButton(index, { text: e.target.value })}
+                  placeholder="Button label"
+                  maxLength={25}
+                />
+              ) : null}
+              <button type="button" className="wa-tpl-link-btn is-danger" onClick={() => removeButton(index)} aria-label="Remove button">Remove</button>
+              {btn.type === 'URL' ? (
+                <input
+                  className="wa-input wa-tpl-btn-extra"
+                  value={btn.url || ''}
+                  onChange={(e) => updateButton(index, { url: e.target.value })}
+                  placeholder="https://example.com/receipt"
+                />
+              ) : null}
+              {btn.type === 'URL' && /\{\{\d+\}\}/.test(String(btn.url || '')) ? (
+                <input
+                  className="wa-input wa-tpl-btn-extra"
+                  value={btn.example || ''}
+                  onChange={(e) => updateButton(index, { example: e.target.value })}
+                  placeholder="Sample URL (for Meta approval)"
+                />
+              ) : null}
+              {btn.type === 'PHONE_NUMBER' ? (
+                <input
+                  className="wa-input wa-tpl-btn-extra"
+                  value={btn.phone || ''}
+                  onChange={(e) => updateButton(index, { phone: e.target.value })}
+                  placeholder="91 98765 43210"
+                />
+              ) : null}
+              {btn.type === 'FLOW' ? (
+                <>
+                  <input
+                    className="wa-input wa-tpl-btn-extra"
+                    value={btn.flowId || ''}
+                    onChange={(e) => updateButton(index, { flowId: e.target.value })}
+                    placeholder="Flow ID (or fill Flow name below)"
+                  />
+                  <input
+                    className="wa-input wa-tpl-btn-extra"
+                    value={btn.flowName || ''}
+                    onChange={(e) => updateButton(index, { flowName: e.target.value })}
+                    placeholder="Flow name"
+                  />
+                </>
+              ) : null}
+              {btn.type === 'COPY_CODE' ? (
+                <input
+                  className="wa-input wa-tpl-btn-extra"
+                  value={btn.example || ''}
+                  onChange={(e) => updateButton(index, { example: e.target.value })}
+                  placeholder="Example offer code for approval (e.g. SAVE20)"
+                  maxLength={20}
+                />
+              ) : null}
+              {btn.type === 'PAYMENT_REQUEST' ? (
+                <>
+                  <select
+                    className="wa-input wa-select-input wa-tpl-btn-extra"
+                    value={btn.paymentType || 'payment_link'}
+                    onChange={(e) => updateButton(index, { paymentType: e.target.value })}
+                    aria-label="Payment request type"
+                  >
+                    {PAYMENT_TYPES.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
+                  </select>
+                  {btn.paymentType !== 'offsite_card_pay' ? (
+                    <input
+                      className="wa-input wa-tpl-btn-extra"
+                      value={btn.paymentValue || ''}
+                      onChange={(e) => updateButton(index, { paymentValue: e.target.value })}
+                      placeholder={PAYMENT_TYPES.find((p) => p.value === btn.paymentType)?.placeholder || 'Payment detail'}
+                    />
+                  ) : null}
+                </>
+              ) : null}
+              {btn.type === 'REQUEST_CONTACT_INFO' ? (
+                <span className="wa-tpl-btn-fixed-note">Fixed button text: Share Contact Info</span>
+              ) : null}
+            </div>
+          ))}
+          <div className="wa-tpl-create-preview">
+            <span className="wa-label">Preview</span>
+            <div className="wa-template-preview">
+              <TemplatePreviewBubble template={previewTemplate} params={previewParams} mediaUrlOverride={form.headerPreview} />
+            </div>
+          </div>
+          {error ? <div className="wa-tpl-form-error" role="alert">{error}</div> : null}
+        </div>
+        <div className="wa-modal-foot">
+          <button type="button" className="wa-btn wa-btn-ghost" onClick={onClose} disabled={saving}>Cancel</button>
+          <button type="button" className="wa-btn wa-btn-primary" onClick={submit} disabled={saving || uploading}>
+            {saving ? 'Submitting to Meta…' : 'Submit to Meta'}
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+export default function SocialWhatsAppBulk({ view = 'chat', onViewChange } = {}) {
   const [accounts, setAccounts] = useState([])
   const [threads, setThreads] = useState([])
   const [loadingThreads, setLoadingThreads] = useState(true)
@@ -136,6 +916,21 @@ export default function SocialWhatsAppBulk() {
   const [uploading, setUploading] = useState(false)
   const [toast, setToast] = useState('')
   const [quickOpen, setQuickOpen] = useState(false)
+  const [templateView, setTemplateView] = useState('list')
+  const [canManageTemplates, setCanManageTemplates] = useState(false)
+  const [createOpen, setCreateOpen] = useState(false)
+  const [templates, setTemplates] = useState([])
+  const [templatesLoading, setTemplatesLoading] = useState(false)
+  const [templatesError, setTemplatesError] = useState('')
+  const [templateSearch, setTemplateSearch] = useState('')
+  const [selectedTemplate, setSelectedTemplate] = useState(null)
+  const [templateParams, setTemplateParams] = useState([])
+  const [templateButtonValues, setTemplateButtonValues] = useState({})
+  const [templateSending, setTemplateSending] = useState(false)
+  const [accountTemplates, setAccountTemplates] = useState([])
+  const [accountTemplatesLoading, setAccountTemplatesLoading] = useState(false)
+  const [accountTemplatesError, setAccountTemplatesError] = useState('')
+  const [templateAccountIdOverride, setTemplateAccountIdOverride] = useState('')
   const [newOpen, setNewOpen] = useState(false)
   const [newPhone, setNewPhone] = useState('')
   const [newName, setNewName] = useState('')
@@ -144,6 +939,7 @@ export default function SocialWhatsAppBulk() {
   const streamRef = useRef(null)
   const toastTimer = useRef(null)
   const quickRef = useRef(null)
+  const prevTemplateStatusesRef = useRef(new Map())
 
   useEffect(() => {
     const onDown = (e) => {
@@ -153,13 +949,17 @@ export default function SocialWhatsAppBulk() {
     return () => document.removeEventListener('mousedown', onDown)
   }, [])
 
-  useEffect(() => { setQuickOpen(false) }, [selected?.threadKey])
+  useEffect(() => {
+    setQuickOpen(false)
+    // Selecting a recipient from the Templates tab must not close the template detail.
+    if (view !== 'templates') setSelectedTemplate(null)
+  }, [selected?.threadKey, view])
 
-  const notify = (msg) => {
+  const notify = useCallback((msg) => {
     setToast(msg)
     if (toastTimer.current) window.clearTimeout(toastTimer.current)
     toastTimer.current = window.setTimeout(() => setToast(''), 3500)
-  }
+  }, [])
   useEffect(() => () => { if (toastTimer.current) window.clearTimeout(toastTimer.current) }, [])
 
   useEffect(() => {
@@ -171,6 +971,12 @@ export default function SocialWhatsAppBulk() {
         if (def) setNewAccountId((cur) => cur || String(def.id))
       })
       .catch(() => setAccounts([]))
+  }, [])
+
+  useEffect(() => {
+    apiGet('/social-access/access')
+      .then((d) => setCanManageTemplates(Boolean(d?.can_manage_accounts)))
+      .catch(() => setCanManageTemplates(false))
   }, [])
 
   const loadThreads = useCallback(async ({ silent = false } = {}) => {
@@ -262,6 +1068,76 @@ export default function SocialWhatsAppBulk() {
     return () => window.clearInterval(id)
   }, [loadMessages, selected])
 
+  const templateAccountId = templateAccountIdOverride
+    || (selected?.accountId
+      ? String(selected.accountId)
+      : (accounts[0]?.id ? String(accounts[0].id) : ''))
+
+  const loadApprovedTemplates = useCallback(async ({ silent = false } = {}) => {
+    if (!templateAccountId) { setTemplates([]); return }
+    if (!silent) setTemplatesLoading(true)
+    setTemplatesError('')
+    try {
+      const data = await apiGet(`/whatsapp/templates?accountId=${encodeURIComponent(templateAccountId)}`)
+      setTemplates(Array.isArray(data) ? data : [])
+      setTemplatesError('')
+    } catch (e) {
+      setTemplates([])
+      if (!silent) setTemplatesError(e?.message || 'Could not load templates')
+    } finally {
+      if (!silent) setTemplatesLoading(false)
+    }
+  }, [templateAccountId])
+
+  const loadAccountTemplates = useCallback(async ({ silent = false } = {}) => {
+    if (!templateAccountId || !canManageTemplates) return
+    if (!silent) setAccountTemplatesLoading(true)
+    try {
+      const data = await apiGet(`/whatsapp/accounts/${encodeURIComponent(templateAccountId)}/templates`)
+      const list = Array.isArray(data) ? data : []
+      const newlyApproved = []
+      const nextStatuses = new Map()
+      for (const tpl of list) {
+        const key = `${tpl.name}::${tpl.language || ''}`
+        const status = String(tpl.status || '').toUpperCase()
+        const prev = prevTemplateStatusesRef.current.get(key)
+        if (prev && prev !== 'APPROVED' && status === 'APPROVED') newlyApproved.push(tpl.name)
+        nextStatuses.set(key, status)
+      }
+      prevTemplateStatusesRef.current = nextStatuses
+      setAccountTemplates(list)
+      setAccountTemplatesError('')
+      if (newlyApproved.length) {
+        notify(`${newlyApproved.join(', ')} approved and ready to send`)
+        loadApprovedTemplates({ silent: true })
+      }
+    } catch (e) {
+      if (!silent) setAccountTemplatesError(e?.message || 'Could not load template statuses')
+    } finally {
+      if (!silent) setAccountTemplatesLoading(false)
+    }
+  }, [templateAccountId, canManageTemplates, loadApprovedTemplates, notify])
+
+  useEffect(() => {
+    if (view !== 'templates') return
+    loadApprovedTemplates()
+    if (canManageTemplates) loadAccountTemplates()
+  }, [view, templateView, templateAccountId, canManageTemplates, loadApprovedTemplates, loadAccountTemplates])
+
+  useEffect(() => { prevTemplateStatusesRef.current = new Map(); setAccountTemplates([]) }, [templateAccountId])
+
+  // Poll Meta approval status while the Templates tab is open, so a PENDING
+  // template becomes sendable automatically once Meta approves it.
+  useEffect(() => {
+    if (view !== 'templates' || !canManageTemplates) return undefined
+    const id = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+      loadAccountTemplates({ silent: true })
+      if (templateView !== 'status') loadApprovedTemplates({ silent: true })
+    }, 20000)
+    return () => window.clearInterval(id)
+  }, [view, canManageTemplates, templateView, loadAccountTemplates, loadApprovedTemplates])
+
   useEffect(() => {
     const el = streamRef.current
     if (el) el.scrollTop = el.scrollHeight
@@ -319,6 +1195,96 @@ export default function SocialWhatsAppBulk() {
     } finally {
       setUploading(false)
     }
+  }
+
+  const pickTemplate = (template) => {
+    setSelectedTemplate(template)
+    setTemplateParams(templateVariables(template).map(() => ''))
+    setTemplateButtonValues({})
+  }
+
+  const backToTemplateList = () => {
+    setSelectedTemplate(null)
+    setTemplateView('list')
+    setTemplateParams([])
+    setTemplateButtonValues({})
+  }
+
+  const sendTemplate = async () => {
+    if (!selected || !selectedTemplate || templateSending) return
+    const variables = templateVariables(selectedTemplate)
+    if (variables.length && templateParams.some((value) => !String(value).trim())) {
+      notify('Fill every template variable before sending.')
+      return
+    }
+    const urlButtons = dynamicUrlButtonsFor(selectedTemplate)
+    if (urlButtons.some((button) => !String(templateButtonValues?.[button.index] ?? '').trim())) {
+      notify('Enter a value for each URL button parameter before sending.')
+      return
+    }
+    setTemplateSending(true)
+    try {
+      const header = templateHeaderOf(selectedTemplate)
+      await apiPost('/whatsapp/send-bulk-template', {
+        accountId: templateAccountId || undefined,
+        to: selected.phone,
+        templateName: selectedTemplate.name,
+        templateLang: selectedTemplate.language || 'en',
+        parameters: templateParams.map((value) => String(value).trim()),
+        parameterNames: variables.map((variable) => variable.name || null),
+        buttonParameters: urlButtons.map((button) => ({
+          index: button.index,
+          text: String(templateButtonValues?.[button.index] ?? '').trim(),
+        })),
+        headerFormat: header?.format ? String(header.format).toUpperCase() : undefined,
+        recipientName: selected.recipientName || undefined,
+      })
+      setSelectedTemplate(null)
+      setTemplateView('list')
+      setTemplateParams([])
+      setTemplateButtonValues({})
+      notify('Template sent')
+      await loadMessages({ silent: true })
+      loadThreads({ silent: true })
+      if (view === 'templates') onViewChange?.('chat')
+    } catch (e) {
+      notify(e?.message || 'Could not send the template.')
+    } finally {
+      setTemplateSending(false)
+    }
+  }
+
+  const openCreateTemplate = () => {
+    setSelectedTemplate(null)
+    setTemplateView('status')
+    setCreateOpen(true)
+  }
+
+  const handleTemplateSubmitted = async ({ accountId, result }) => {
+    setCreateOpen(false)
+    setTemplateView('status')
+    notify(`"${result?.name || 'Template'}" submitted to Meta (${statusLabelOf(result?.status || 'PENDING')}).`)
+    if (String(accountId) === templateAccountId) {
+      await loadAccountTemplates({ silent: true })
+    }
+  }
+
+  const deleteAccountTemplate = async (name) => {
+    if (!templateAccountId || !window.confirm(`Delete template "${name}" from Meta?`)) return
+    try {
+      await apiDelete(`/whatsapp/accounts/${encodeURIComponent(templateAccountId)}/templates/${encodeURIComponent(name)}`)
+      for (const key of prevTemplateStatusesRef.current.keys()) {
+        if (key.startsWith(`${name}::`)) prevTemplateStatusesRef.current.delete(key)
+      }
+      notify(`Template "${name}" deleted`)
+      await Promise.all([loadAccountTemplates({ silent: true }), loadApprovedTemplates({ silent: true })])
+    } catch (e) {
+      notify(e?.message || 'Could not delete the template.')
+    }
+  }
+
+  const pickApprovedTemplate = (tpl) => {
+    pickTemplate(tpl)
   }
 
   const exportReplies = () => {
@@ -400,12 +1366,293 @@ export default function SocialWhatsAppBulk() {
     return out
   }, [messages])
 
+  const filteredTemplates = useMemo(() => {
+    const q = templateSearch.trim().toLowerCase()
+    if (!q) return templates
+    return templates.filter((tpl) => [tpl.name, tpl.language, templateBodyOf(tpl)]
+      .some((value) => String(value || '').toLowerCase().includes(q)))
+  }, [templates, templateSearch])
+
+  const templateStatusCounts = useMemo(() => ({
+    pending: accountTemplates.filter((t) => String(t.status || '').toUpperCase() === 'PENDING').length,
+    rejected: accountTemplates.filter((t) => String(t.status || '').toUpperCase() === 'REJECTED').length,
+    approved: accountTemplates.filter((t) => String(t.status || '').toUpperCase() === 'APPROVED').length,
+  }), [accountTemplates])
+
   const activeChip = selected ? statusChipOf(selected) : ''
+  const threadKeyOf = (t) => t.threadKey || `${t.phone}-${t.accountId || t.project || 'unknown'}`
 
   return (
     <div className="social-wa">
       {toast && <div className="wa-toast" role="status">{toast}</div>}
 
+      {view === 'templates' ? (
+        <div className="wa-tpl-page">
+          <section className="wa-card wa-tpl-page-card" aria-label="WhatsApp Templates">
+            <div className="wa-tpl-page-head">
+              <div className="wa-tpl-page-title">
+                <h2>WhatsApp Templates</h2>
+                <p>
+                  {selectedTemplate
+                    ? `${selectedTemplate.name} · ${selectedTemplate.language || 'en'} · approved`
+                    : canManageTemplates
+                      ? `${templateStatusCounts.approved} approved · ${templateStatusCounts.pending} pending${templateStatusCounts.rejected ? ` · ${templateStatusCounts.rejected} rejected` : ''}`
+                      : `${templates.length} approved template${templates.length === 1 ? '' : 's'} ready to send`}
+                </p>
+              </div>
+              <div className="wa-tpl-page-actions">
+                <select
+                  className="wa-select wa-account-filter"
+                  aria-label="Template account"
+                  value={templateAccountId}
+                  onChange={(e) => setTemplateAccountIdOverride(e.target.value)}
+                >
+                  {accounts.length === 0 ? <option value="">Loading accounts…</option> : null}
+                  {accounts.map((a) => <option key={a.id} value={String(a.id)}>{a.name}</option>)}
+                </select>
+                <button
+                  type="button"
+                  className="wa-icon-btn"
+                  aria-label="Refresh templates"
+                  title="Refresh templates"
+                  onClick={() => { loadApprovedTemplates(); if (canManageTemplates) loadAccountTemplates() }}
+                >
+                  <Icon name="refresh" size={17} />
+                </button>
+                {canManageTemplates ? (
+                  <button type="button" className="wa-btn wa-btn-primary wa-tpl-new-btn" onClick={openCreateTemplate}>
+                    + Create template
+                  </button>
+                ) : null}
+              </div>
+            </div>
+
+            {!selectedTemplate && canManageTemplates ? (
+              <div className="wa-tpl-view-switch" role="tablist" aria-label="Template views">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={templateView === 'list'}
+                  className={`wa-tpl-view-btn${templateView === 'list' ? ' is-active' : ''}`}
+                  onClick={() => setTemplateView('list')}
+                >
+                  <Icon name="template" size={15} />
+                  Approved library
+                  <span className="wa-tpl-view-count">{templates.length}</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={templateView === 'status'}
+                  className={`wa-tpl-view-btn${templateView === 'status' ? ' is-active' : ''}`}
+                  onClick={() => setTemplateView('status')}
+                >
+                  <Icon name="tick" size={15} />
+                  Approval status
+                  {templateStatusCounts.pending > 0 ? (
+                    <span className="wa-tpl-view-count is-pending">{templateStatusCounts.pending} pending</span>
+                  ) : null}
+                </button>
+              </div>
+            ) : null}
+
+            {selectedTemplate ? (
+              <div className="wa-tpl-detail-layout">
+                <div className="wa-tpl-detail-preview">
+                  <span className="wa-label">Preview</span>
+                  <div className="wa-template-preview">
+                    <TemplatePreviewBubble template={selectedTemplate} params={templateParams} />
+                  </div>
+                </div>
+                <div className="wa-tpl-detail-form">
+                  <button type="button" className="wa-tpl-link-btn" onClick={backToTemplateList}>← Back to approved library</button>
+                  <div className="wa-tpl-detail-title">
+                    <h3>{selectedTemplate.name}</h3>
+                    <span className="wa-template-item-meta">{selectedTemplate.language || 'en'} · approved</span>
+                  </div>
+                  <label className="wa-template-field">
+                    <span>Send to chat</span>
+                    <select
+                      className="wa-input wa-select-input"
+                      value={selected ? threadKeyOf(selected) : ''}
+                      onChange={(e) => {
+                        const next = threads.find((t) => threadKeyOf(t) === e.target.value)
+                        if (next) selectThread(next)
+                      }}
+                    >
+                      <option value="">Select a recipient chat…</option>
+                      {threads.map((t) => (
+                        <option key={threadKeyOf(t)} value={threadKeyOf(t)}>
+                          {t.recipientName || formatPhone(t.phone)} · {formatPhone(t.phone)}{(t.accountName || t.project) ? ` · ${t.accountName || t.project}` : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  {!selected ? (
+                    <div className="wa-tpl-detail-note">
+                      Select a recipient chat above, or pick one from the Chat tab. Sending uses {accounts.find((a) => String(a.id) === String(templateAccountId))?.name || 'the selected account'}.
+                    </div>
+                  ) : null}
+                  {templateVariables(selectedTemplate).map((variable, index) => (
+                    <label className="wa-template-field" key={variable.key}>
+                      <span>{`Variable {{${variable.label}}}`}</span>
+                      <input
+                        className="wa-input"
+                        value={templateParams[index] || ''}
+                        onChange={(e) => {
+                          const next = [...templateParams]
+                          next[index] = e.target.value
+                          setTemplateParams(next)
+                        }}
+                        placeholder={`Value for {{${variable.label}}}`}
+                      />
+                    </label>
+                  ))}
+                  {dynamicUrlButtonsFor(selectedTemplate).map((button) => (
+                    <label className="wa-template-field" key={`${button.index}-${button.text || ''}`}>
+                      <span>{button.text ? `URL button — ${button.text}` : `URL button ${button.index + 1}`}</span>
+                      <input
+                        className="wa-input"
+                        value={templateButtonValues?.[button.index] ?? ''}
+                        onChange={(e) => setTemplateButtonValues((prev) => ({ ...prev, [button.index]: e.target.value }))}
+                        placeholder={button.url || 'Button link value'}
+                      />
+                    </label>
+                  ))}
+                  <div className="wa-template-actions">
+                    <button type="button" className="wa-btn wa-btn-ghost" onClick={backToTemplateList}>Back</button>
+                    <button
+                      type="button"
+                      className="wa-btn wa-btn-primary"
+                      onClick={sendTemplate}
+                      disabled={!selected || templateSending}
+                    >
+                      {templateSending ? 'Sending…' : selected ? `Send to ${selected.recipientName || formatPhone(selected.phone)}` : 'Select a chat to send'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ) : templateView === 'status' && canManageTemplates ? (
+              <div className="wa-tpl-status-panel wa-tpl-status-page">
+                <div className="wa-tpl-status-bar">
+                  <span>Meta approval status · auto-checking every 20s</span>
+                  <button type="button" className="wa-tpl-link-btn" onClick={() => loadAccountTemplates()} disabled={accountTemplatesLoading}>
+                    {accountTemplatesLoading ? 'Checking…' : 'Check status'}
+                  </button>
+                </div>
+                <div className="wa-template-list wa-tpl-page-list">
+                  {accountTemplatesLoading && <div className="wa-template-note">Checking Meta for approval status…</div>}
+                  {!accountTemplatesLoading && accountTemplatesError && (
+                    <div className="wa-template-note is-error">{accountTemplatesError}</div>
+                  )}
+                  {!accountTemplatesLoading && !accountTemplatesError && accountTemplates.length === 0 && (
+                    <div className="wa-template-note">No templates submitted for this account yet. Click “+ Create template” to submit one to Meta.</div>
+                  )}
+                  {!accountTemplatesLoading && !accountTemplatesError && accountTemplates.map((tpl) => {
+                    const status = String(tpl.status || '').toUpperCase()
+                    const isApproved = status === 'APPROVED'
+                    const body = templateBodyOf(tpl)
+                    return (
+                      <div className="wa-tpl-status-item" key={`${tpl.name}-${tpl.language || 'en'}`}>
+                        <div className="wa-tpl-status-top">
+                          <span className="wa-tpl-status-name">{tpl.name}</span>
+                          <span className={`wa-tpl-status-pill ${statusClassOf(status)}`}>{statusLabelOf(status)}</span>
+                        </div>
+                        <span className="wa-template-item-meta">{tpl.language || 'en'} · {tpl.category || 'UTILITY'}</span>
+                        {body ? <span className="wa-template-item-snippet">{body}</span> : null}
+                        {rejectionReasonOf(tpl.rejection_reason) ? (
+                          <div className="wa-tpl-reject-reason">
+                            <strong>Why rejected:</strong> {rejectionReasonOf(tpl.rejection_reason)}
+                          </div>
+                        ) : null}
+                        <div className="wa-tpl-status-actions">
+                          {isApproved ? (
+                            <button type="button" className="wa-tpl-link-btn" onClick={() => pickApprovedTemplate(tpl)}>
+                              Use template
+                            </button>
+                          ) : status === 'PENDING' ? (
+                            <span className="wa-tpl-status-hint">Meta review in progress · auto-checking</span>
+                          ) : null}
+                          <button type="button" className="wa-tpl-link-btn is-danger" onClick={() => deleteAccountTemplate(tpl.name)}>
+                            Delete
+                          </button>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+                <div className="wa-tpl-status-foot">
+                  <button type="button" className="wa-btn wa-btn-ghost" onClick={() => setTemplateView('list')}>Approved library</button>
+                  <button type="button" className="wa-btn wa-btn-primary" onClick={openCreateTemplate}>+ Create template</button>
+                </div>
+              </div>
+            ) : (
+              <>
+                <div className="wa-template-search wa-tpl-page-search">
+                  <Icon name="search" size={15} />
+                  <input
+                    type="search"
+                    value={templateSearch}
+                    onChange={(e) => setTemplateSearch(e.target.value)}
+                    placeholder="Search approved templates by name or text…"
+                    aria-label="Search templates"
+                  />
+                </div>
+                <div className="wa-template-list wa-tpl-card-grid">
+                  {templatesLoading && <div className="wa-template-note">Loading templates…</div>}
+                  {!templatesLoading && templatesError && <div className="wa-template-note is-error">{templatesError}</div>}
+                  {!templatesLoading && !templatesError && templates.length === 0 && (
+                    <div className="wa-template-note">
+                      No approved templates for this account.{canManageTemplates ? ' Create one and submit it to Meta — it will appear here automatically after approval.' : ''}
+                    </div>
+                  )}
+                  {!templatesLoading && !templatesError && templates.length > 0 && filteredTemplates.length === 0 && (
+                    <div className="wa-template-note">No templates match your search.</div>
+                  )}
+                  {!templatesLoading && !templatesError && filteredTemplates.map((tpl) => {
+                    const thumb = templateMediaPreviewUrl(tpl)
+                    const format = String(templateHeaderOf(tpl)?.format || '').toUpperCase()
+                    const body = templateBodyOf(tpl)
+                    return (
+                      <button
+                        key={`${tpl.name}-${tpl.language || 'en'}`}
+                        type="button"
+                        className="wa-template-item"
+                        onClick={() => pickTemplate(tpl)}
+                      >
+                        {format === 'IMAGE' && thumb ? (
+                          <span className="wa-template-thumb">
+                            <img
+                              src={thumb}
+                              alt=""
+                              loading="lazy"
+                              onError={(e) => { const box = e.currentTarget.parentElement; if (box) box.style.display = 'none' }}
+                            />
+                          </span>
+                        ) : null}
+                        <span className="wa-template-item-body">
+                          <span className="wa-template-item-name">{tpl.name}</span>
+                          <span className="wa-template-item-meta">{tpl.language || 'en'} · approved</span>
+                          {body ? <span className="wa-template-item-snippet">{body}</span> : null}
+                        </span>
+                      </button>
+                    )
+                  })}
+                </div>
+                {canManageTemplates ? (
+                  <div className="wa-tpl-status-foot">
+                    <span className="wa-tpl-foot-hint">Approved templates become sendable automatically.</span>
+                    <button type="button" className="wa-btn wa-btn-ghost" onClick={() => setTemplateView('status')}>
+                      Approval status{templateStatusCounts.pending > 0 ? ` (${templateStatusCounts.pending} pending)` : ''}
+                    </button>
+                    <button type="button" className="wa-btn wa-btn-primary" onClick={openCreateTemplate}>+ Create template</button>
+                  </div>
+                ) : null}
+              </>
+            )}
+          </section>
+        </div>
+      ) : (
       <div className="wa-workspace">
           {/* Left: conversation list */}
           <section className="wa-card wa-list-card" aria-label="Conversations">
@@ -545,17 +1792,6 @@ export default function SocialWhatsAppBulk() {
                       </span>
                     </div>
                   </div>
-                  <div className="wa-chat-head-actions">
-                    <button
-                      type="button"
-                      className="wa-send-receipt-btn"
-                      onClick={() => setText('Namaste! Your 80G donation receipt is being prepared and will be shared here shortly.')}
-                      title="Prepare an 80G receipt reply"
-                    >
-                      <Icon name="receipt" size={15} />
-                      <span>Send 80G Receipt</span>
-                    </button>
-                  </div>
                 </div>
 
                 <div className="wa-stream" ref={streamRef}>
@@ -571,15 +1807,31 @@ export default function SocialWhatsAppBulk() {
                     const m = entry.m
                     const outbound = String(m.direction || '').toLowerCase() === 'outbound'
                     const body = String(m.body_text || '').trim()
-                    const isMedia = ['image', 'video', 'audio', 'document', 'sticker'].includes(String(m.message_type || '').toLowerCase())
+                    const messageType = String(m.message_type || '').toLowerCase()
+                    const isMedia = ['image', 'video', 'audio', 'document', 'sticker'].includes(messageType)
+                    const templateHeader = m.template_header && typeof m.template_header === 'object' ? m.template_header : null
+                    const hasVisual = Boolean(m.media_url || templateHeader)
+                    const placeholderBody = /^\[(image|video|audio|document|sticker|media)\]$/i.test(body)
+                    const showBody = Boolean(body) && !(hasVisual && placeholderBody)
+                    const templateButtons = Array.isArray(m.template_buttons) ? m.template_buttons : []
                     return (
                       <div key={entry.key} className={`wa-bubble-row ${outbound ? 'is-out' : 'is-in'}`}>
                         <div className={`wa-bubble ${outbound ? 'is-out' : 'is-in'}`}>
-                          <p>{body || (isMedia ? `[${m.message_type}]` : '')}</p>
-                          {m.media_url && (
-                            <a href={m.media_url} target="_blank" rel="noreferrer" className="wa-media-link">
-                              View {m.message_type || 'attachment'}
-                            </a>
+                          {templateHeader && <TemplateHeaderMedia header={templateHeader} />}
+                          {m.media_url && <MessageMedia message={m} />}
+                          {showBody ? (
+                            <p>{body}</p>
+                          ) : (!hasVisual ? <p>{isMedia ? `[${m.message_type}]` : ''}</p> : null)}
+                          {templateButtons.length > 0 && (
+                            <div className="wa-template-bubble-buttons">
+                              {templateButtons.map((button, index) => {
+                                const label = button?.text || button?.type || `Button ${index + 1}`
+                                const link = button?.url && !/\{\{/.test(String(button.url)) ? String(button.url) : ''
+                                return link
+                                  ? <a key={index} href={link} target="_blank" rel="noreferrer">{label}</a>
+                                  : <span key={index}>{label}</span>
+                              })}
+                            </div>
                           )}
                           <div className="wa-bubble-meta">
                             <span>{fmtMsgTime(m.created_at)}</span>
@@ -634,9 +1886,17 @@ export default function SocialWhatsAppBulk() {
                         </div>
                       )}
                     </div>
-                    <button type="button" className="wa-icon-btn wa-attach-btn" aria-label="Attach file" title="Attach file" onClick={() => fileRef.current?.click()} disabled={uploading}>
+                    <button
+                      type="button"
+                      className="wa-icon-btn wa-attach-btn"
+                      aria-label="Attach file"
+                      title="Attach file"
+                      onClick={() => { setQuickOpen(false); fileRef.current?.click() }}
+                      disabled={uploading}
+                    >
                       <Icon name="attach" size={17} />
                     </button>
+
                     <input
                       type="text"
                       className="wa-composer-input"
@@ -656,6 +1916,7 @@ export default function SocialWhatsAppBulk() {
             )}
           </section>
       </div>
+      )}
 
       {/* New chat modal */}
       {newOpen && (
@@ -687,6 +1948,15 @@ export default function SocialWhatsAppBulk() {
             </div>
           </div>
         </div>
+      )}
+
+      {createOpen && (
+        <CreateTemplateModal
+          accounts={accounts}
+          defaultAccountId={templateAccountId}
+          onClose={() => setCreateOpen(false)}
+          onSubmitted={handleTemplateSubmitted}
+        />
       )}
     </div>
   )
