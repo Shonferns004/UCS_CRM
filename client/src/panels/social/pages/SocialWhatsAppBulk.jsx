@@ -887,6 +887,19 @@ function CreateTemplateModal({ accounts, defaultAccountId, onClose, onSubmitted 
               <TemplatePreviewBubble template={previewTemplate} params={previewParams} mediaUrlOverride={form.headerPreview} />
             </div>
           </div>
+          {['IMAGE', 'VIDEO', 'DOCUMENT'].includes(form.headerType) && !form.headerHandle ? (
+            <div className="wa-tpl-preview-upload">
+              <span>Header {form.headerType.toLowerCase()} is not uploaded to Meta yet.</span>
+              <button
+                type="button"
+                className="wa-btn wa-btn-ghost"
+                onClick={() => headerFileRef.current?.click()}
+                disabled={uploading || !form.accountId}
+              >
+                {uploading ? 'Uploading to Meta…' : `Upload ${form.headerType.toLowerCase()}`}
+              </button>
+            </div>
+          ) : null}
           {error ? <div className="wa-tpl-form-error" role="alert">{error}</div> : null}
         </div>
         <div className="wa-modal-foot">
