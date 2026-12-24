@@ -137,7 +137,7 @@ export function getTransportForSender(sender) {
   const transport = nodemailer.createTransport({
     ...smtpConfigFor(sender),
     pool: true,
-    maxConnections: Math.min(10, Math.max(1, Number(process.env.SMTP_MAX_CONNECTIONS) || 3)),
+    maxConnections: Math.min(10, Math.max(1, Number(process.env.SMTP_MAX_CONNECTIONS) || 1)),
     maxMessages: 100,
   });
 

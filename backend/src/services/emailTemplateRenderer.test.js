@@ -81,9 +81,9 @@ test('validateDesign rejects empty or malformed designs', () => {
   assert.equal(validateDesign(baseDesign), baseDesign);
 });
 
-test('designToText keeps readable fallback content', () => {
+test('designToText keeps readable fallback content without decorative image alt text', () => {
   const text = designToText(baseDesign);
-  assert.match(text, /NGO logo/);
+  assert.doesNotMatch(text, /NGO logo/);
   assert.match(text, /Welcome {{Name}}/);
   assert.match(text, /Our mission/);
   assert.match(text, /Donate now/);

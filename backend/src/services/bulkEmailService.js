@@ -5,8 +5,10 @@ import { applyPersonalization } from './emailTemplateRenderer.js';
 import {
   appendUnsubscribeHtml,
   appendUnsubscribeText,
+  buildMailtoUnsubscribeUrl,
   buildUnsubscribeUrl,
   getUnsubscribedSet,
+  normalizePublicBaseUrl,
 } from './bulkEmailUnsubscribe.js';
 import { buildInlineImageAttachments } from './emailImageAssets.js';
 import { validateEmailValue } from '../extractor/emailValidator.js';
@@ -26,9 +28,14 @@ import {
 // (sevakLibrary/services/email.service.js) and is not involved here.
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-// Per-sender cap for one day (Asia/Kolkata) across all campaigns, so no
-// mailbox gets more than 180 emails and the picker can show used/180.
-export const PER_SENDER_LIMIT = 180;
+// Per-sender cap for one day (Asia/Kolkata) across all campaigns. A cold
+// Gmail mailbox sending 180/day in one burst lands in spam, so the default is
+// a conservative warm-up cap; raise it with BULK_EMAIL_DAILY_LIMIT once the
+// sender has built reputation.
+export const PER_SENDER_LIMIT = (() => {
+  const value = Number(process.env.BULK_EMAIL_DAILY_LIMIT);
+  return Number.isFinite(value) && value > 0 ? Math.min(500, Math.floor(value)) : 50;
+})();
 
 const EMAIL_VALIDATION_REASON = {
   invalid_syntax: 'invalid email format',
@@ -108,17 +115,61 @@ export async function getBulkEmailSenderUsage(emails = null) {
   return usage;
 }
 
-// A campaign sends in small parallel batches with a pause between them so a
-// 300-400 email blast does not trip Gmail's rate limits. Defaults match the
-// agreed behaviour: 5 emails at a time, then a 6 second pause.
+// A bulk campaign sends like a person typing one-to-one mail: one message at
+// a time, then a short pause. Defaults are 1 email every 1.5 seconds; override
+// with BULK_EMAIL_BATCH_SIZE / BULK_EMAIL_BATCH_DELAY_MS.
 function campaignBatchSize() {
   const value = Number(process.env.BULK_EMAIL_BATCH_SIZE);
-  return Number.isFinite(value) && value > 0 ? Math.min(50, Math.floor(value)) : 5;
+  return Number.isFinite(value) && value > 0 ? Math.min(50, Math.floor(value)) : 1;
 }
 
 function campaignBatchDelayMs() {
   const value = Number(process.env.BULK_EMAIL_BATCH_DELAY_MS);
-  return Number.isFinite(value) && value >= 0 ? Math.floor(value) : 6000;
+  return Number.isFinite(value) && value >= 0 ? Math.floor(value) : 1500;
+}
+
+// The deliverability test that landed in Inbox used plain text only: no HTML
+// design, tracking pixel or unsubscribe headers. Make that the default for
+// every bulk send; BULK_EMAIL_PLAIN_ONLY=false restores the old HTML mode.
+function campaignPlainTextOnly() {
+  const value = String(process.env.BULK_EMAIL_PLAIN_ONLY ?? '').trim().toLowerCase();
+  return !(value === '0' || value === 'false' || value === 'no');
+}
+
+// Gmail rejects a message when the base64-encoded size crosses ~25 MB, which
+// means raw attachments over ~18 MB trip "552 message size exceeded". Keep a
+// conservative 15 MB raw cap (override with BULK_EMAIL_MAX_ATTACHMENT_BYTES)
+// so oversized files fail immediately with an actionable error instead of an
+// SMTP failure partway through a campaign.
+function maxAttachmentBytes() {
+  const value = Number(process.env.BULK_EMAIL_MAX_ATTACHMENT_BYTES);
+  return Number.isFinite(value) && value > 0 ? Math.floor(value) : 15 * 1024 * 1024;
+}
+
+function attachmentLimitError(totalBytes) {
+  const maxBytes = maxAttachmentBytes();
+  const mb = (bytes) => (bytes / (1024 * 1024)).toFixed(1);
+  return new Error(
+    `Attachments total ${mb(totalBytes)} MB, which exceeds the safe ${mb(maxBytes)} MB limit for Gmail (25 MB encoded message limit). Compress the files or share them as a link instead.`
+  );
+}
+
+// Older campaigns saved the design's decorative image alt text as a leading
+// line in body ("Header image", "NGO logo"). Strip those placeholder lines in
+// plain mode so the plain-text email starts with the actual message.
+function stripLeadingDesignPlaceholders(value) {
+  const lines = String(value || '').split(/\r?\n/);
+  const placeholder = /^(?:header image|header video|header document|logo|ngo logo|banner image|banner|image)$/i;
+  let index = 0;
+  while (index < lines.length) {
+    const current = lines[index].trim();
+    if (!current || placeholder.test(current)) {
+      index += 1;
+      continue;
+    }
+    break;
+  }
+  return lines.slice(index).join('\n');
 }
 
 const cancelRequests = new Set();
@@ -331,6 +382,13 @@ function buildEmailOpenPixel(baseUrl, logId, email) {
   return `<img src="${url}" width="1" height="1" alt="" style="display:block;width:1px;height:1px;border:0;opacity:0;" />`;
 }
 
+// Nodemailer otherwise derives Message-ID from the server hostname (often
+// "localhost"), which is another spam signal. Anchor it to the sender domain.
+function buildOutboundMessageId(senderEmail) {
+  const domain = String(senderEmail || '').split('@')[1]?.trim().toLowerCase() || 'localhost';
+  return `<${Date.now()}.${crypto.randomUUID()}@${domain}>`;
+}
+
 export async function recordBulkEmailOpen({ logId, email }) {
   const id = Number(logId);
   const normalized = normalizeEmail(email);
@@ -467,6 +525,9 @@ export async function createBulkEmailCampaign({ subject, text, html, source, rec
   let requested = normalizeRecipients(recipients);
   if (!requested.length) throw new Error('No valid recipients selected');
   if (!String(subject || '').trim()) throw new Error('Subject is required');
+  const files = Array.isArray(attachments) ? attachments : [];
+  const attachmentBytes = files.reduce((sum, file) => sum + (file?.content?.length || 0), 0);
+  if (attachmentBytes > maxAttachmentBytes()) throw attachmentLimitError(attachmentBytes);
 
   // Extractor campaigns only send to emails that passed SMTP verification, even
   // if an older client or stale list handed over an unverified address.
@@ -564,7 +625,6 @@ export async function createBulkEmailCampaign({ subject, text, html, source, rec
   );
 
   const campaignId = inserted[0].id;
-  const files = Array.isArray(attachments) ? attachments : [];
   const attachmentMeta = [];
   for (let i = 0; i < files.length; i += 1) {
     const file = files[i];
@@ -725,48 +785,80 @@ export async function runBulkEmailCampaign(id, { unsubscribeBaseUrl } = {}) {
         [id, primarySender.id, primarySender.email],
       );
     }
-    const inline = campaign.html
-      ? await buildInlineImageAttachments(campaign.html)
-      : { html: campaign.html, attachments: [] };
-    let htmlTemplate = inline.html;
-    const attachments = [...(inline.attachments || [])];
+    // Default send mode is the plain-text one-to-one shape that reached Inbox
+    // in the sender test: no HTML design, inline images, tracking pixel or
+    // unsubscribe footer/headers. Small regular attachments (PDFs, images)
+    // still go out as normal file attachments under the size guard below.
+    // HTML mode only runs when explicitly enabled with BULK_EMAIL_PLAIN_ONLY=false.
+    const plainTextOnly = campaignPlainTextOnly();
+    let htmlTemplate = null;
+    const attachments = [];
+    if (!plainTextOnly) {
+      const inline = campaign.html
+        ? await buildInlineImageAttachments(campaign.html)
+        : { html: campaign.html, attachments: [] };
+      htmlTemplate = inline.html;
+      attachments.push(...(inline.attachments || []));
 
-    // Campaign attachments (one row per file). Images are embedded inline at the
-    // top of the body (one <img> each); everything else is a plain file attachment.
-    const { rows: attachmentRows } = await db._pool.query(
-      `SELECT filename, content_type, data
-         FROM bulk_email_attachments
-        WHERE owner_type = 'campaign' AND owner_id = $1::bigint
-        ORDER BY sort_order ASC, id ASC`,
-      [id],
-    );
-    for (const row of attachmentRows) {
-      const attachment = {
-        filename: row.filename || 'attachment',
-        contentType: row.content_type || 'application/octet-stream',
-        content: row.data,
-      };
-      if (htmlTemplate && String(attachment.contentType).startsWith('image/')) {
-        const cid = `campaignattachment.${crypto.randomBytes(6).toString('hex')}@ucs-crm`;
-        htmlTemplate = `${htmlTemplate}<div style="text-align:center;margin:16px 0 0;"><img src="cid:${cid}" alt="${String(attachment.filename).replace(/"/g, '')}" style="max-width:100%;height:auto;border:0;" /></div>`;
+      // Campaign attachments (one row per file). Images are embedded inline at the
+      // top of the body (one <img> each); everything else is a plain file attachment.
+      const { rows: attachmentRows } = await db._pool.query(
+        `SELECT filename, content_type, data
+           FROM bulk_email_attachments
+          WHERE owner_type = 'campaign' AND owner_id = $1::bigint
+          ORDER BY sort_order ASC, id ASC`,
+        [id],
+      );
+      for (const row of attachmentRows) {
+        const attachment = {
+          filename: row.filename || 'attachment',
+          contentType: row.content_type || 'application/octet-stream',
+          content: row.data,
+        };
+        if (htmlTemplate && String(attachment.contentType).startsWith('image/')) {
+          const cid = `campaignattachment.${crypto.randomBytes(6).toString('hex')}@ucs-crm`;
+          htmlTemplate = `${htmlTemplate}<div style="text-align:center;margin:16px 0 0;"><img src="cid:${cid}" alt="${String(attachment.filename).replace(/"/g, '')}" style="max-width:100%;height:auto;border:0;" /></div>`;
+          attachments.push({
+            filename: attachment.filename,
+            content: attachment.content,
+            contentType: attachment.contentType,
+            cid,
+            contentDisposition: 'inline',
+          });
+        } else {
+          attachments.push({
+            filename: attachment.filename,
+            content: attachment.content,
+            contentType: attachment.contentType,
+          });
+        }
+      }
+    } else {
+      // Plain mode: keep campaign files as normal attachments (no inline CIDs
+      // and no HTML wrapper) so documents still reach the recipient.
+      const { rows: attachmentRows } = await db._pool.query(
+        `SELECT filename, content_type, data
+           FROM bulk_email_attachments
+          WHERE owner_type = 'campaign' AND owner_id = $1::bigint
+          ORDER BY sort_order ASC, id ASC`,
+        [id],
+      );
+      for (const row of attachmentRows) {
+        if (!row?.data) continue;
         attachments.push({
-          filename: attachment.filename,
-          content: attachment.content,
-          contentType: attachment.contentType,
-          cid,
-          contentDisposition: 'inline',
-        });
-      } else {
-        attachments.push({
-          filename: attachment.filename,
-          content: attachment.content,
-          contentType: attachment.contentType,
+          filename: row.filename || 'attachment',
+          content: row.data,
+          contentType: row.content_type || 'application/octet-stream',
         });
       }
     }
+    const attachmentBytes = attachments.reduce((sum, file) => sum + (file?.content?.length || 0), 0);
+    if (attachmentBytes > maxAttachmentBytes()) throw attachmentLimitError(attachmentBytes);
 
     const batchSize = campaignBatchSize();
     const delayMs = campaignBatchDelayMs();
+    const publicBase = normalizePublicBaseUrl(unsubscribeBaseUrl);
+    const plainBody = plainTextOnly ? stripLeadingDesignPlaceholders(campaign.body) : campaign.body;
 
     // Assign pending recipients to their sender slot. Recipients beyond the
     // selected senders' total 180-per-sender capacity stay unsent (no sender).
@@ -818,35 +910,64 @@ export async function runBulkEmailCampaign(id, { unsubscribeBaseUrl } = {}) {
           const recipient = recipients[recipientIndex];
           const check = await validateCampaignRecipient(recipient.email);
           if (!check.valid) throw new Error(check.message);
+          const personalizedText = personalize(plainBody, recipient);
+          const personalizedSubject = personalize(campaign.subject, recipient);
+
+          // Plain mode sends the exact one-to-one message shape that landed in
+          // Inbox: only text plus from/replyTo/messageId, with any campaign
+          // documents attached as normal files. No html part means no
+          // tracking pixel and no unsubscribe footer/headers.
+          if (plainTextOnly) {
+            await transporter.sendMail({
+              from: fromHeader,
+              to: recipient.email,
+              replyTo: sender.email,
+              messageId: buildOutboundMessageId(sender.email),
+              subject: personalizedSubject,
+              text: personalizedText,
+              attachments,
+            });
+            return;
+          }
+
+          // HTML mode (BULK_EMAIL_PLAIN_ONLY=false).
           // Manual sends (source === 'manual') are one-off messages, not
           // marketing campaigns, so they must not carry the unsubscribe footer
           // or List-Unsubscribe headers.
           const includeUnsubscribe = String(campaign.source || '').toLowerCase() !== 'manual';
-          const unsubscribeUrl = includeUnsubscribe
-            ? buildUnsubscribeUrl(unsubscribeBaseUrl, recipient.email)
+          const oneClickUnsubscribeUrl = includeUnsubscribe && publicBase
+            ? buildUnsubscribeUrl(publicBase, recipient.email)
             : '';
-          const personalizedText = personalize(campaign.body, recipient);
+          const unsubscribeLink = includeUnsubscribe
+            ? (oneClickUnsubscribeUrl || buildMailtoUnsubscribeUrl(sender.email))
+            : '';
           const personalizedHtml = htmlTemplate
             ? personalize(htmlTemplate, recipient, { html: true })
             : textToHtml(personalizedText);
 
-          const htmlWithUnsubscribe = includeUnsubscribe
-            ? appendUnsubscribeHtml(personalizedHtml, unsubscribeUrl)
+          const htmlWithUnsubscribe = includeUnsubscribe && unsubscribeLink
+            ? appendUnsubscribeHtml(personalizedHtml, unsubscribeLink)
             : personalizedHtml;
-          const trackingPixel = buildEmailOpenPixel(unsubscribeBaseUrl, id, recipient.email);
-          const unsubscribeHeaders = includeUnsubscribe
-            ? {
-              'List-Unsubscribe': `<${unsubscribeUrl}>`,
-              'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
-            }
+          // No public origin -> omit the open pixel instead of emitting a
+          // localhost/LAN URL that spam filters flag.
+          const trackingPixel = publicBase ? buildEmailOpenPixel(publicBase, id, recipient.email) : '';
+          const unsubscribeHeaders = includeUnsubscribe && unsubscribeLink
+            ? (oneClickUnsubscribeUrl
+              ? {
+                'List-Unsubscribe': `<${oneClickUnsubscribeUrl}>`,
+                'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+              }
+              : { 'List-Unsubscribe': `<${unsubscribeLink}>` })
             : undefined;
 
           await transporter.sendMail({
             from: fromHeader,
             to: recipient.email,
-            subject: personalize(campaign.subject, recipient),
-            text: includeUnsubscribe
-              ? appendUnsubscribeText(personalizedText, unsubscribeUrl)
+            replyTo: sender.email,
+            messageId: buildOutboundMessageId(sender.email),
+            subject: personalizedSubject,
+            text: includeUnsubscribe && unsubscribeLink
+              ? appendUnsubscribeText(personalizedText, unsubscribeLink)
               : personalizedText,
             html: `${htmlWithUnsubscribe}${trackingPixel}`,
             headers: unsubscribeHeaders,
