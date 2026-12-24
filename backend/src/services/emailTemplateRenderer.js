@@ -506,7 +506,8 @@ export function designToText(design) {
     switch (String(block.type || '')) {
       case 'logo':
       case 'header':
-        if (block.alt) lines.push(String(block.alt));
+        // Decorative image alt text ("Logo", "Header image") is not readable
+        // body copy and looks broken/spammy in the plain-text part.
         break;
       case 'heading':
       case 'text':
