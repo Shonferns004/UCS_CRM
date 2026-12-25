@@ -332,6 +332,9 @@
   font-family: inherit;
 }
 .sacc-field input:focus, .sacc-field select:focus, .sacc-field textarea:focus { outline: 2px solid var(--sac-variant); border-color: var(--sac-primary); }
+.sacc-project-add { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
+.sacc-project-add input { flex: 1 1 120px; min-width: 0; }
+.sacc-project-add .sacc-btn { flex: 0 0 auto; }
 .sacc-check { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; font-weight: 600; color: var(--sac-ink-soft); padding-top: 18px; }
 .sacc-check input { accent-color: var(--sac-primary); width: 15px; height: 15px; }
 .sacc-form-actions { display: flex; justify-content: flex-end; gap: 8px; }

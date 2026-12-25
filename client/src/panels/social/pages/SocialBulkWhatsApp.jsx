@@ -106,6 +106,7 @@ export default function SocialBulkWhatsApp() {
 
   const [templates, setTemplates] = useState([])
   const [selectedTemplate, setSelectedTemplate] = useState('')
+  const [templateError, setTemplateError] = useState('')
   const [templateLang, setTemplateLang] = useState('en')
   const [variables, setVariables] = useState('')
   const [urlButtonValues, setUrlButtonValues] = useState({})
@@ -338,31 +339,40 @@ export default function SocialBulkWhatsApp() {
   }, [selectedAccountId])
 
   useEffect(() => {
+    setTemplates([])
+    setSelectedTemplate('')
+    selectedTemplateRef.current = ''
+    setTemplateError('')
+  }, [selectedAccountId])
+
+  useEffect(() => {
     if (!selectedAccountId) return undefined
     let cancelled = false
     const acc = accounts.find((a) => String(a.id) === String(selectedAccountId))
+    setTemplateError('')
     apiGet(`/whatsapp/templates?accountId=${selectedAccountId}`).then((data) => {
       if (cancelled) return
       const list = Array.isArray(data) ? data : []
       setTemplates(list)
+      setTemplateError('')
       const current = selectedTemplateRef.current
       const keepCurrent = current && list.some((t) => t.name === current)
       if (!keepCurrent) {
         const preferred = (acc?.template_name && list.find((t) => t.name === acc.template_name))
           || list[0]
           || null
-        const nextName = preferred?.name || acc?.template_name || ''
+        const nextName = preferred?.name || ''
         if (nextName !== current) setSelectedTemplate(nextName)
         const nextLang = preferred?.language || acc?.template_language
         if (nextLang) setTemplateLang(nextLang)
       } else if (acc?.template_language && !templateLang) {
         setTemplateLang(acc.template_language)
       }
-    }).catch(() => {
+    }).catch((err) => {
       if (cancelled) return
       setTemplates([])
-      if (acc?.template_name && !selectedTemplateRef.current) setSelectedTemplate(acc.template_name)
-      if (acc?.template_language && !templateLang) setTemplateLang(acc.template_language)
+      setSelectedTemplate('')
+      setTemplateError(err?.message || 'Could not load templates from Meta for this WhatsApp account.')
     })
     return () => { cancelled = true }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -370,7 +380,11 @@ export default function SocialBulkWhatsApp() {
 
   useEffect(() => {
     const tpl = templates.find((t) => t.name === selectedTemplate)
-    if (!tpl) return
+    if (!tpl) {
+      setVariables('')
+      setUrlButtonValues({})
+      return
+    }
     const body = (tpl.components || []).find((c) => String(c.type || '').toUpperCase() === 'BODY')?.text || ''
     const count = (body.match(/\{\{\d+\}\}/g) || []).length
     if (count === 0) setVariables('')
@@ -563,6 +577,12 @@ export default function SocialBulkWhatsApp() {
       toast('error', 'No valid recipients')
       return
     }
+    if (!selectedTemplate || !templates.some((t) => t.name === selectedTemplate)) {
+      toast('error', templateError
+        ? `Templates could not be loaded for this WhatsApp account. Fix Meta access first. (${templateError})`
+        : 'Select an approved template before sending.')
+      return
+    }
     setConfirmBulk({ visible: true, donorCount: validRecipients.length })
   }
 
@@ -570,6 +590,12 @@ export default function SocialBulkWhatsApp() {
     setConfirmBulk({ visible: false, donorCount: 0 })
     const paramsArr = variables.split(',').map((v) => v.trim()).filter(Boolean)
     const selectedTpl = templates.find((t) => t.name === selectedTemplate)
+    if (!selectedTpl) {
+      toast('error', templateError
+        ? `Templates could not be loaded for this WhatsApp account. Fix Meta access first. (${templateError})`
+        : 'Select an approved template before sending.')
+      return
+    }
     const headerComp = (selectedTpl?.components || []).find((c) => String(c.type || '').toUpperCase() === 'HEADER')
     const headerImageUrl = (headerComp?.format === 'IMAGE' || headerComp?.format === 'DOCUMENT') ? (headerComp?.example?.header_handle?.[0] || '') : ''
     const headerFormat = headerComp?.format || 'IMAGE'
@@ -985,9 +1011,14 @@ export default function SocialBulkWhatsApp() {
                 if (tpl?.language) setTemplateLang(tpl.language)
               }}
             >
-              {templates.length === 0 && <option value={selectedTemplate}>{selectedTemplate || 'No templates loaded'}</option>}
+              {templates.length === 0 && <option value="">{selectedAccountId ? 'No templates loaded' : 'Select a WhatsApp account'}</option>}
               {templates.map((t) => <option key={`${t.name}-${t.language || 'en'}`} value={t.name}>{t.name}</option>)}
             </select>
+            {templateError && (
+              <div className="bulk-inline-error" role="alert" style={{ marginTop: 6 }}>
+                Templates could not be loaded from Meta: {templateError}
+              </div>
+            )}
           </div>
           <div className="bulk-wa-field-grid">
             <label className="bulk-field">
@@ -1025,7 +1056,7 @@ export default function SocialBulkWhatsApp() {
             <div className="bulk-label-row">
               <span>TEMPLATE PREVIEW</span>
               <div className="bulk-preview-head-actions">
-                <span className="bulk-tag">Approved · {templateLang || 'en'}</span>
+                {selectedTpl && <span className="bulk-tag">Approved · {templateLang || 'en'}</span>}
                 {selectedTpl && (
                   <button type="button" className="bulk-btn-soft bulk-preview-open-btn" onClick={() => setPreviewModalOpen(true)}>
                     Full preview
@@ -1057,7 +1088,11 @@ export default function SocialBulkWhatsApp() {
                   </button>
                 </div>
               ) : (
-                <div className="bulk-preview-empty">Choose a template to preview the message.</div>
+                <div className="bulk-preview-empty">
+                  {templateError
+                    ? 'Templates could not be loaded for this WhatsApp account. Fix Meta WABA access and retry.'
+                    : 'Choose a template to preview the message.'}
+                </div>
               )}
             </div>
           </div>
@@ -1071,7 +1106,7 @@ export default function SocialBulkWhatsApp() {
 
           <div className="bulk-email-actions">
             <button type="button" className="bulk-btn-soft" onClick={() => toast('success', 'Draft saved')}>Save draft</button>
-            <button type="button" className="bulk-btn-primary" onClick={handleSendAll} disabled={!validRecipients.length || bulkState.active || Boolean(activeCampaignId)}>
+            <button type="button" className="bulk-btn-primary" onClick={handleSendAll} disabled={!validRecipients.length || !selectedTpl || bulkState.active || Boolean(activeCampaignId)}>
               {bulkState.active ? 'Sending...' : activeCampaignId ? 'Campaign in progress' : `Send to ${validRecipients.length}`}
             </button>
           </div>
