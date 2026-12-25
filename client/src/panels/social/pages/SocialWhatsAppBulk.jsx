@@ -1130,7 +1130,13 @@ export default function SocialWhatsAppBulk({ view = 'chat', onViewChange } = {})
     loadAccountTemplates()
   }, [view, templateView, templateAccountId, loadApprovedTemplates, loadAccountTemplates])
 
-  useEffect(() => { prevTemplateStatusesRef.current = new Map(); setAccountTemplates([]) }, [templateAccountId])
+  useEffect(() => {
+    prevTemplateStatusesRef.current = new Map()
+    setAccountTemplates([])
+    setSelectedTemplate(null)
+    setTemplateParams([])
+    setTemplateButtonValues({})
+  }, [templateAccountId])
 
   // Poll Meta approval status while the Templates tab is open, so a PENDING
   // template becomes sendable automatically once Meta approves it.
