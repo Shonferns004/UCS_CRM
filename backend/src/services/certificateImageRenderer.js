@@ -13,55 +13,67 @@ const FONT_ASSETS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '
 const ASSETS_DIR = FONT_ASSETS;
 
 const FONTS = [
-  { name: 'Arial', file: 'arial.ttf' },
-  { name: 'Arial Bold', file: 'arialbd.ttf' },
-  { name: 'Calibri', file: 'calibri.ttf' },
-  { name: 'Calibri Bold', file: 'calibrib.ttf' },
-  { name: 'Cambria', file: 'cambria.ttc' },
-  { name: 'Cambria Bold', file: 'cambriab.ttf' },
-  { name: 'Georgia', file: 'georgia.ttf' },
-  { name: 'Georgia Bold', file: 'georgiab.ttf' },
-  { name: 'Times New Roman', file: 'times.ttf' },
-  { name: 'Times New Roman Bold', file: 'timesbd.ttf' },
-  { name: 'Verdana', file: 'verdana.ttf' },
-  { name: 'Verdana Bold', file: 'verdanab.ttf' },
-  { name: 'Tahoma', file: 'tahoma.ttf' },
-  { name: 'Tahoma Bold', file: 'tahomabd.ttf' },
-  { name: 'Courier New', file: 'cour.ttf' },
-  { name: 'Courier New Bold', file: 'courbd.ttf' },
-  { name: 'Impact', file: 'impact.ttf' },
-  { name: 'Comic Sans MS', file: 'comic.ttf' },
-  { name: 'Segoe UI', file: 'segoeui.ttf' },
-  { name: 'Segoe UI Bold', file: 'segoeuib.ttf' },
-  { name: 'Bookman Old Style', file: 'BOOKOS.TTF' },
-  { name: 'Bookman Old Style Bold', file: 'BOOKOSB.TTF' },
-  { name: 'Poppins', file: 'Poppins-Regular.ttf', dir: ASSETS_DIR },
-  { name: 'Poppins Bold', file: 'Poppins-Bold.ttf', dir: ASSETS_DIR },
-  { name: 'Montserrat', file: 'Montserrat-Regular-inst.ttf', dir: ASSETS_DIR },
-  { name: 'Montserrat Bold', file: 'Montserrat-Bold-inst.ttf', dir: ASSETS_DIR },
-  { name: 'Open Sans', file: 'OpenSans-Regular-inst.ttf', dir: ASSETS_DIR },
-  { name: 'Open Sans Bold', file: 'OpenSans-Bold-inst.ttf', dir: ASSETS_DIR },
-  { name: 'Playfair Display', file: 'PlayfairDisplay-Regular-inst.ttf', dir: ASSETS_DIR },
-  { name: 'Playfair Display Bold', file: 'PlayfairDisplay-Bold-inst.ttf', dir: ASSETS_DIR },
-  { name: 'Cinzel', file: 'Cinzel-Regular-inst.ttf', dir: ASSETS_DIR },
-  { name: 'Cinzel Bold', file: 'Cinzel-Bold-inst.ttf', dir: ASSETS_DIR },
-  { name: 'Inter', file: 'Inter-Regular-inst.ttf', dir: ASSETS_DIR },
-  { name: 'Inter Bold', file: 'Inter-Bold-inst.ttf', dir: ASSETS_DIR },
-  { name: 'Lato', file: 'Lato-Regular.ttf', dir: ASSETS_DIR },
-  { name: 'Lato Bold', file: 'Lato-Bold.ttf', dir: ASSETS_DIR },
-  { name: 'Glacial Indifference', file: 'GlacialIndifference-Regular.ttf', dir: ASSETS_DIR },
-  { name: 'Kelvinch', file: 'Kelvinch-Roman.ttf', dir: ASSETS_DIR },
-  { name: 'Kelvinch Bold', file: 'Kelvinch-Bold.ttf', dir: ASSETS_DIR },
-  { name: 'Kelvinch Italic', file: 'Kelvinch-Italic.ttf', dir: ASSETS_DIR },
-  { name: 'Kelvinch Bold Italic', file: 'Kelvinch-BoldItalic.ttf', dir: ASSETS_DIR },
-  { name: 'Glacial Indifference Bold', file: 'GlacialIndifference-Bold.ttf', dir: ASSETS_DIR },
-  { name: 'Cormorant Garamond', file: 'CormorantGaramond-Regular-inst.ttf', dir: ASSETS_DIR },
-  { name: 'Cormorant Garamond Bold', file: 'CormorantGaramond-Bold-inst.ttf', dir: ASSETS_DIR },
-  { name: 'Podkova', file: 'Podkova-Regular-inst.ttf', dir: ASSETS_DIR },
-  { name: 'Podkova Bold', file: 'Podkova-Bold-inst.ttf', dir: ASSETS_DIR },
+  { name: 'Arial', weight: 400, style: 'normal', file: 'arial.ttf' },
+  { name: 'Arial', weight: 700, style: 'normal', file: 'arialbd.ttf' },
+  { name: 'Calibri', weight: 400, style: 'normal', file: 'calibri.ttf' },
+  { name: 'Calibri', weight: 700, style: 'normal', file: 'calibrib.ttf' },
+  { name: 'Cambria', weight: 400, style: 'normal', file: 'cambria.ttc' },
+  { name: 'Cambria', weight: 700, style: 'normal', file: 'cambriab.ttf' },
+  { name: 'Georgia', weight: 400, style: 'normal', file: 'georgia.ttf' },
+  { name: 'Georgia', weight: 700, style: 'normal', file: 'georgiab.ttf' },
+  { name: 'Times New Roman', weight: 400, style: 'normal', file: 'times.ttf' },
+  { name: 'Times New Roman', weight: 700, style: 'normal', file: 'timesbd.ttf' },
+  { name: 'Verdana', weight: 400, style: 'normal', file: 'verdana.ttf' },
+  { name: 'Verdana', weight: 700, style: 'normal', file: 'verdanab.ttf' },
+  { name: 'Tahoma', weight: 400, style: 'normal', file: 'tahoma.ttf' },
+  { name: 'Tahoma', weight: 700, style: 'normal', file: 'tahomabd.ttf' },
+  { name: 'Courier New', weight: 400, style: 'normal', file: 'cour.ttf' },
+  { name: 'Courier New', weight: 700, style: 'normal', file: 'courbd.ttf' },
+  { name: 'Impact', weight: 400, style: 'normal', file: 'impact.ttf' },
+  { name: 'Comic Sans MS', weight: 400, style: 'normal', file: 'comic.ttf' },
+  { name: 'Segoe UI', weight: 400, style: 'normal', file: 'segoeui.ttf' },
+  { name: 'Segoe UI', weight: 700, style: 'normal', file: 'segoeuib.ttf' },
+  { name: 'Bookman Old Style', weight: 400, style: 'normal', file: 'BOOKOS.TTF' },
+  { name: 'Bookman Old Style', weight: 700, style: 'normal', file: 'BOOKOSB.TTF' },
+  { name: 'Poppins', weight: 400, style: 'normal', file: 'Poppins-Regular.ttf', dir: ASSETS_DIR },
+  { name: 'Poppins', weight: 700, style: 'normal', file: 'Poppins-Bold.ttf', dir: ASSETS_DIR },
+  { name: 'Montserrat', weight: 400, style: 'normal', file: 'Montserrat-Regular-inst.ttf', dir: ASSETS_DIR },
+  { name: 'Montserrat', weight: 500, style: 'normal', file: 'Montserrat-Medium-inst.ttf', dir: ASSETS_DIR },
+  { name: 'Montserrat', weight: 700, style: 'normal', file: 'Montserrat-Bold-inst.ttf', dir: ASSETS_DIR },
+  { name: 'Open Sans', weight: 400, style: 'normal', file: 'OpenSans-Regular-inst.ttf', dir: ASSETS_DIR },
+  { name: 'Open Sans', weight: 700, style: 'normal', file: 'OpenSans-Bold-inst.ttf', dir: ASSETS_DIR },
+  { name: 'Playfair Display', weight: 400, style: 'normal', file: 'PlayfairDisplay-Regular-inst.ttf', dir: ASSETS_DIR },
+  { name: 'Playfair Display', weight: 700, style: 'normal', file: 'PlayfairDisplay-Bold-inst.ttf', dir: ASSETS_DIR },
+  { name: 'Cinzel', weight: 400, style: 'normal', file: 'Cinzel-Regular-inst.ttf', dir: ASSETS_DIR },
+  { name: 'Cinzel', weight: 700, style: 'normal', file: 'Cinzel-Bold-inst.ttf', dir: ASSETS_DIR },
+  { name: 'Inter', weight: 400, style: 'normal', file: 'Inter-Regular-inst.ttf', dir: ASSETS_DIR },
+  { name: 'Inter', weight: 700, style: 'normal', file: 'Inter-Bold-inst.ttf', dir: ASSETS_DIR },
+  { name: 'Lato', weight: 400, style: 'normal', file: 'Lato-Regular.ttf', dir: ASSETS_DIR },
+  { name: 'Lato', weight: 700, style: 'normal', file: 'Lato-Bold.ttf', dir: ASSETS_DIR },
+  { name: 'Glacial Indifference', weight: 400, style: 'normal', file: 'GlacialIndifference-Regular.ttf', dir: ASSETS_DIR },
+  { name: 'Glacial Indifference', weight: 700, style: 'normal', file: 'GlacialIndifference-Bold.ttf', dir: ASSETS_DIR },
+  { name: 'Kelvinch', weight: 400, style: 'normal', file: 'Kelvinch-Roman.ttf', dir: ASSETS_DIR },
+  { name: 'Kelvinch', weight: 700, style: 'normal', file: 'Kelvinch-Bold.ttf', dir: ASSETS_DIR },
+  { name: 'Kelvinch', weight: 400, style: 'italic', file: 'Kelvinch-Italic.ttf', dir: ASSETS_DIR },
+  { name: 'Kelvinch', weight: 700, style: 'italic', file: 'Kelvinch-BoldItalic.ttf', dir: ASSETS_DIR },
+  { name: 'Cormorant Garamond', weight: 400, style: 'normal', file: 'CormorantGaramond-Regular-inst.ttf', dir: ASSETS_DIR },
+  { name: 'Cormorant Garamond', weight: 500, style: 'normal', file: 'CormorantGaramond-Medium-inst.ttf', dir: ASSETS_DIR },
+  { name: 'Cormorant Garamond', weight: 700, style: 'normal', file: 'CormorantGaramond-Bold-inst.ttf', dir: ASSETS_DIR },
+  { name: 'Cormorant Garamond', weight: 400, style: 'italic', file: 'CormorantGaramond-Italic-inst.ttf', dir: ASSETS_DIR },
+  { name: 'Cormorant Garamond', weight: 700, style: 'italic', file: 'CormorantGaramond-BoldItalic-inst.ttf', dir: ASSETS_DIR },
+  { name: 'Podkova', weight: 400, style: 'normal', file: 'Podkova-Regular-inst.ttf', dir: ASSETS_DIR },
+  { name: 'Podkova', weight: 700, style: 'normal', file: 'Podkova-Bold-inst.ttf', dir: ASSETS_DIR },
+  { name: 'Great Vibes', weight: 400, style: 'normal', file: 'GreatVibes-Regular.ttf', dir: ASSETS_DIR },
+  { name: 'Pinyon Script', weight: 400, style: 'normal', file: 'PinyonScript-Regular.ttf', dir: ASSETS_DIR },
+  { name: 'Alex Brush', weight: 400, style: 'normal', file: 'AlexBrush-Regular.ttf', dir: ASSETS_DIR },
+  { name: 'Allura', weight: 400, style: 'normal', file: 'Allura-Regular.ttf', dir: ASSETS_DIR },
 ];
 
-export const FONT_FAMILIES = [...new Set(FONTS.map((f) => f.name.replace(/ Bold$/, '')))];
+export const FONT_FAMILIES = [...new Set(FONTS.map((f) => f.name))];
+
+// Commercial calligraphy face — resvg has no Bickham Script Pro file, so draw
+// it with the closest bundled script face instead of falling back to Inter.
+const FAMILY_ALIASES = { 'Bickham Script Pro': 'Great Vibes' };
 
 const FONT_DIRS = ['C:\\Windows\\Fonts', '/usr/share/fonts', '/usr/local/share/fonts', '/Library/Fonts', '/System/Library/Fonts'];
 
@@ -73,25 +85,66 @@ const FALLBACK_FAMILY = 'Inter'; // bundled in FONT_ASSETS
 
 const fontCache = new Map();
 
-function fontPathFor(family, bold) {
-  const base = String(family || 'Arial').trim() || 'Arial';
-  const wanted = bold ? FONTS.find((f) => f.name === `${base} Bold`) : FONTS.find((f) => f.name === base);
-  const reg = FONTS.find((f) => f.name === base);
-  const pick = wanted || reg;
-  if (!pick) return null;
-  for (const dir of (pick.dir ? [pick.dir, ...FONT_DIRS] : FONT_DIRS)) {
-    const p = `${dir}/${pick.file}`;
-    if (existsSync(p)) return p;
+// Family names saved by older templates sometimes carry the style as a suffix
+// ("Kelvinch Italic", "Arial Bold"). Split that back into family + weight/style
+// so the right face file is measured and drawn.
+function parseFamily(raw) {
+  let s = String(raw || 'Arial').trim() || 'Arial';
+  let italic = false;
+  let bold = false;
+  s = s.replace(/\bBold\b/gi, () => { bold = true; return '' });
+  s = s.replace(/\bItalic\b/gi, () => { italic = true; return '' });
+  s = s.replace(/\b(Regular|Medium)\b/gi, '').replace(/\s+/g, ' ').trim() || 'Arial';
+  s = FAMILY_ALIASES[s] || s;
+  return { family: s, italic, bold };
+}
+
+function bucketWeight(weight, bold) {
+  const n = Number(weight) || 400;
+  if (bold || n >= 600) return 700;
+  if (n >= 500) return 500;
+  return 400;
+}
+
+function isItalicStyle(style, parsed) {
+  return String(style?.fontStyle || '').toLowerCase() === 'italic' || !!parsed?.italic;
+}
+
+function fontPathFor(family, weight, italic) {
+  const parsed = parseFamily(family);
+  const base = parsed.family;
+  const wantItalic = !!italic || parsed.italic;
+  const w = bucketWeight(parsed.bold ? 700 : weight, parsed.bold);
+  const candidates = [];
+  const push = (wt, it) => {
+    if (!candidates.some((c) => c.wt === wt && c.it === it)) candidates.push({ wt, it });
+  };
+  push(w, wantItalic);
+  if (w === 700) push(500, wantItalic);
+  push(400, wantItalic);
+  if (wantItalic) {
+    push(w, false);
+    if (w === 700) push(500, false);
+    push(400, false);
+  }
+  for (const c of candidates) {
+    const pick = FONTS.find((f) => f.name === base && f.weight === c.wt && f.style === (c.it ? 'italic' : 'normal'));
+    if (!pick) continue;
+    for (const dir of (pick.dir ? [pick.dir, ...FONT_DIRS] : FONT_DIRS)) {
+      const p = `${dir}/${pick.file}`;
+      if (existsSync(p)) return p;
+    }
   }
   return null;
 }
 
-function getFont(family, bold) {
-  const key = `${family || 'Arial'}|${bold ? 1 : 0}`;
+function getFont(family, weight, italic) {
+  const key = `${family || 'Arial'}|${weight || 400}|${italic ? 1 : 0}`;
   if (fontCache.has(key)) return fontCache.get(key);
+  const parsed = parseFamily(family);
   let font = null;
-  for (const candidate of [family, FALLBACK_FAMILY, 'Arial']) {
-    const p = fontPathFor(candidate, bold);
+  for (const candidate of [family, parsed.family, FALLBACK_FAMILY, 'Arial']) {
+    const p = fontPathFor(candidate, weight, italic);
     if (!p) continue;
     try { font = openSync(p); break; } catch { /* try the next candidate */ }
   }
@@ -103,8 +156,8 @@ function getFont(family, bold) {
 // resvg's own fallback picks the first loaded font, which may be an all-caps
 // display face. Resolve to a family whose file exists on this machine.
 function resolveSvgFamily(family) {
-  const base = String(family || 'Arial').trim() || 'Arial';
-  if (fontPathFor(base, false)) return base;
+  const { family: base } = parseFamily(family);
+  if (fontPathFor(base, 400, false) || fontPathFor(base, 700, false) || fontPathFor(base, 400, true)) return base;
   return FALLBACK_FAMILY;
 }
 
@@ -119,11 +172,6 @@ function measure(font, text, size, letterSpacing = 0) {
     // Degrade to a conservative average-width estimate so rendering still works.
     return text.length * size * 0.55 + Math.max(0, text.length - 1) * letterSpacing;
   }
-}
-
-function isBoldWeight(w) {
-  const n = parseInt(String(w || '400'), 10);
-  return n >= 600 || String(w).toLowerCase().includes('bold');
 }
 
 function wrapText(font, text, size, maxWidth, letterSpacing) {
@@ -188,13 +236,13 @@ function svgForField(style, value, font) {
   const h = Math.max(10, Number(style.height) || 40);
   const align = ['left', 'center', 'right', 'justify'].includes(style.textAlign) ? style.textAlign : 'center';
   const svgFamilyRaw = String(style.fontFamily || 'Arial');
-  const svgFontFamily = resolveSvgFamily(svgFamilyRaw.replace(/\s*(Bold\s*)?Italic$/i, '').trim() || 'Arial');
-  const svgItalic = String(style.fontStyle || '').toLowerCase() === 'italic' || /italic/i.test(svgFamilyRaw);
+  const parsedFamily = parseFamily(svgFamilyRaw);
+  const svgFontFamily = resolveSvgFamily(svgFamilyRaw);
+  const svgItalic = isItalicStyle(style, parsedFamily);
+  const svgWeight = bucketWeight(style.fontWeight, parsedFamily.bold);
   const valign = ['top', 'middle', 'bottom'].includes(style.verticalAlign) ? style.verticalAlign : 'middle';
   const color = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(String(style.color || '')) ? style.color : '#111111';
   const { size, lines, lineHeight, letterSpacing } = layoutField(font, value, style);
-  const bold = isBoldWeight(style.fontWeight);
-  const italic = String(style.fontStyle || '').toLowerCase() === 'italic';
   const lineH = size * lineHeight;
   const totalH = lines.length * lineH;
   const startY = valign === 'top' ? y : valign === 'bottom' ? y + h - totalH : y + (h - totalH) / 2;
@@ -215,14 +263,14 @@ function svgForField(style, value, font) {
         let cx = x + 4;
         let out = '';
         words.forEach((wl, wi) => {
-          out += `<text x="${cx}" y="${ly}" font-family="${escapeXml(svgFontFamily)}" font-size="${size}" font-weight="${bold ? 700 : 400}" font-style="${svgItalic ? 'italic' : 'normal'}" fill="${escapeXml(color)}" text-anchor="start" letter-spacing="${letterSpacing}">${escapeXml(wl)}</text>`;
+          out += `<text x="${cx}" y="${ly}" font-family="${escapeXml(svgFontFamily)}" font-size="${size}" font-weight="${svgWeight}" font-style="${svgItalic ? 'italic' : 'normal'}" fill="${escapeXml(color)}" text-anchor="start" letter-spacing="${letterSpacing}">${escapeXml(wl)}</text>`;
           cx += wordWidths[wi] + gap + letterSpacing;
         });
         return out;
       }
-      return `<text x="${x + 4}" y="${ly}" font-family="${escapeXml(svgFontFamily)}" font-size="${size}" font-weight="${bold ? 700 : 400}" font-style="${svgItalic ? 'italic' : 'normal'}" fill="${escapeXml(color)}" text-anchor="start" letter-spacing="${letterSpacing}">${escapeXml(line)}</text>`;
+      return `<text x="${x + 4}" y="${ly}" font-family="${escapeXml(svgFontFamily)}" font-size="${size}" font-weight="${svgWeight}" font-style="${svgItalic ? 'italic' : 'normal'}" fill="${escapeXml(color)}" text-anchor="start" letter-spacing="${letterSpacing}">${escapeXml(line)}</text>`;
     }
-    return `<text x="${anchorX}" y="${ly}" font-family="${escapeXml(svgFontFamily)}" font-size="${size}" font-weight="${bold ? 700 : 400}" font-style="${svgItalic ? 'italic' : 'normal'}" fill="${escapeXml(color)}" text-anchor="${anchor}" letter-spacing="${letterSpacing}">${escapeXml(line)}</text>`;
+    return `<text x="${anchorX}" y="${ly}" font-family="${escapeXml(svgFontFamily)}" font-size="${size}" font-weight="${svgWeight}" font-style="${svgItalic ? 'italic' : 'normal'}" fill="${escapeXml(color)}" text-anchor="${anchor}" letter-spacing="${letterSpacing}">${escapeXml(line)}</text>`;
   }).join('');
   return tspans;
 }
@@ -243,7 +291,8 @@ export async function renderImageCertificate(imageBuffer, fields, values) {
       ? raw
       : String(f.default_value ?? '');
     if (!value) continue;
-    const font = getFont(style.fontFamily, isBoldWeight(style.fontWeight));
+    const parsed = parseFamily(style.fontFamily);
+    const font = getFont(style.fontFamily, style.fontWeight, isItalicStyle(style, parsed));
     overlays += svgForField({ ...style, x: style.x ?? f.position_x, y: style.y ?? f.position_y, width: style.width ?? f.width, height: style.height ?? f.height }, value, font);
   }
   const svg = `<svg width="${width}" height="${height}" xmlns="http://www.w3.org/2000/svg">${overlays}</svg>`;
