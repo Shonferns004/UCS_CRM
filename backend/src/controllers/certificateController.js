@@ -16,6 +16,59 @@ const VALID_STATUS = new Set(['active', 'draft', 'archived']);
 const VALID_TYPES = new Set(['text', 'number', 'date', 'time', 'datetime', 'longtext', 'select']);
 const MAX_FIELDS = 60;
 
+// Generate-screen design edits travel with the preview/generate request so the
+// rendered PNG matches the right-hand Properties panel before the user saves.
+// Only the style/content subset the panel can change is accepted, and only for
+// fields that already exist on the stored template.
+const STYLE_NUMBER_KEYS = ['x', 'y', 'width', 'height', 'fontSize', 'fontWeight', 'lineHeight', 'letterSpacing', 'minFontSize'];
+const STYLE_STRING_KEYS = { fontFamily: 80, fontStyle: 16, color: 24, textAlign: 16, verticalAlign: 16, placeholder: 300, dateFormat: 40 };
+const STYLE_BOOL_KEYS = ['autoFit', 'showBorder', 'hidden'];
+
+function sanitizeStylePatch(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const out = {};
+  for (const k of STYLE_NUMBER_KEYS) {
+    if (raw[k] === undefined || raw[k] === null || raw[k] === '') continue;
+    const n = Number(raw[k]);
+    if (Number.isFinite(n)) out[k] = n;
+  }
+  for (const [k, max] of Object.entries(STYLE_STRING_KEYS)) {
+    if (raw[k] !== undefined && raw[k] !== null) out[k] = String(raw[k]).slice(0, max);
+  }
+  for (const k of STYLE_BOOL_KEYS) {
+    if (raw[k] !== undefined) out[k] = !!raw[k];
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+function applyFieldOverrides(template, overrideFields) {
+  if (!Array.isArray(overrideFields) || !overrideFields.length) return template;
+  const byKey = new Map();
+  for (const f of overrideFields.slice(0, MAX_FIELDS)) {
+    if (!f || typeof f !== 'object') continue;
+    const key = String(f.field_key || '').trim();
+    if (!key) continue;
+    const patch = {};
+    if (f.style && typeof f.style === 'object' && !Array.isArray(f.style)) {
+      const style = sanitizeStylePatch(f.style);
+      if (style) patch.style = style;
+    }
+    if (f.default_value !== undefined) patch.default_value = String(f.default_value ?? '').slice(0, 20000);
+    if (f.options !== undefined) patch.options = String(f.options ?? '').slice(0, 5000);
+    if (f.required !== undefined) patch.required = !!f.required;
+    if (Object.keys(patch).length) byKey.set(key, patch);
+  }
+  if (!byKey.size) return template;
+  return {
+    ...template,
+    fields: (template.fields || []).map((f) => {
+      const p = byKey.get(f.field_key);
+      if (!p) return f;
+      return { ...f, ...p, style: p.style ? { ...(f.style || {}), ...p.style } : f.style };
+    }),
+  };
+}
+
 const slugify = (s) =>
   String(s || 'untitled').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'untitled';
 
@@ -612,9 +665,9 @@ export const deleteTemplate = async (req, res) => {
 
 export const previewCertificate = async (req, res) => {
   try {
-    const { template_id, field_values, certificate_number } = req.body || {};
+    const { template_id, field_values, certificate_number, fields: fieldOverrides } = req.body || {};
     if (!template_id) return res.status(400).json({ message: 'template_id is required' });
-    const template = await loadTemplateDetail(template_id);
+    const template = applyFieldOverrides(await loadTemplateDetail(template_id), fieldOverrides);
     if (!template) return res.status(404).json({ message: 'Template not found' });
 
     // Preview must never hard-block on missing required fields — render whatever
@@ -768,9 +821,9 @@ export const aiWriteField = async (req, res) => {
 
 export const generateCertificate = async (req, res) => {
   try {
-    const { template_id, field_values, certificate_number } = req.body || {};
+    const { template_id, field_values, certificate_number, fields: fieldOverrides } = req.body || {};
     if (!template_id) return res.status(400).json({ message: 'template_id is required' });
-    const template = await loadTemplateDetail(template_id);
+    const template = applyFieldOverrides(await loadTemplateDetail(template_id), fieldOverrides);
     if (!template) return res.status(404).json({ message: 'Template not found' });
 
     const me = identity(req);
@@ -784,12 +837,12 @@ export const generateCertificate = async (req, res) => {
 
 export const bulkGenerateCertificates = async (req, res) => {
   try {
-    const { template_id, rows } = req.body || {};
+    const { template_id, rows, fields: fieldOverrides } = req.body || {};
     if (!template_id) return res.status(400).json({ message: 'template_id is required' });
     if (!Array.isArray(rows) || !rows.length) return res.status(400).json({ message: 'rows must be a non-empty array' });
     if (rows.length > 200) return res.status(400).json({ message: 'Maximum 200 certificates per bulk run' });
 
-    const template = await loadTemplateDetail(template_id);
+    const template = applyFieldOverrides(await loadTemplateDetail(template_id), fieldOverrides);
     if (!template) return res.status(404).json({ message: 'Template not found' });
 
     const me = identity(req);

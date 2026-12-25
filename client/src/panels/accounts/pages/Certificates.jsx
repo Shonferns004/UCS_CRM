@@ -3,11 +3,13 @@ import mammoth from 'mammoth'
 import { useUcs } from '../../../store'
 import { certificateApi } from '../api/certificates'
 import CertificateEditorPage, { applyDateFormats } from '../components/CertificateEditorPage'
+import CertificateGeneratePanel from '../components/CertificateGeneratePanel'
 import { toast } from '../../../components/Toast'
 import {
   FileText, Presentation, Plus, Edit3, Copy, Archive, ArchiveRestore, Trash2, Download,
   Wand2, Search, X, ChevronLeft, UploadCloud, RefreshCw, Loader2, CheckCircle2, AlertTriangle,
   History, Sparkles, Info, ExternalLink, ArrowLeft, Users, MoreVertical, Wrench, Image as ImageIcon,
+  SlidersHorizontal, Maximize2,
 } from 'lucide-react'
 
 const MINT = '#5B6B4E'
@@ -20,6 +22,51 @@ const TYPE_LABEL = { docx: 'DOCX', pptx: 'PPTX' }
 const FIELD_TYPES = ['text', 'number', 'date', 'time', 'datetime', 'longtext', 'select']
 const DEFAULT_PURPOSES = [{ id: -1, name: 'Appreciation certificate' }, { id: -2, name: 'Achievement certificate' }, { id: -3, name: 'Other' }]
 const inputTypeFor = (t) => (t === 'datetime' ? 'datetime-local' : ['date', 'time', 'number'].includes(t) ? t : 'text')
+
+// Generate-screen copy of the image template's fields with complete styles, so
+// the right-hand Properties panel and the preview overlay can edit every field
+// even if an older template row is missing a geometry/style key.
+const normalizeGenFields = (tpl) => {
+  const w = Number(tpl?.canvas_width) || 3508
+  const h = Number(tpl?.canvas_height) || 2479
+  const isBsct = String(tpl?.name || '').trim().toUpperCase() === 'BSCT' || String(tpl?.ngo_name || '').trim().toUpperCase() === 'BSCT'
+  return (tpl?.fields || []).map((f, i) => {
+    const s = f.style || {}
+    const style = {
+      x: Math.round(w * 0.1),
+      y: Math.round(Math.min(h * 0.9, 60 + i * (h * 0.12))),
+      width: Math.round(w * 0.5),
+      height: Math.round(h * 0.08),
+      fontFamily: 'Arial',
+      fontSize: Math.max(12, Math.round(h * 0.05)),
+      fontWeight: 600,
+      fontStyle: 'normal',
+      color: '#111111',
+      textAlign: 'center',
+      verticalAlign: 'middle',
+      lineHeight: 1.2,
+      letterSpacing: 0,
+      autoFit: true,
+      minFontSize: 12,
+      showBorder: true,
+      ...s,
+    }
+    if (!(Number(style.width) > 0)) style.width = Math.round(w * 0.5)
+    if (!(Number(style.height) > 0)) style.height = Math.round(h * 0.08)
+    if (style.x == null || !Number.isFinite(Number(style.x))) style.x = Math.round(w * 0.1)
+    if (style.y == null || !Number.isFinite(Number(style.y))) style.y = Math.round(Math.min(h * 0.9, 60 + i * (h * 0.12)))
+    // Purpose is always a free-text field (never a fixed dropdown). Older
+    // template rows may still carry field_type 'select' + options until the
+    // backend seed runs, so normalise it here as well.
+    if (f.field_key === 'purpose') {
+      const optionList = String(f.options || '').split(/[\r\n,;]+/).map((x) => x.trim()).filter(Boolean)
+      const purposeDefault = String(f.default_value || '').trim() || optionList[0] || (isBsct ? 'CERTIFICATE OF APPRECIATION' : '')
+      style.placeholder = style.placeholder || purposeDefault
+      return { ...f, field_type: 'text', options: '', default_value: purposeDefault, style }
+    }
+    return { ...f, style }
+  })
+}
 
 const fmtDate = (d) => d ? new Date(d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : '—'
 const humanKey = (k) => String(k || '').split('.').join(' ').replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()).trim() || String(k || '')
@@ -138,8 +185,19 @@ export default function Certificates() {
   const [previewImg, setPreviewImg] = useState(null)
   const [previewNote, setPreviewNote] = useState('')
   const [previewBusy, setPreviewBusy] = useState(false)
-  const [aiPrompts, setAiPrompts] = useState({})
-  const [aiBusyKey, setAiBusyKey] = useState(null)
+
+  // Generate-screen design editor (image templates)
+  const [genFields, setGenFields] = useState([])
+  const [genSelKey, setGenSelKey] = useState(null)
+  const [genPanelTab, setGenPanelTab] = useState('field')
+  const [genPanelOpen, setGenPanelOpen] = useState(false)
+  const [genShowGrid, setGenShowGrid] = useState(false)
+  const [genShowBorders, setGenShowBorders] = useState(true)
+  const [genDesignBase, setGenDesignBase] = useState('')
+  const [genSaving, setGenSaving] = useState(false)
+  const [genDrag, setGenDrag] = useState(null)
+  const [genFullOpen, setGenFullOpen] = useState(false)
+  const genImgRef = useRef(null)
 
   // Bulk certify
   const [bulkMode, setBulkMode] = useState(false)
@@ -229,40 +287,30 @@ export default function Certificates() {
     setBulkRows([])
     setBulkPaste('')
     setBulkResult(null)
-    setAiPrompts({})
-    setAiBusyKey(null)
+    setGenFields([])
+    setGenSelKey(null)
+    setGenPanelTab('field')
+    setGenPanelOpen(false)
+    setGenShowGrid(false)
+    setGenShowBorders(true)
+    setGenDesignBase('')
+    setGenDrag(null)
+    setGenFullOpen(false)
+    const applyLoaded = (t) => {
+      const resolved = t.id ? t : tpl
+      setGenTpl(resolved)
+      const fs = normalizeGenFields(resolved)
+      setGenFields(fs)
+      setGenDesignBase(JSON.stringify(fs))
+      const initial = fs.find((f) => f.field_key === 'name') || fs[0]
+      setGenSelKey(initial?.field_key || null)
+    }
     try {
       const full = tpl.fields ? tpl : await certificateApi.getTemplate(tpl.id)
-      setGenTpl(full.id ? full : tpl)
+      applyLoaded(full)
     } catch (e) {
       toast(e.message, 'error')
-      setGenTpl(tpl)
-    }
-  }
-
-  const aiWriteFor = async (f) => {
-    if (aiBusyKey) return
-    const key = f.field_key
-    setAiBusyKey(key)
-    try {
-      const resp = await certificateApi.aiWrite({
-        field_type: f.field_type,
-        label: f.display_name || key,
-        current: values[key] || f.default_value || '',
-        prompt: aiPrompts[key] || '',
-        template_name: genTpl?.name || '',
-        ngo_name: ngos.find((n) => String(n.id) === String(genTpl?.ngo_id))?.name || '',
-        sibling_labels: (genTpl.fields || []).filter((x) => x.field_key !== key).map((x) => x.display_name || x.field_key),
-      })
-      setValues((v) => ({ ...v, [key]: resp.text }))
-      toast('AI draft added to this field.', 'success')
-    } catch (e) {
-      const msg = e.routeMissing
-        ? 'The AI endpoint is not deployed on the backend server yet. Redeploy the backend to use AI Write.'
-        : (e.message || 'AI writing failed. Try again.')
-      toast(msg, 'error')
-    } finally {
-      setAiBusyKey(null)
+      applyLoaded(tpl)
     }
   }
 
@@ -393,16 +441,16 @@ export default function Certificates() {
   /* ------------------------------- generation ------------------------------- */
 
   const bulkDateKey = useMemo(() => {
-    const fields = genTpl?.fields || []
+    const fields = genFields.length ? genFields : (genTpl?.fields || [])
     return fields.find((f) => /date/i.test(f.field_key) || /date/i.test(f.display_name || ''))?.field_key || ''
-  }, [genTpl])
+  }, [genFields, genTpl])
 
   const bulkEventKey = useMemo(() => {
-    const fields = genTpl?.fields || []
+    const fields = genFields.length ? genFields : (genTpl?.fields || [])
     return fields.find((f) => /event|occasion|purpose|reason/i.test(f.field_key) || /event|occasion|purpose|reason/i.test(f.display_name || ''))?.field_key || ''
-  }, [genTpl])
+  }, [genFields, genTpl])
 
-  const requiredFields = useMemo(() => (genTpl?.fields || []).filter((f) => f.required), [genTpl])
+  const requiredFields = useMemo(() => (genFields.length ? genFields : (genTpl?.fields || [])).filter((f) => f.required), [genFields, genTpl])
 
   // Effective field values used for the live preview: single-mode form values,
   // or the active bulk row merged with the shared Date/Event.
@@ -432,11 +480,22 @@ export default function Certificates() {
     () => Object.values(previewValues).some((v) => String(v || '').trim() !== ''),
     [previewValues])
 
+  const genIsImage = genTpl?.file_format === 'image'
+  const genCanvasW = Number(genTpl?.canvas_width) || 3508
+  const genCanvasH = Number(genTpl?.canvas_height) || 2479
+  const genDirty = !!genTpl && JSON.stringify(genFields) !== genDesignBase
+
   const runPreview = useCallback(async () => {
     if (!genTpl) return
     setPreviewBusy(true)
     try {
-      const resp = await certificateApi.preview({ template_id: genTpl.id, field_values: applyDateFormats(genTpl, previewValues), certificate_number: certNumber || undefined })
+      const effTpl = { ...genTpl, fields: genFields.length ? genFields : (genTpl.fields || []) }
+      const resp = await certificateApi.preview({
+        template_id: genTpl.id,
+        field_values: applyDateFormats(effTpl, previewValues),
+        certificate_number: certNumber || undefined,
+        ...(genIsImage && effTpl.fields.length ? { fields: effTpl.fields } : {}),
+      })
       if (!resp.ok) {
         let msg = 'Preview failed'
         try { const j = await resp.json(); msg = j.message || msg } catch { /* keep default */ }
@@ -464,7 +523,7 @@ export default function Certificates() {
     } finally {
       setPreviewBusy(false)
     }
-  }, [genTpl, previewValues, certNumber])
+  }, [genTpl, genFields, previewValues, certNumber, genIsImage])
 
   useEffect(() => {
     if (!genTpl) return
@@ -474,12 +533,130 @@ export default function Certificates() {
 
   useEffect(() => () => { if (previewImg) URL.revokeObjectURL(previewImg) }, [previewImg])
 
+  useEffect(() => {
+    if (!genFullOpen) return undefined
+    const onKey = (e) => { if (e.key === 'Escape') setGenFullOpen(false) }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [genFullOpen])
+
+  /* ------------------------- generate-screen design editor ------------------------- */
+
+  const patchGenField = useCallback((key, patch) => {
+    setGenFields((fs) => fs.map((f) => (f.field_key === key ? { ...f, ...patch } : f)))
+  }, [])
+
+  const patchGenStyle = useCallback((key, patch) => {
+    setGenFields((fs) => fs.map((f) => (f.field_key === key ? { ...f, style: { ...(f.style || {}), ...patch } } : f)))
+  }, [])
+
+  const startGenDrag = (key, e) => {
+    if (e.button != null && e.button !== 0) return
+    e.preventDefault()
+    e.stopPropagation()
+    setGenSelKey(key)
+    const f = genFields.find((x) => x.field_key === key)
+    const st = f?.style || {}
+    const rect = genImgRef.current?.getBoundingClientRect()
+    if (!rect || !rect.width || !rect.height) return
+    setGenDrag({
+      key,
+      startX: e.clientX,
+      startY: e.clientY,
+      origX: Number(st.x) || 0,
+      origY: Number(st.y) || 0,
+      scaleX: genCanvasW / rect.width,
+      scaleY: genCanvasH / rect.height,
+    })
+  }
+
+  useEffect(() => {
+    if (!genDrag) return undefined
+    const onMove = (e) => {
+      const dx = (e.clientX - genDrag.startX) * genDrag.scaleX
+      const dy = (e.clientY - genDrag.startY) * genDrag.scaleY
+      setGenFields((fs) => fs.map((f) => {
+        if (f.field_key !== genDrag.key) return f
+        const st = f.style || {}
+        const w = Number(st.width) || 100
+        const h = Number(st.height) || 40
+        const nx = Math.round(Math.max(0, Math.min(genCanvasW - w, genDrag.origX + dx)))
+        const ny = Math.round(Math.max(0, Math.min(genCanvasH - h, genDrag.origY + dy)))
+        if (nx === st.x && ny === st.y) return f
+        return { ...f, style: { ...st, x: nx, y: ny } }
+      }))
+    }
+    const onUp = () => setGenDrag(null)
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointercancel', onUp)
+    return () => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', onUp)
+    }
+  }, [genDrag, genCanvasW, genCanvasH])
+
+  const saveGenDesign = async () => {
+    if (!genTpl || !canManage || genSaving || !genDirty) return
+    setGenSaving(true)
+    try {
+      const fieldsToSave = genFields.map((f, i) => ({ ...f, sort_order: i }))
+      await certificateApi.updateTemplate(genTpl.id, {
+        name: genTpl.name,
+        description: genTpl.description,
+        status: genTpl.status,
+        fields: fieldsToSave,
+        ngo_id: genTpl.ngo_id || null,
+        purpose: genTpl.purpose || '',
+      })
+      setGenDesignBase(JSON.stringify(genFields))
+      setGenTpl((g) => (g ? { ...g, fields: fieldsToSave } : g))
+      toast('Template design saved', 'success')
+      loadTemplates()
+    } catch (e) {
+      toast(e.message, 'error')
+    } finally {
+      setGenSaving(false)
+    }
+  }
+
+  const resetGenDesign = async () => {
+    if (!genTpl?.id) return
+    try {
+      const full = await certificateApi.getTemplate(genTpl.id)
+      const fs = normalizeGenFields(full)
+      setGenTpl((g) => ({ ...(g || {}), ...full, fields: full.fields || [] }))
+      setGenFields(fs)
+      setGenDesignBase(JSON.stringify(fs))
+      setGenSelKey((k) => (fs.some((f) => f.field_key === k) ? k : (fs.find((f) => f.field_key === 'name') || fs[0])?.field_key || null))
+      toast('Design reset to the saved template', 'success')
+    } catch (e) {
+      toast(e.message, 'error')
+    }
+  }
+
+  const leaveGenerate = () => {
+    if (genDirty && !window.confirm('Discard unsaved design changes?')) return
+    setView('library')
+    setGenTpl(null)
+    setGenFields([])
+    setGenSelKey(null)
+    setGenFullOpen(false)
+  }
+
   const doGenerate = async () => {
     if (!genTpl) return
     if (missing.length) { toast(`Missing: ${missing.join(', ')}`, 'error'); return }
     setGenerating(true)
     try {
-      const res = await certificateApi.generate({ template_id: genTpl.id, field_values: applyDateFormats(genTpl, values), certificate_number: certNumber || undefined })
+      const effTpl = { ...genTpl, fields: genFields.length ? genFields : (genTpl.fields || []) }
+      const res = await certificateApi.generate({
+        template_id: genTpl.id,
+        field_values: applyDateFormats(effTpl, values),
+        certificate_number: certNumber || undefined,
+        ...(genIsImage && effTpl.fields.length ? { fields: effTpl.fields } : {}),
+      })
       toast(`${res.certificate.certificate_number} generated`, 'success')
       saveOrOpen(res.certificate.generated_pdf || res.certificate.generated_file, `${res.certificate.certificate_number}.${res.certificate.generated_pdf ? 'pdf' : (genTpl.file_format === 'image' ? 'png' : genTpl.file_format)}`)
       if (showHistory) loadHistory(historyQ)
@@ -489,10 +666,10 @@ export default function Certificates() {
   /* ------------------------------ bulk certify ------------------------------ */
 
   const bulkNameKey = useMemo(() => {
-    const fields = genTpl?.fields || []
+    const fields = genFields.length ? genFields : (genTpl?.fields || [])
     const exact = fields.find((f) => ['name', 'recipient', 'recipient_name', 'full_name'].includes(f.field_key))
     return (exact || fields[0])?.field_key || ''
-  }, [genTpl])
+  }, [genFields, genTpl])
 
   useEffect(() => {
     if (!bulkRows.length || (!bulkDateKey && !bulkEventKey)) return
@@ -535,13 +712,18 @@ export default function Certificates() {
     setBulkBusy(true)
     setBulkResult(null)
     try {
+      const effTpl = { ...genTpl, fields: genFields.length ? genFields : (genTpl.fields || []) }
       const rows = bulkRows.map((r) => {
         const { __name, ...field_values } = r
         if (bulkDateKey && !field_values[bulkDateKey]) field_values[bulkDateKey] = bulkDate
         if (bulkEventKey && !field_values[bulkEventKey]) field_values[bulkEventKey] = bulkEvent
-        return { field_values: applyDateFormats(genTpl, field_values) }
+        return { field_values: applyDateFormats(effTpl, field_values) }
       })
-      const res = await certificateApi.bulkGenerate({ template_id: genTpl.id, rows })
+      const res = await certificateApi.bulkGenerate({
+        template_id: genTpl.id,
+        rows,
+        ...(genIsImage && effTpl.fields.length ? { fields: effTpl.fields } : {}),
+      })
       setBulkResult(res)
       toast(res.message, res.failed && !res.ok ? 'error' : 'success')
       if (showHistory) loadHistory(historyQ)
@@ -698,6 +880,35 @@ export default function Certificates() {
         .field-row .req { text-align:center; }
         .field-row .badge { font-size:11px; padding:2px 8px; border-radius:20px; white-space:nowrap; }
         .gen-grid { display:grid; grid-template-columns:minmax(280px,380px) 1fr; gap:16px; align-items:start; }
+        .gen-grid.has-editor { grid-template-columns:minmax(280px,340px) minmax(0,1fr) 308px; }
+        .certificates-page .gen-edit-toggle { display:none !important; }
+        .gen-editor-backdrop { display:none; }
+        .gen-stage { display:flex; justify-content:center; max-width:100%; user-select:none; }
+        .gen-stage-img { position:relative; display:inline-block; line-height:0; max-width:100%; }
+        .gen-stage-img > img { display:block; width:auto; height:auto; max-width:100%; max-height:72vh; user-select:none; pointer-events:none; }
+        .gen-stage-grid { position:absolute; inset:0; pointer-events:none; opacity:.6; background-image:linear-gradient(to right, rgba(37,99,235,.28) 1px, transparent 1px), linear-gradient(to bottom, rgba(37,99,235,.28) 1px, transparent 1px); background-size:5% 5%; }
+        .gen-stage-fld { position:absolute; border:1px dashed rgba(100,116,139,.75); box-sizing:border-box; cursor:move; touch-action:none; background:transparent; transition:border-color .1s, background .1s; }
+        .gen-stage-fld.noborder { border-color:transparent; }
+        .gen-stage-fld:hover { border-color:#3B82F6; background:rgba(59,130,246,.06); }
+        .gen-stage-fld.sel { border:2px solid #2563EB; background:rgba(37,99,235,.07); z-index:2; }
+        .gen-stage-tag { position:absolute; top:-19px; left:-1px; padding:1px 6px; border-radius:5px 5px 0 0; background:#2563EB; color:#fff; font-size:10px; font-weight:600; white-space:nowrap; line-height:16px; opacity:0; pointer-events:none; transition:opacity .12s; }
+        .gen-stage-fld:hover .gen-stage-tag, .gen-stage-fld.sel .gen-stage-tag { opacity:1; }
+        .gen-fullscreen { position:fixed; inset:0; z-index:2500; background:rgba(9,13,25,.94); display:flex; flex-direction:column; padding:14px 18px 18px; box-sizing:border-box; animation:genFsIn .15s ease; }
+        .gen-fullscreen-head { display:flex; align-items:center; justify-content:space-between; gap:12px; color:#fff; margin-bottom:10px; flex-shrink:0; }
+        .gen-fullscreen-title { font-size:13.5px; font-weight:700; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+        .gen-fullscreen-title span { font-weight:400; opacity:.65; }
+        .gen-fullscreen-close { display:inline-flex; align-items:center; gap:6px; height:34px; padding:0 12px; border-radius:9px; border:1px solid rgba(255,255,255,.22); background:rgba(255,255,255,.1); color:#fff; font-size:12.5px; font-weight:600; font-family:inherit; cursor:pointer; flex-shrink:0; }
+        .gen-fullscreen-close:hover { background:rgba(255,255,255,.2); }
+        .gen-fullscreen-stage { position:relative; flex:1; min-height:0; display:flex; align-items:center; justify-content:center; overflow:auto; }
+        .gen-fullscreen-stage img { display:block; width:auto; height:auto; max-width:100%; max-height:calc(100vh - 86px); object-fit:contain; background:#fff; border-radius:8px; box-shadow:0 24px 70px rgba(0,0,0,.5); user-select:none; }
+        .gen-fullscreen-busy { position:absolute; top:8px; right:8px; z-index:2; display:flex; align-items:center; gap:6px; padding:4px 9px; border-radius:8px; background:rgba(255,255,255,.94); color:#334155; font-size:11.5px; font-weight:600; }
+        @keyframes genFsIn { from { opacity:0; } to { opacity:1; } }
+        @media (max-width: 1399px) { .gen-grid.has-editor { grid-template-columns:minmax(260px,310px) minmax(0,1fr) 288px; } }
+        @media (max-width: 1150px) {
+          .gen-grid.has-editor { grid-template-columns:minmax(280px,340px) minmax(0,1fr); }
+          .certificates-page .gen-edit-toggle { display:inline-flex !important; }
+          .gen-editor-backdrop.show { display:block; position:fixed; inset:0; background:rgba(15,23,42,.45); z-index:2190; }
+        }
         .bulk-tabs { display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
         .bulk-paste { width:100%; min-height:96px; padding:9px 12px; border:1px solid #e5e7eb; border-radius:8px; font-size:13px; font-family:inherit; box-sizing:border-box; resize:vertical; outline:none; }
         .bulk-paste:focus { border-color:var(--sage); }
@@ -719,7 +930,7 @@ export default function Certificates() {
         .field-block .fld:focus { border-color:var(--sage); }
         .field-block .fld.err { border-color:#dc2626; }
         .missing-box { background:#fef2f2; border:1px solid #fecaca; color:#991b1b; border-radius:8px; padding:8px 12px; font-size:12px; }
-        .preview-wrap { position:relative; }
+        .preview-wrap { position:relative; min-width:0; }
         .preview-loading { position:absolute; top:-8px; right:4px; z-index:2; display:flex; gap:6px; align-items:center; font-size:11px; color:var(--ink-soft); background:var(--card-bg); padding:4px 8px; border-radius:8px; border:1px solid var(--line); }
         .cert-paper { ${PREVIEW_CSS} }
         .cert-fallback { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; text-align:center; }
@@ -743,7 +954,7 @@ export default function Certificates() {
         .progress { display:inline-block; width:14px; height:14px; border:2px solid rgba(255,255,255,.4); border-top-color:#fff; border-radius:50%; animation:certspin .7s linear infinite; vertical-align:-2px; }
         @keyframes certspin { to { transform:rotate(360deg); } }
         @media (max-width: 900px) {
-          .gen-grid { grid-template-columns:1fr; }
+          .gen-grid, .gen-grid.has-editor { grid-template-columns:1fr; }
           .field-row { grid-template-columns:1fr; }
           .field-row .row-label { font-size:11px; color:var(--ink-soft); font-weight:600; text-transform:uppercase; letter-spacing:.04em; }
           .tpl-grid { grid-template-columns:1fr; }
@@ -797,7 +1008,7 @@ export default function Certificates() {
               </>
             )}
             {view !== 'library' && (
-              <button className="btn btn-sm" onClick={() => { setView('library'); setGenTpl(null) }}>
+              <button className="btn btn-sm" onClick={() => (view === 'generate' ? leaveGenerate() : (setView('library'), setGenTpl(null)))}>
                 <ArrowLeft size={14} /> Back
               </button>
             )}
@@ -1227,7 +1438,9 @@ export default function Certificates() {
 
       {/* ================================== GENERATOR ================================== */}
       {view === 'generate' && genTpl && (
-        <div className="gen-grid">
+        <>
+        <div className={`gen-editor-backdrop ${genPanelOpen ? 'show' : ''}`} onClick={() => setGenPanelOpen(false)} aria-hidden />
+        <div className={`gen-grid ${genIsImage ? 'has-editor' : ''}`}>
           <div className="card">
             <div className="card-pad" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               <div className="bulk-tabs">
@@ -1241,17 +1454,23 @@ export default function Certificates() {
 
               {!bulkMode ? (
                 <>
-                  {(genTpl.fields || []).map((f) => (
+                  {(genFields.length ? genFields : (genTpl.fields || [])).map((f) => {
+                    const fieldType = f.field_key === 'purpose' ? 'text' : f.field_type
+                    const purposeFallback = f.field_key === 'purpose' && !String(f.default_value ?? '').trim()
+                      ? (String(f.options || '').split(/[\r\n,;]+/).map((s) => s.trim()).filter(Boolean)[0] || 'CERTIFICATE OF APPRECIATION')
+                      : ''
+                    const fval = values[f.field_key] ?? (String(f.default_value ?? '').trim() ? f.default_value : purposeFallback)
+                    return (
                     <div className="field-block" key={f.field_key}>
                       <label>
                         {f.display_name || humanKey(f.field_key)} {f.required && <span style={{ color: '#dc2626' }}>*</span>}
                       </label>
-                      {f.field_type === 'longtext' ? (
-                        <textarea className="fld" rows={3} value={values[f.field_key] ?? f.default_value ?? ''} onChange={(e) => setValues((v) => ({ ...v, [f.field_key]: e.target.value }))} />
-) : f.field_type === 'select' ? (
+                      {fieldType === 'longtext' ? (
+                        <textarea className="fld" rows={3} value={fval} onChange={(e) => setValues((v) => ({ ...v, [f.field_key]: e.target.value }))} />
+) : fieldType === 'select' ? (
                         <select
                           className={`fld ${showMissing && missing.includes(f.display_name || f.field_key) ? 'err' : ''}`}
-                          value={values[f.field_key] ?? f.default_value ?? ''}
+                          value={fval}
                           onChange={(e) => setValues((v) => ({ ...v, [f.field_key]: e.target.value }))}
                         >
                           <option value="">Select…</option>
@@ -1260,35 +1479,15 @@ export default function Certificates() {
                       ) : (
                         <input
                           className={`fld ${showMissing && missing.includes(f.display_name || f.field_key) ? 'err' : ''}`}
-                          type={inputTypeFor(f.field_type)}
+                          type={inputTypeFor(fieldType)}
                           placeholder={f.style?.placeholder || humanKey(f.field_key)}
-                          value={values[f.field_key] ?? f.default_value ?? ''}
+                          value={fval}
                           onChange={(e) => setValues((v) => ({ ...v, [f.field_key]: e.target.value }))}
                         />
                       )}
-                      {(f.field_type === 'longtext' || f.field_type === 'text') && (
-                        <div style={{ display: 'flex', gap: 6 }}>
-                          <input
-                            className="fld"
-                            style={{ flex: 1 }}
-                            value={aiPrompts[f.field_key] || ''}
-                            onChange={(e) => setAiPrompts((m) => ({ ...m, [f.field_key]: e.target.value }))}
-                            placeholder="Describe the message to write…"
-                          />
-                          <button
-                            type="button"
-                            className="btn btn-sm"
-                            onClick={() => aiWriteFor(f)}
-                            disabled={aiBusyKey === f.field_key}
-                            title="Write this field with AI"
-                          >
-                            {aiBusyKey === f.field_key ? <Loader2 size={14} className="spin" /> : <Sparkles size={14} />}
-                            {aiBusyKey === f.field_key ? 'Writing…' : 'AI Write'}
-                          </button>
-                        </div>
-                      )}
                     </div>
-                  ))}
+                    )
+                  })}
 
                   {showMissing && missing.length > 0 && (
                     <div className="missing-box"><AlertTriangle size={13} style={{ verticalAlign: -2, marginRight: 6 }} />Missing: <b>{missing.join(', ')}</b></div>
@@ -1355,7 +1554,7 @@ export default function Certificates() {
                             <thead>
                               <tr>
                                 <th>#</th>
-                                {(genTpl.fields || []).map((f) => (
+                                {(genFields.length ? genFields : (genTpl.fields || [])).map((f) => (
                                   <th key={f.field_key}>{f.display_name || humanKey(f.field_key)}{f.required ? ' *' : ''}</th>
                                 ))}
                                 <th></th>
@@ -1365,7 +1564,7 @@ export default function Certificates() {
                               {bulkRows.map((r, ri) => (
                                 <tr key={ri}>
                                   <td style={{ color: 'var(--ink-soft)' }}>{ri + 1}</td>
-                                  {(genTpl.fields || []).map((f) => {
+                                  {(genFields.length ? genFields : (genTpl.fields || [])).map((f) => {
                                   const sharedCell = f.field_key === bulkDateKey || f.field_key === bulkEventKey
                                   return (
                                     <td key={f.field_key}>
@@ -1456,7 +1655,29 @@ export default function Certificates() {
                   </label>
                 )}
                 {genTpl.file_format === 'pptx' && genTpl.preview_image && <span style={{ fontWeight: 400, color: 'var(--ink-soft)' }}>(template image)</span>}
+                {genIsImage && <span style={{ fontWeight: 400, color: 'var(--ink-soft)' }}>Click a field to edit · drag to move</span>}
               </div>
+              <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+              {genIsImage && (
+                <button
+                  type="button"
+                  className="btn btn-sm gen-edit-toggle"
+                  onClick={() => setGenPanelOpen(true)}
+                  title="Open design properties"
+                >
+                  <SlidersHorizontal size={13} /> Edit design
+                </button>
+              )}
+              {(previewImg || genTpl.preview_image) && (
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => setGenFullOpen(true)}
+                  title="Open full screen preview"
+                >
+                  <Maximize2 size={13} /> Full screen
+                </button>
+              )}
               <button
                 className="btn btn-sm"
                 onClick={() => handlePreviewPick(genTpl.id)}
@@ -1465,14 +1686,58 @@ export default function Certificates() {
               >
                 {previewUploadBusy ? <Loader2 size={13} className="spin" /> : <UploadCloud size={13} />} {genTpl.preview_image ? 'Replace image' : 'Upload image'}
               </button>
+              </div>
             </div>
             {previewBusy && (
               <div className="preview-loading"><Loader2 size={13} className="spin" /> Updating preview…</div>
             )}
             {previewImg ? (
-              <div className="cert-paper" style={{ padding: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--bg,#f3f4f6)' }}>
-                <img src={previewImg} alt={genTpl.name} onError={() => { setPreviewImg(null) }} style={{ maxWidth: '100%', maxHeight: '72vh', objectFit: 'contain' }} />
-              </div>
+              genIsImage ? (
+                <div className="cert-paper" style={{ padding: 12, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--bg,#f3f4f6)' }}>
+                  <div className="gen-stage" onPointerDown={(e) => { if (e.target === e.currentTarget) setGenSelKey(null) }}>
+                    <div className="gen-stage-img">
+                      <img
+                        ref={genImgRef}
+                        src={previewImg}
+                        alt={genTpl.name}
+                        draggable={false}
+                        onError={() => { setPreviewImg(null) }}
+                      />
+                      {genShowGrid && <div className="gen-stage-grid" aria-hidden />}
+                      {(genFields.length ? genFields : (genTpl.fields || [])).map((f) => {
+                        const st = f.style || {}
+                        if (st.hidden) return null
+                        const isSel = f.field_key === genSelKey
+                        const showBorder = isSel || (genShowBorders && st.showBorder !== false)
+                        const x = Number(st.x) || 0
+                        const y = Number(st.y) || 0
+                        const w = Number(st.width) || 100
+                        const h = Number(st.height) || 40
+                        return (
+                          <div
+                            key={f.field_key}
+                            className={`gen-stage-fld ${isSel ? 'sel' : ''} ${showBorder ? '' : 'noborder'}`}
+                            style={{
+                              left: `${(x / genCanvasW) * 100}%`,
+                              top: `${(y / genCanvasH) * 100}%`,
+                              width: `${(w / genCanvasW) * 100}%`,
+                              height: `${(h / genCanvasH) * 100}%`,
+                            }}
+                            onPointerDown={(e) => startGenDrag(f.field_key, e)}
+                            title={`${f.display_name || f.field_key} — click to edit, drag to move`}
+                          >
+                            <span className="gen-stage-tag">{f.display_name || f.field_key}</span>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="cert-paper" style={{ padding: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--bg,#f3f4f6)' }}>
+                  <img src={previewImg} alt={genTpl.name} onError={() => { setPreviewImg(null) }} style={{ maxWidth: '100%', maxHeight: '72vh', objectFit: 'contain' }} />
+                </div>
+              )
             ) : previewHtml ? (
               <div className="cert-paper" dangerouslySetInnerHTML={{ __html: previewHtml }} />
             ) : genTpl.file_format === 'pptx' ? (
@@ -1503,6 +1768,17 @@ export default function Certificates() {
                   As you type the fields, the certificate renders here live.
                 </div>
               )
+            ) : genIsImage ? (
+              previewNote ? (
+                <div className="cert-paper cert-fallback" style={{ color: '#991b1b' }}>
+                  <div><AlertTriangle size={18} style={{ margin: '0 auto 8px', display: 'block' }} />{previewNote}</div>
+                </div>
+              ) : (
+                <div className="cert-paper cert-fallback" style={{ color: 'var(--ink-soft)' }}>
+                  <Loader2 size={18} className="spin" />
+                  <div>Rendering preview…</div>
+                </div>
+              )
             ) : (
               <div className="cert-paper cert-fallback">
                 <Presentation size={26} style={{ color: '#c2410c' }} />
@@ -1514,7 +1790,54 @@ export default function Certificates() {
               </div>
             )}
           </div>
+
+          {genIsImage && (
+            <CertificateGeneratePanel
+              fields={genFields.length ? genFields : (genTpl.fields || [])}
+              selectedKey={genSelKey}
+              onSelect={(key) => { setGenSelKey(key); setGenPanelTab('field') }}
+              onPatchField={patchGenField}
+              onPatchStyle={patchGenStyle}
+              canvasW={genCanvasW}
+              canvasH={genCanvasH}
+              backgroundSrc={genTpl.preview_image}
+              tab={genPanelTab}
+              setTab={setGenPanelTab}
+              showGrid={genShowGrid}
+              setShowGrid={setGenShowGrid}
+              showBorders={genShowBorders}
+              setShowBorders={setGenShowBorders}
+              open={genPanelOpen}
+              onClose={() => setGenPanelOpen(false)}
+              canManage={canManage}
+              dirty={genDirty}
+              saving={genSaving}
+              onSave={saveGenDesign}
+              onReset={resetGenDesign}
+            />
+          )}
         </div>
+        {genFullOpen && (previewImg || genTpl.preview_image) && (
+          <div
+            className="gen-fullscreen"
+            role="dialog"
+            aria-modal="true"
+            aria-label={`${genTpl.name} full screen preview`}
+            onClick={(e) => { if (e.target === e.currentTarget) setGenFullOpen(false) }}
+          >
+            <div className="gen-fullscreen-head">
+              <div className="gen-fullscreen-title">{genTpl.name} <span>· Full screen preview</span></div>
+              <button type="button" className="gen-fullscreen-close" onClick={() => setGenFullOpen(false)} aria-label="Close full screen preview">
+                <X size={15} /> Close
+              </button>
+            </div>
+            <div className="gen-fullscreen-stage" onClick={(e) => { if (e.target === e.currentTarget) setGenFullOpen(false) }}>
+              {previewBusy && <div className="gen-fullscreen-busy"><Loader2 size={12} className="spin" /> Updating preview…</div>}
+              <img src={previewImg || genTpl.preview_image} alt={`${genTpl.name} full screen preview`} onError={() => setGenFullOpen(false)} />
+            </div>
+          </div>
+        )}
+        </>
       )}
 
     </div>

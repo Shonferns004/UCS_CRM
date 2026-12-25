@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useMemo } from 'react'
 import { certificateApi } from '../api/certificates'
 import { toast } from '../../../components/Toast'
+import { CERT_FONT_FAMILIES, CertFontOptions, certFontCss } from './certificateFonts'
 import {
   ArrowLeft, AlignCenter, AlignJustify, AlignLeft, AlignRight, AlertTriangle, Bold,
   Building2, Calendar, ChevronDown, Copy, GripVertical, Italic, Loader2, Maximize2,
@@ -8,12 +9,7 @@ import {
   Wand2, X, ZoomIn, ZoomOut,
 } from 'lucide-react'
 
-export const CERT_FONT_FAMILIES = [
-  'Arial', 'Calibri', 'Cambria', 'Georgia', 'Times New Roman', 'Verdana',
-  'Tahoma', 'Courier New', 'Impact', 'Comic Sans MS', 'Segoe UI', 'Bookman Old Style',
-  'Poppins', 'Montserrat', 'Open Sans', 'Playfair Display', 'Cinzel', 'Inter', 'Lato',
-  'Glacial Indifference', 'Cormorant Garamond', 'Kelvinch', 'Kelvinch Italic', 'Podkova',
-]
+export { CERT_FONT_FAMILIES }
 
 const FIELD_TYPES = ['text', 'longtext', 'number', 'date', 'time', 'datetime', 'select']
 
@@ -1065,7 +1061,7 @@ export default function CertificateEditorPage({ draft, setDraft, canManage, ngos
                       <div
                         className="ced-fld-txt"
                         style={{
-                          fontFamily: s.fontFamily || 'Arial',
+                          fontFamily: certFontCss(s.fontFamily),
                           fontSize: Math.max(6, (s.fontSize || 24) * zoom),
                           fontWeight: s.fontWeight || 600,
                           fontStyle: s.fontStyle || 'normal',
@@ -1209,7 +1205,7 @@ export default function CertificateEditorPage({ draft, setDraft, canManage, ngos
                   <div className="ced-field">
                     <label className="ced-lbl" htmlFor="ced-ffont">Font</label>
                     <select id="ced-ffont" className="ced-inp" value={selStyle.fontFamily || 'Arial'} onChange={(e) => patchStyle(sel.field_key, { fontFamily: e.target.value })}>
-                      {CERT_FONT_FAMILIES.map((f) => <option key={f} value={f}>{f}</option>)}
+                      <CertFontOptions />
                     </select>
                   </div>
                   <div className="ced-row">

@@ -152,6 +152,7 @@ import { ensureHistoricalImportSchema } from './bootstrap/ensureHistoricalImport
 import { ensureAbsenceProofSchema } from './bootstrap/ensureAbsenceProofSchema.js';
 import { ensureLateRollbackSchema } from './bootstrap/ensureLateRollbackSchema.js';
 import { ensureCertificateSchema } from './bootstrap/ensureCertificateSchema.js';
+import { ensureCertificateTheme } from './bootstrap/ensureCertificateTheme.js';
 import { ensureAuthSessionSchema } from './bootstrap/ensureAuthSessionSchema.js';
 import { ensureNoticeSchema } from './bootstrap/ensureNoticeSchema.js';
 import { ensureFroLiveStatusSchema } from './bootstrap/ensureFroLiveStatusSchema.js';
@@ -1555,6 +1556,7 @@ await ensureBugsSchema().catch(e => console.error('ensureBugsSchema failed:', e?
     await ensureAbsenceProofSchema().catch(e => console.error('ensureAbsenceProofSchema failed:', e?.message || e));
     await ensureLateRollbackSchema().catch(e => console.error('ensureLateRollbackSchema failed:', e?.message || e));
     await ensureCertificateSchema().catch(e => console.error('ensureCertificateSchema failed:', e?.message || e));
+    await ensureCertificateTheme().catch(e => console.error('ensureCertificateTheme failed:', e?.message || e));
     await ensureNoticeSchema().catch(e => console.error('ensureNoticeSchema failed:', e?.message || e));
     await ensureFroLiveStatusSchema().catch(e => console.error('ensureFroLiveStatusSchema failed:', e?.message || e));
     await ensureHighTierProvenanceSchema().catch(e => console.error('ensureHighTierProvenanceSchema failed:', e?.message || e));
