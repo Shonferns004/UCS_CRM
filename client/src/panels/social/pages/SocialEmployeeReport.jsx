@@ -281,7 +281,7 @@ export default function SocialEmployeeReport() {
 
   const exportCsv = () => {
     if (!data) return
-    const header = ['Date', 'Employee', 'Source', 'Sent', 'Delivered (incl. Read)', 'Read', 'Failed', 'Pending']
+    const header = ['Date', 'Employee', 'Source', 'Template', 'Sent', 'Delivered (incl. Read)', 'Read', 'Failed', 'Pending']
     const rows = [...(data.daily || [])]
       .sort((a, b) => a.date.localeCompare(b.date)
         || String(a.employee_name || '').localeCompare(String(b.employee_name || ''))
@@ -290,6 +290,7 @@ export default function SocialEmployeeReport() {
         row.date,
         row.employee_name,
         SOURCE_LABEL[row.source] || row.source,
+        row.template_name || '',
         row.sent,
         row.delivered,
         row.read,
@@ -434,7 +435,7 @@ export default function SocialEmployeeReport() {
             <div className="sl-card-head">
               <div>
                 <h2>Employee summary</h2>
-                <p>Only Social, Media and Digital team members. Active employees stay visible at zero.</p>
+                <p>Only Social, Media and Digital team members, including the Social Media Head. Active employees stay visible at zero.</p>
               </div>
               <span className="sl-pill">{num(employees.length)} employee{employees.length === 1 ? '' : 's'}</span>
             </div>
@@ -443,6 +444,7 @@ export default function SocialEmployeeReport() {
                 <thead>
                   <tr>
                     <th>Employee</th>
+                    <th>Templates sent</th>
                     <th className="num">Sent</th>
                     <th className="num">Delivered (incl. Read)</th>
                     <th className="num">Read</th>
@@ -453,13 +455,14 @@ export default function SocialEmployeeReport() {
                 <tbody>
                   {employees.length === 0 ? (
                     <tr>
-                      <td colSpan={6}>
+                      <td colSpan={7}>
                         <div className="sl-empty">No Social, Media or Digital team members were found in the roster.</div>
                       </td>
                     </tr>
                   ) : employees.map((employee) => {
                     const template = employee.by_source?.template || {}
                     const direct = employee.by_source?.direct || {}
+                    const templates = Array.isArray(employee.templates) ? employee.templates : []
                     const meta = [employee.department, employee.email || employee.login_id].filter(Boolean).join(' · ')
                     return (
                       <tr key={employee.id}>
@@ -469,6 +472,7 @@ export default function SocialEmployeeReport() {
                             <div className="ser-person-copy">
                               <div className="ser-person-name">
                                 <span>{employee.name}</span>
+                                {employee.is_head && <span className="ser-status is-head">Social Media Head</span>}
                                 <span className={`ser-status${employee.active ? '' : ' is-former'}`}>
                                   {employee.active ? 'Active' : 'Former'}
                                 </span>
@@ -476,6 +480,26 @@ export default function SocialEmployeeReport() {
                               <div className="ser-person-meta">{meta || 'Social team'}</div>
                             </div>
                           </div>
+                        </td>
+                        <td>
+                          {templates.length === 0 ? (
+                            <span className="ser-template-empty">—</span>
+                          ) : (
+                            <div
+                              className="ser-template-chips"
+                              title={templates.map((item) => `${item.name}: ${num(item.sent)} sent, ${num(item.failed)} failed`).join('\n')}
+                            >
+                              {templates.slice(0, 3).map((item) => (
+                                <span className="ser-template-chip" key={item.name}>
+                                  <span className="ser-template-name">{item.name}</span>
+                                  <b>{num(item.sent)}</b>
+                                </span>
+                              ))}
+                              {templates.length > 3 && (
+                                <span className="ser-template-more">+{templates.length - 3} more</span>
+                              )}
+                            </div>
+                          )}
                         </td>
                         <td className="num">
                           <div className="ser-main-num">{num(employee.sent)}</div>
@@ -596,6 +620,7 @@ export default function SocialEmployeeReport() {
                     <th>Date</th>
                     <th>Employee</th>
                     <th>Source</th>
+                    <th>Template</th>
                     <th className="num">Sent</th>
                     <th className="num">Delivered</th>
                     <th className="num">Read</th>
@@ -606,7 +631,7 @@ export default function SocialEmployeeReport() {
                 <tbody>
                   {pagedDaily.length === 0 ? (
                     <tr>
-                      <td colSpan={8}>
+                      <td colSpan={9}>
                         <div className="sl-empty">
                           {daily.length === 0
                             ? 'No credited sends in this date range.'
@@ -617,7 +642,7 @@ export default function SocialEmployeeReport() {
                   ) : pagedDaily.map((row) => {
                     const employee = employeeMap.get(String(row.employee_id))
                     return (
-                      <tr key={`${row.date}-${row.employee_id}-${row.source}`}>
+                      <tr key={`${row.date}-${row.employee_id}-${row.source}-${row.template_name || 'direct'}`}>
                         <td className="ser-date-cell">{formatDateLong(row.date)}</td>
                         <td>
                           <span className="ser-daily-name">{row.employee_name}</span>
@@ -627,6 +652,11 @@ export default function SocialEmployeeReport() {
                           <span className={`ser-source-badge is-${row.source}`}>
                             {SOURCE_LABEL[row.source] || row.source}
                           </span>
+                        </td>
+                        <td>
+                          {row.template_name
+                            ? <span className="ser-daily-template" title={row.template_name}>{row.template_name}</span>
+                            : <span className="ser-template-empty">—</span>}
                         </td>
                         <td className="num ser-cell-num">{num(row.sent)}</td>
                         <td className="num ser-cell-num">{num(row.delivered)}</td>
@@ -669,7 +699,8 @@ export default function SocialEmployeeReport() {
                 <p>
                   <strong>Sent</strong> = accepted by Meta and not failed. <strong>Delivered</strong> includes <strong>Read</strong>.
                   {' '}<strong>Pending</strong> = accepted/sent, awaiting delivery. <strong>Failed</strong> = marked failed by Meta/webhook.
-                  {' '}Bulk/Template covers campaign sends and single template sends; Direct Chat covers text and media replies from chat.
+                  {' '}Bulk/Template covers campaign sends and single template sends, with the template name shown per employee/day;
+                  {' '}Direct Chat covers text and media replies from chat.
                 </p>
               </div>
               <div>
@@ -688,8 +719,8 @@ export default function SocialEmployeeReport() {
                     </li>
                   )}
                   <li>
-                    Dates and status updates use IST. Status is shown as current at generation time; refresh the report
-                    to pull newer delivery receipts.
+                    The flagged Social Media Head is included in the employee list even if their worker row is marked as a test account.
+                    Dates and status updates use IST; status is shown as current at generation time, so refresh for newer receipts.
                   </li>
                 </ul>
               </div>

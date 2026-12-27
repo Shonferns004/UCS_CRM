@@ -4,6 +4,7 @@ import './campaignsDelivery.css'
 
 const apiGet = (p) => api(p, { _prefix: 'ucs' })
 const fmt = (d) => (d ? new Date(d).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—')
+const num = (v) => Number(v || 0).toLocaleString('en-IN')
 
 const STATUS_LABEL = {
   queued: 'Queued',
@@ -57,11 +58,15 @@ export default function CampaignsDeliveryPanel() {
     setRecError('')
   }
 
-  const statusCounts = recipients.reduce((acc, r) => {
-    const k = String(r.status || 'unknown').toLowerCase()
-    acc[k] = (acc[k] || 0) + 1
+  const metrics = recipients.reduce((acc, recipient) => {
+    const status = String(recipient.status || '').toLowerCase()
+    if (status === 'failed') acc.failed += 1
+    else if (status === 'read') { acc.read += 1; acc.delivered += 1; acc.sent += 1 }
+    else if (status === 'delivered') { acc.delivered += 1; acc.sent += 1 }
+    else if (status === 'accepted' || status === 'sent') { acc.sent += 1; acc.pending += 1 }
+    else acc.pending += 1
     return acc
-  }, {})
+  }, { sent: 0, delivered: 0, read: 0, failed: 0, pending: 0 })
 
   if (selected) {
     return (
@@ -76,13 +81,37 @@ export default function CampaignsDeliveryPanel() {
             <div>
               <h2>Delivery log · {selected.name || 'Campaign'}</h2>
               <p className="cd-detail-meta">
-                Account: {accountName(selected.account_id)} · Template: {selected.template_name || '—'} · Status: {selected.status || '—'}
+                Account: {accountName(selected.account_id)} · Template: {selected.template_name || '—'} · Run by: {selected.created_by || '—'} · Status: {selected.status || '—'}
               </p>
             </div>
             <div className="cd-detail-right">
-              {Object.entries(statusCounts).map(([k, v]) => (
-                <span key={k} className={`cd-state cd-state-${k}`}>{v} {k}</span>
-              ))}
+              <span className="cd-pill">{recLoading ? 'Loading…' : `${num(recipients.length)} recipients`}</span>
+            </div>
+          </div>
+          <div className="cd-delivery-summary" aria-label="Delivery summary">
+            <div className="cd-summary-card is-template">
+              <span>Template</span>
+              <strong title={selected.template_name || ''}>{selected.template_name || '—'}</strong>
+            </div>
+            <div className="cd-summary-card">
+              <span>Sent</span>
+              <strong>{recLoading ? '—' : num(metrics.sent)}</strong>
+            </div>
+            <div className="cd-summary-card is-ok">
+              <span>Delivered (incl. Read)</span>
+              <strong>{recLoading ? '—' : num(metrics.delivered)}</strong>
+            </div>
+            <div className="cd-summary-card">
+              <span>Read</span>
+              <strong>{recLoading ? '—' : num(metrics.read)}</strong>
+            </div>
+            <div className="cd-summary-card is-fail">
+              <span>Failed</span>
+              <strong>{recLoading ? '—' : num(metrics.failed)}</strong>
+            </div>
+            <div className="cd-summary-card">
+              <span>Pending</span>
+              <strong>{recLoading ? '—' : num(metrics.pending)}</strong>
             </div>
           </div>
           {recLoading ? (
@@ -131,13 +160,13 @@ export default function CampaignsDeliveryPanel() {
         <div className="cd-table-wrap">
           <table className="cd-table">
             <thead>
-              <tr><th>Name</th><th>Account</th><th>Template</th><th>Status</th><th>Recipients</th><th>Created</th></tr>
+              <tr><th>Name</th><th>Account</th><th>Template</th><th>Run by</th><th>Status</th><th>Recipients</th><th>Created</th></tr>
             </thead>
             <tbody>
               {loading ? (
-                <tr><td colSpan={6} className="cd-empty">Loading campaigns…</td></tr>
+                <tr><td colSpan={7} className="cd-empty">Loading campaigns…</td></tr>
               ) : campaigns.length === 0 ? (
-                <tr><td colSpan={6} className="cd-empty">No campaigns yet</td></tr>
+                <tr><td colSpan={7} className="cd-empty">No campaigns yet</td></tr>
               ) : campaigns.map((c) => (
                 <tr
                   key={c.id}
@@ -155,6 +184,7 @@ export default function CampaignsDeliveryPanel() {
                   </td>
                   <td>{accountName(c.account_id)}</td>
                   <td>{c.template_name || '—'}</td>
+                  <td>{c.created_by || '—'}</td>
                   <td><span className="cd-status">{c.status || '—'}</span></td>
                   <td>{c.recipient_count ?? '—'}</td>
                   <td className="cd-date">{fmt(c.created_at)}</td>
