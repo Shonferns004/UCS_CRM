@@ -91,6 +91,7 @@ export async function listMessages(req, res) {
       folder: req.query?.folder,
       search: req.query?.search,
       unreadOnly: String(req.query?.unread || '') === '1',
+      readOnly: String(req.query?.read || '') === '1',
       page: req.query?.page,
       limit: req.query?.limit,
     });

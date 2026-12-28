@@ -479,7 +479,7 @@ export async function syncAllMailboxes() {
   return results;
 }
 
-export async function listMailboxMessages({ email, folder = 'INBOX', search = '', unreadOnly = false, page = 1, limit = 50 } = {}) {
+export async function listMailboxMessages({ email, folder = 'INBOX', search = '', unreadOnly = false, readOnly = false, page = 1, limit = 50 } = {}) {
   const accountEmail = normalizeEmail(email);
   if (!accountEmail) throw new Error('Mailbox email is required');
 
@@ -504,6 +504,7 @@ export async function listMailboxMessages({ email, folder = 'INBOX', search = ''
                  OR from_name ILIKE $${params.length} OR snippet ILIKE $${params.length})`);
   }
   if (unreadOnly) where.push('is_read = FALSE');
+  else if (readOnly) where.push('is_read = TRUE');
 
   const limitNum = Math.min(200, Math.max(1, Number(limit) || 50));
   const pageNum = Math.max(1, Math.floor(Number(page) || 1));

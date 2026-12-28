@@ -21,7 +21,6 @@ const MAX_RANGE_DAYS = 366;
 
 export const REPORT_SOURCE_TEMPLATE = 'template';
 export const REPORT_SOURCE_DIRECT = 'direct';
-const REPORT_SOURCES = [REPORT_SOURCE_TEMPLATE, REPORT_SOURCE_DIRECT];
 const SOURCE_ORDER = { [REPORT_SOURCE_TEMPLATE]: 0, [REPORT_SOURCE_DIRECT]: 1 };
 
 function badRequest(message) {
@@ -164,7 +163,10 @@ export function buildRoster(workerRows = [], userRows = []) {
   const add = (row, source) => {
     const id = normalizeId(row?.id);
     if (!id || byId.has(id)) return;
-    if (source === 'worker' && row?.is_test === true) return;
+    const isHead = source === 'worker' && row?.is_digital_head === true;
+    // Test accounts are excluded, except the explicitly flagged Social Media
+    // Head — that account is part of the report even when marked as a test user.
+    if (source === 'worker' && row?.is_test === true && !isHead) return;
     const department = String(row?.department || row?.role || '').trim();
     if (department.toLowerCase().includes('develop')) return;
     const entry = {
@@ -175,6 +177,7 @@ export function buildRoster(workerRows = [], userRows = []) {
       department: department || null,
       source,
       active: isRosterActive(row),
+      is_head: isHead,
     };
     byId.set(id, entry);
     members.push(entry);
@@ -241,7 +244,7 @@ export function aggregateWhatsAppEmployeeReport({ roster, templateRows = [], dir
   const ensureEmployee = (employee) => {
     let entry = employeeAcc.get(employee.id);
     if (!entry) {
-      entry = { employee, ...makeBucket(), daily: new Map() };
+      entry = { employee, ...makeBucket(), daily: new Map(), templates: new Map() };
       employeeAcc.set(employee.id, entry);
     }
     return entry;
@@ -255,21 +258,40 @@ export function aggregateWhatsAppEmployeeReport({ roster, templateRows = [], dir
       if (!day) continue;
       const metrics = metricsFromStatusCounts({ [row?.status || '']: count });
       const resolved = resolveAttribution(row, roster);
+      const templateName = source === REPORT_SOURCE_TEMPLATE
+        ? (String(row?.template_name || '').trim() || 'Unknown template')
+        : null;
 
       if (resolved.kind === 'employee') {
         const entry = ensureEmployee(resolved.employee);
         addMetrics(entry.totals, metrics);
         addMetrics(entry.sources[source], metrics);
 
+        if (source === REPORT_SOURCE_TEMPLATE) {
+          let templateMetrics = entry.templates.get(templateName);
+          if (!templateMetrics) {
+            templateMetrics = emptyMetrics();
+            entry.templates.set(templateName, templateMetrics);
+          }
+          addMetrics(templateMetrics, metrics);
+        }
+
         let dayBucket = entry.daily.get(day);
         if (!dayBucket) {
-          dayBucket = {
-            [REPORT_SOURCE_TEMPLATE]: emptyMetrics(),
-            [REPORT_SOURCE_DIRECT]: emptyMetrics(),
-          };
+          dayBucket = new Map();
           entry.daily.set(day, dayBucket);
         }
-        addMetrics(dayBucket[source], metrics);
+        const dailyKey = `${source}::${templateName || ''}`;
+        let dayItem = dayBucket.get(dailyKey);
+        if (!dayItem) {
+          dayItem = {
+            source,
+            template_name: templateName,
+            metrics: emptyMetrics(),
+          };
+          dayBucket.set(dailyKey, dayItem);
+        }
+        addMetrics(dayItem.metrics, metrics);
 
         addMetrics(summary.totals, metrics);
         addMetrics(summary.sources[source], metrics);
@@ -306,12 +328,16 @@ export function aggregateWhatsAppEmployeeReport({ roster, templateRows = [], dir
       login_id: entry.employee.login_id,
       department: entry.employee.department,
       active: entry.employee.active,
+      is_head: entry.employee.is_head === true,
       source: entry.employee.source,
       ...entry.totals,
       by_source: {
         [REPORT_SOURCE_TEMPLATE]: { ...entry.sources[REPORT_SOURCE_TEMPLATE] },
         [REPORT_SOURCE_DIRECT]: { ...entry.sources[REPORT_SOURCE_DIRECT] },
       },
+      templates: [...entry.templates.entries()]
+        .map(([name, metrics]) => ({ name, ...metrics }))
+        .sort((a, b) => (b.total - a.total) || a.name.localeCompare(b.name)),
     }))
     .sort((a, b) => (b.sent - a.sent)
       || (Number(b.active) - Number(a.active))
@@ -319,15 +345,16 @@ export function aggregateWhatsAppEmployeeReport({ roster, templateRows = [], dir
 
   const daily = [];
   for (const entry of employeeAcc.values()) {
-    for (const [date, sources] of entry.daily.entries()) {
-      for (const source of REPORT_SOURCES) {
-        const metrics = sources[source];
+    for (const [date, dayItems] of entry.daily.entries()) {
+      for (const item of dayItems.values()) {
+        const metrics = item.metrics;
         if (!metrics.total) continue;
         daily.push({
           date,
           employee_id: entry.employee.id,
           employee_name: entry.employee.name,
-          source,
+          source: item.source,
+          template_name: item.template_name,
           ...metrics,
         });
       }
@@ -335,7 +362,8 @@ export function aggregateWhatsAppEmployeeReport({ roster, templateRows = [], dir
   }
   daily.sort((a, b) => b.date.localeCompare(a.date)
     || a.employee_name.localeCompare(b.employee_name)
-    || (SOURCE_ORDER[a.source] ?? 9) - (SOURCE_ORDER[b.source] ?? 9));
+    || (SOURCE_ORDER[a.source] ?? 9) - (SOURCE_ORDER[b.source] ?? 9)
+    || String(a.template_name || '').localeCompare(String(b.template_name || '')));
 
   const daily_summary = [...dailySummary.entries()]
     .map(([date, metrics]) => ({ date, ...metrics }))
@@ -373,7 +401,7 @@ async function loadRosterRows() {
       FROM workers
      WHERE lower(COALESCE(department, '')) ~ '(social|media|digital)'
        AND lower(COALESCE(department, '')) NOT LIKE '%develop%'
-       AND COALESCE(is_test, FALSE) = FALSE
+       AND (COALESCE(is_test, FALSE) = FALSE OR COALESCE(is_digital_head, FALSE) = TRUE)
      ORDER BY name ASC
   `);
 
@@ -394,6 +422,7 @@ async function loadGroupedRows(range) {
   const templatePromise = db._pool.query(
     `SELECT COALESCE(NULLIF(btrim(r.sent_by_user_id), ''), NULLIF(btrim(c.created_by_user_id), '')) AS sender_user_id,
             COALESCE(NULLIF(btrim(r.sent_by_name), ''), NULLIF(btrim(c.created_by), '')) AS sender_name,
+            COALESCE(NULLIF(btrim(r.template_name), ''), 'Unknown template') AS template_name,
             lower(COALESCE(r.status, '')) AS status,
             to_char((r.created_at AT TIME ZONE 'Asia/Kolkata')::date, 'YYYY-MM-DD') AS day,
             count(*)::int AS n
@@ -401,13 +430,14 @@ async function loadGroupedRows(range) {
        LEFT JOIN campaigns c ON c.id = r.campaign_id
       WHERE r.created_at >= $1::timestamptz
         AND r.created_at < $2::timestamptz
-      GROUP BY 1, 2, 3, 4`,
+      GROUP BY 1, 2, 3, 4, 5`,
     [range.startUtc, range.endUtc],
   );
 
   const directPromise = db._pool.query(
     `SELECT NULLIF(btrim(m.user_id), '') AS sender_user_id,
             ''::text AS sender_name,
+            NULL::text AS template_name,
             lower(COALESCE(m.status, '')) AS status,
             to_char((m.created_at AT TIME ZONE 'Asia/Kolkata')::date, 'YYYY-MM-DD') AS day,
             count(*)::int AS n
@@ -422,7 +452,7 @@ async function loadGroupedRows(range) {
            WHERE NULLIF(btrim(m.wa_message_id), '') IS NOT NULL
              AND r.wa_message_id = m.wa_message_id
         )
-      GROUP BY 1, 2, 3, 4`,
+      GROUP BY 1, 2, 3, 4, 5`,
     [range.startUtc, range.endUtc],
   );
 

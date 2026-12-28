@@ -58,15 +58,17 @@ const workers = [
   { id: 'e', name: 'Former Employee', department: 'Digital', is_active: false, employment_status: 'absconded' },
   { id: 'f', name: 'Zero Active', department: 'Digital', is_active: true, employment_status: 'active' },
   { id: 't', name: 'Digital Head (Test)', department: 'Digital', is_active: true, employment_status: 'active', is_test: true },
+  { id: 'h', name: 'Social Media Head', department: 'Digital', is_active: true, employment_status: 'active', is_test: true, is_digital_head: true },
   { id: 'dev', name: 'Developer', department: 'Developer', is_active: true, employment_status: 'active' },
 ];
 
-test('roster excludes test accounts and developers, but keeps former employees', () => {
+test('roster excludes test accounts and developers, but keeps the flagged Social Media Head', () => {
   const roster = buildRoster(workers, [{ id: 'u', name: 'Social User', role: 'social', is_active: true }]);
   const ids = roster.members.map((m) => m.id).sort();
-  assert.deepEqual(ids, ['a', 'b', 'c', 'd', 'e', 'f', 'u']);
+  assert.deepEqual(ids, ['a', 'b', 'c', 'd', 'e', 'f', 'h', 'u']);
   assert.equal(roster.byId.get('e').active, false);
   assert.equal(roster.byId.get('f').active, true);
+  assert.equal(roster.byId.get('h').is_head, true);
 });
 
 test('duplicate roster names do not get matched by name fallback', () => {
@@ -89,11 +91,11 @@ test('employee-wise and daily totals split Source, credit unique-name history, a
     roster,
     range: { from: '2026-12-01', to: '2026-12-02', days: 2 },
     templateRows: [
-      { sender_user_id: 'a', sender_name: 'Alice', status: 'read', day: '2026-12-01', n: 100 },
-      { sender_user_id: null, sender_name: 'Bob', status: 'accepted', day: '2026-12-01', n: 4 },
-      { sender_user_id: null, sender_name: 'Meet Sagar', status: 'failed', day: '2026-12-01', n: 7 },
-      { sender_user_id: null, sender_name: 'Vaishali Sawant', status: 'delivered', day: '2026-12-01', n: 3 },
-      { sender_user_id: 't', sender_name: 'Digital Head (Test)', status: 'sent', day: '2026-12-01', n: 2 },
+      { sender_user_id: 'a', sender_name: 'Alice', template_name: 'receipt_80g', status: 'read', day: '2026-12-01', n: 100 },
+      { sender_user_id: null, sender_name: 'Bob', template_name: 'trust_details', status: 'accepted', day: '2026-12-01', n: 4 },
+      { sender_user_id: null, sender_name: 'Meet Sagar', template_name: 'event_flyer', status: 'failed', day: '2026-12-01', n: 7 },
+      { sender_user_id: null, sender_name: 'Vaishali Sawant', template_name: 'event_flyer', status: 'delivered', day: '2026-12-01', n: 3 },
+      { sender_user_id: 't', sender_name: 'Digital Head (Test)', template_name: 'event_flyer', status: 'sent', day: '2026-12-01', n: 2 },
     ],
     directRows: [
       { sender_user_id: 'b', sender_name: '', status: 'failed', day: '2026-12-01', n: 2 },
@@ -108,6 +110,7 @@ test('employee-wise and daily totals split Source, credit unique-name history, a
   assert.equal(byName.Alice.read, 100);
   assert.equal(byName.Alice.by_source.template.read, 100);
   assert.equal(byName.Alice.by_source.direct.total, 0);
+  assert.deepEqual(byName.Alice.templates.map((t) => [t.name, t.sent, t.total]), [['receipt_80g', 100, 100]]);
 
   assert.equal(byName.Bob.sent, 4);
   assert.equal(byName.Bob.pending, 4);
@@ -115,6 +118,11 @@ test('employee-wise and daily totals split Source, credit unique-name history, a
   assert.equal(byName.Bob.total, 6);
   assert.equal(byName.Bob.by_source.template.sent, 4);
   assert.equal(byName.Bob.by_source.direct.failed, 2);
+  assert.deepEqual(byName.Bob.templates.map((t) => [t.name, t.sent, t.total]), [['trust_details', 4, 4]]);
+
+  // The flagged Social Media Head is kept even when the worker row is marked test.
+  assert.equal(byName['Social Media Head'].is_head, true);
+  assert.equal(byName['Social Media Head'].sent, 0);
 
   // Former employees show up when they have attributed sends in the range.
   assert.equal(byName['Former Employee'].active, false);
@@ -149,7 +157,11 @@ test('employee-wise and daily totals split Source, credit unique-name history, a
   const aliceDay = report.daily.find((r) => r.employee_name === 'Alice');
   assert.equal(aliceDay.date, '2026-12-01');
   assert.equal(aliceDay.read, 100);
-  assert.equal(report.daily.filter((r) => r.employee_name === 'Bob').length, 2);
+  assert.equal(aliceDay.template_name, 'receipt_80g');
+  const bobRows = report.daily.filter((r) => r.employee_name === 'Bob');
+  assert.equal(bobRows.length, 2);
+  assert.equal(bobRows.find((r) => r.source === 'template').template_name, 'trust_details');
+  assert.equal(bobRows.find((r) => r.source === 'direct').template_name, null);
   assert.deepEqual(
     report.daily_summary.map((r) => [r.date, r.total]),
     [['2026-12-01', 106], ['2026-12-02', 3]],

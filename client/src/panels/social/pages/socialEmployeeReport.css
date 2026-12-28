@@ -125,8 +125,8 @@
 .social-employee-report .ser-section .sl-card-head {
   margin-bottom: 12px;
 }
-.social-employee-report .ser-table { min-width: 760px; }
-.social-employee-report .ser-daily-table { min-width: 860px; }
+.social-employee-report .ser-table { min-width: 1040px; }
+.social-employee-report .ser-daily-table { min-width: 980px; }
 .social-employee-report .ser-table tbody td {
   padding-top: 12px;
   padding-bottom: 12px;
@@ -192,6 +192,61 @@
 .social-employee-report .ser-status.is-former {
   background: var(--sl-container);
   color: var(--sl-soft);
+}
+.social-employee-report .ser-status.is-head {
+  background: var(--sl-tertiary-container);
+  color: var(--sl-on-tertiary-container);
+}
+.social-employee-report .ser-template-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-width: 300px;
+}
+.social-employee-report .ser-template-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 2px 7px;
+  border: 1px solid var(--sl-line);
+  border-radius: 999px;
+  background: var(--sl-card);
+  font-family: var(--sl-mono-font);
+  font-size: 9.5px;
+  line-height: 15px;
+  color: var(--sl-ink);
+  white-space: nowrap;
+}
+.social-employee-report .ser-template-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.social-employee-report .ser-template-chip b {
+  flex-shrink: 0;
+  color: var(--sl-primary);
+  font-weight: 700;
+}
+.social-employee-report .ser-template-more,
+.social-employee-report .ser-template-empty {
+  font-family: var(--sl-mono-font);
+  font-size: 9.5px;
+  line-height: 15px;
+  color: var(--sl-muted);
+  white-space: nowrap;
+}
+.social-employee-report .ser-daily-template {
+  display: inline-block;
+  max-width: 230px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+  font-family: var(--sl-mono-font);
+  font-size: 10px;
+  line-height: 16px;
+  color: var(--sl-ink);
 }
 .social-employee-report .ser-main-num {
   font-size: 13px;
