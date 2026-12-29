@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
-  Check, ChevronDown, Lock, Mail, MessageCircle, Pencil, Plus, RefreshCw, Save, Trash2, Users, X,
+  Check, ChevronDown, Lock, Mail, MessageCircle, Pencil, Plus, Power, RefreshCw, Save, Trash2, Users, X,
 } from 'lucide-react'
 import { toast } from '../../../components/Toast'
 import {
@@ -155,6 +155,7 @@ export default function SocialAccess() {
   const [senderEditing, setSenderEditing] = useState(null)
   const [senderForm, setSenderForm] = useState(EMPTY_SENDER)
   const [senderSaving, setSenderSaving] = useState(false)
+  const [senderTogglingId, setSenderTogglingId] = useState('')
 
   const loadAll = useCallback(async () => {
     setLoading(true)
@@ -383,6 +384,26 @@ export default function SocialAccess() {
       toast('success', 'Email sender deleted.')
       await loadAll()
     } catch (e) { toast('error', e?.message || 'Could not delete the sender.') }
+  }
+  const toggleSenderActive = async (sender) => {
+    const next = sender.is_active === false
+    setSenderTogglingId(String(sender.id))
+    try {
+      await updateEmailSender(sender.id, { is_active: next })
+      setAccounts((prev) => ({
+        ...prev,
+        emails: (prev.emails || []).map((item) => (
+          String(item.id) === String(sender.id) ? { ...item, is_active: next } : item
+        )),
+      }))
+      toast('success', next
+        ? `${sender.email} enabled — now available in Bulk Email.`
+        : `${sender.email} disabled — hidden from Bulk Email.`)
+    } catch (e) {
+      toast('error', e?.message || 'Could not update sender status.')
+    } finally {
+      setSenderTogglingId('')
+    }
   }
   const testSender = async (sender) => {
     try {
@@ -634,6 +655,16 @@ export default function SocialAccess() {
                       onChange={(ids) => saveMembers('email', sender.id, ids)}
                     />
                     <div className="sacc-row-actions">
+                      <button
+                        type="button"
+                        className={`sacc-btn is-soft is-tiny${sender.is_active === false ? ' is-enable' : ''}`}
+                        onClick={() => toggleSenderActive(sender)}
+                        disabled={senderTogglingId === String(sender.id)}
+                        title={sender.is_active === false ? 'Enable email sender' : 'Disable email sender (hide from Bulk Email)'}
+                        aria-label={`${sender.is_active === false ? 'Enable' : 'Disable'} ${sender.email || 'email sender'}`}
+                      >
+                        <Power size={13} /> {senderTogglingId === String(sender.id) ? '…' : (sender.is_active === false ? 'Enable' : 'Disable')}
+                      </button>
                       <button
                         type="button"
                         className="sacc-btn is-soft is-tiny"

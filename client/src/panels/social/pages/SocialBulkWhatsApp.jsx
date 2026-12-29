@@ -181,6 +181,15 @@ export default function SocialBulkWhatsApp() {
     })
   }
 
+  // Recipient checkboxes are the single source of truth for who receives the
+  // message. When a source loads recipients, tick all valid ones by default so
+  // the operator can untick or Clear to narrow the send to specific people.
+  const replaceRecipients = useCallback((rows) => {
+    const unique = dedupeByPhone(rows)
+    setRecipients(unique)
+    setSelectedRecipients(unique.filter((r) => r.valid).map((r) => r.phone))
+  }, [])
+
   const finalizeCampaign = (data) => {
     const campaign = data?.campaign || {}
     const retryable = Array.isArray(data?.retryableRecipients)
@@ -209,7 +218,8 @@ export default function SocialBulkWhatsApp() {
         })
         return kept
       })
-      setSelectedRecipients([])
+      const retryPhones = retryable.map((r) => String(r.phone))
+      setSelectedRecipients((prev) => [...new Set([...prev.filter((p) => retryPhones.includes(String(p))), ...retryPhones])])
     }
     setActiveCampaignId(null)
     campaignIdRef.current = null
@@ -447,8 +457,7 @@ export default function SocialBulkWhatsApp() {
       }).filter((r) => r.phone)
       allRows.push(...rows)
     }
-    setRecipients(dedupeByPhone(allRows))
-    setSelectedRecipients([])
+    replaceRecipients(allRows)
   }
 
   const manualRecipients = useMemo(() => parsePhoneRecipientLines(manualLeadsText).map((lead) => ({
@@ -462,9 +471,8 @@ export default function SocialBulkWhatsApp() {
 
   useEffect(() => {
     if (mode !== 'manual' || manualMode !== 'write') return
-    setRecipients(dedupeByPhone(manualRecipients))
-    setSelectedRecipients([])
-  }, [mode, manualMode, manualRecipients])
+    replaceRecipients(manualRecipients)
+  }, [mode, manualMode, manualRecipients, replaceRecipients])
 
   const fetchStationRecipients = async () => {
     if (!selectedStations.length) return
@@ -487,8 +495,7 @@ export default function SocialBulkWhatsApp() {
           })
         })
       }
-      setRecipients(dedupeByPhone(all))
-      setSelectedRecipients([])
+      replaceRecipients(all)
     } catch (e) { toast('error', e?.message || 'Failed to fetch recipients') } finally { setFetchingRecipients(false) }
   }
 
@@ -505,13 +512,13 @@ export default function SocialBulkWhatsApp() {
       params.set('limit', '2000')
       const data = await apiGet(`/whatsapp/bulk/extractor-leads?${params.toString()}`)
       const list = Array.isArray(data?.leads) ? data.leads : []
-      const fresh = list.filter((lead) => !lead.used)
       setExtractorLeads(list)
       if (Array.isArray(data?.folders)) {
         setFolders([...data.folders].sort((a, b) => (Number(b.leadCount) || 0) - (Number(a.leadCount) || 0)))
       }
       setExtractorCounts(data?.counts || { total: 0, used: 0, available: 0 })
-      setExtractorSelected(extractorUsage === 'used' ? [] : fresh.slice(0, 500).map((lead) => lead.id))
+      // Nothing is ticked automatically: tick only the leads you want to message.
+      setExtractorSelected([])
     } catch (e) { toast('error', e?.message || 'Failed to load saved leads') } finally { setExtractorLoading(false) }
   }
 
@@ -531,8 +538,7 @@ export default function SocialBulkWhatsApp() {
       ngoId: '',
       valid: true,
     }))
-    setRecipients(dedupeByPhone(rows))
-    setSelectedRecipients([])
+    replaceRecipients(rows)
     toast('success', `${rows.length} saved lead(s) added to recipients`)
   }
 
@@ -564,17 +570,20 @@ export default function SocialBulkWhatsApp() {
         rows.forEach((r) => byPhone.set(String(r.phone), { ...(byPhone.get(String(r.phone)) || {}), ...r }))
         return [...byPhone.values()]
       })
-      setSelectedRecipients([])
+      const failedPhones = rows.map((r) => String(r.phone))
+      setSelectedRecipients((prev) => [...new Set([...prev.filter((p) => failedPhones.includes(String(p))), ...failedPhones])])
       hideFailedBannerFor(selectedAccountId, statusSummary.failed)
       toast('success', `${rows.length} failed recipient(s) loaded with reason. Select the ones to send again.`)
     } catch (e) { toast('error', e?.message || 'Could not load failed recipients') } finally { setLoadingFailed(false) }
   }
 
   const validRecipients = recipients.filter((r) => r.valid)
+  // Only the recipients with a ticked checkbox are sent, even if more were loaded.
+  const sendableRecipients = validRecipients.filter((r) => selectedRecipients.includes(r.phone))
 
   const handleSendAll = () => {
-    if (validRecipients.length === 0) {
-      toast('error', 'No valid recipients')
+    if (sendableRecipients.length === 0) {
+      toast('error', 'Tick the recipients you want to message before sending.')
       return
     }
     if (!selectedTemplate || !templates.some((t) => t.name === selectedTemplate)) {
@@ -583,7 +592,7 @@ export default function SocialBulkWhatsApp() {
         : 'Select an approved template before sending.')
       return
     }
-    setConfirmBulk({ visible: true, donorCount: validRecipients.length })
+    setConfirmBulk({ visible: true, donorCount: sendableRecipients.length })
   }
 
   const handleConfirmBulkSend = async () => {
@@ -608,7 +617,7 @@ export default function SocialBulkWhatsApp() {
       toast('error', 'Enter a value for each URL button parameter before sending.')
       return
     }
-    const queuedRecipients = validRecipients.map((r) => ({
+    const queuedRecipients = sendableRecipients.map((r) => ({
       phone: r.phone,
       name: r.name,
       parameters: paramsArr.map((v) => (v === '{{name}}' ? r.name : v)),
@@ -624,7 +633,7 @@ export default function SocialBulkWhatsApp() {
     // are deliberate operator sends, so they should not be blocked just because a
     // number was messaged in an earlier campaign. Extractor leads still keep the
     // global unused-only rule.
-    const allowResend = validRecipients.length > 0 && validRecipients.every((r) =>
+    const allowResend = sendableRecipients.length > 0 && sendableRecipients.every((r) =>
       r.retryFailed || r.source === 'manual' || r.source === 'sheet' || r.source === 'station' || r.source === 'failed')
     try {
       const campaign = await apiPost('/whatsapp/campaigns', {
@@ -704,7 +713,15 @@ export default function SocialBulkWhatsApp() {
   const validOnlyCount = recipients.filter((r) => r.valid && !r.failed).length
   const invalidOnlyCount = recipients.filter((r) => !r.valid).length
   const failedOnlyCount = recipients.filter((r) => r.failed).length
-  const extractorSelectedUnused = extractorLeads.filter((lead) => extractorSelected.includes(lead.id) && !lead.used).length
+  const visibleExtractorLeads = extractorLeads.slice(0, 500)
+  const extractorSelectedUnused = visibleExtractorLeads.filter((lead) => extractorSelected.includes(lead.id) && !lead.used).length
+  const allVisibleExtractorSelected = visibleExtractorLeads.length > 0 && visibleExtractorLeads.every((lead) => extractorSelected.includes(lead.id))
+  const toggleAllVisibleExtractor = () => {
+    const ids = new Set(visibleExtractorLeads.map((lead) => lead.id))
+    setExtractorSelected((prev) => allVisibleExtractorSelected
+      ? prev.filter((id) => !ids.has(id))
+      : [...new Set([...prev, ...visibleExtractorLeads.map((lead) => lead.id)])])
+  }
   const allVisibleSelected = filteredRecipients.length > 0 && filteredRecipients.every((r) => selectedRecipients.includes(r.phone))
   const selectedFolder = folders.find((f) => String(f.id) === String(folderId))
   const toggleRecipient = (phone) => setSelectedRecipients((prev) => (prev.includes(phone) ? prev.filter((x) => x !== phone) : [...prev, phone]))
@@ -889,7 +906,7 @@ export default function SocialBulkWhatsApp() {
                 <table>
                   <thead><tr><th /><th>Business</th><th>Phone</th><th>Status</th></tr></thead>
                   <tbody>
-                    {extractorLeads.slice(0, 200).map((lead) => (
+                    {visibleExtractorLeads.map((lead) => (
                       <tr key={lead.id}>
                         <td><input type="checkbox" checked={extractorSelected.includes(lead.id)} onChange={() => setExtractorSelected((prev) => (prev.includes(lead.id) ? prev.filter((x) => x !== lead.id) : [...prev, lead.id]))} /></td>
                         <td>{lead.displayName || '—'}</td>
@@ -902,8 +919,10 @@ export default function SocialBulkWhatsApp() {
                 </table>
               </div>
               <div className="bulk-subpanel-foot">
-                <button type="button" className="bulk-btn-primary" onClick={fetchExtractorRecipients} disabled={extractorSelectedUnused === 0}>Fetch Recipients</button>
-                <span className="bulk-muted">Auto-refreshes as you change filters</span>
+                <button type="button" className="bulk-btn-primary" onClick={fetchExtractorRecipients} disabled={extractorSelectedUnused === 0}>Fetch Recipients ({extractorSelectedUnused})</button>
+                <button type="button" className="bulk-link-btn" onClick={toggleAllVisibleExtractor} disabled={!visibleExtractorLeads.length}>{allVisibleExtractorSelected ? 'Deselect all shown' : 'Select all shown'}</button>
+                <button type="button" className="bulk-link-btn" onClick={() => setExtractorSelected([])} disabled={!extractorSelected.length}>Clear</button>
+                <span className="bulk-muted">Tick only the leads you want to message{extractorLeads.length > visibleExtractorLeads.length ? ` · showing ${visibleExtractorLeads.length} of ${extractorLeads.length}` : ''}</span>
               </div>
             </div>
           )}
@@ -930,16 +949,18 @@ export default function SocialBulkWhatsApp() {
 
           <div className="bulk-email-list-head">
             <span>
-              {filteredRecipients.length}{recipientStatusFilter === 'all' ? ` of ${recipients.length}` : ''} recipient{filteredRecipients.length === 1 ? '' : 's'} · {validRecipients.length.toLocaleString('en-IN')} valid{selectedFolder ? ` · ${selectedFolder.name}` : ''}{subcategory ? ` / ${subcategory}` : ''}
+              {filteredRecipients.length}{recipientStatusFilter === 'all' ? ` of ${recipients.length}` : ''} recipient{filteredRecipients.length === 1 ? '' : 's'} · {validRecipients.length.toLocaleString('en-IN')} valid · {sendableRecipients.length.toLocaleString('en-IN')} ticked{selectedFolder ? ` · ${selectedFolder.name}` : ''}{subcategory ? ` / ${subcategory}` : ''}
             </span>
             <div>
               <button
                 type="button"
                 className="bulk-link-btn"
-                onClick={() => setSelectedRecipients((prev) => [...new Set([...prev, ...filteredRecipients.map((r) => r.phone)])])}
+                onClick={() => setSelectedRecipients((prev) => allVisibleSelected
+                  ? prev.filter((phone) => !filteredRecipients.some((r) => r.phone === phone))
+                  : [...new Set([...prev, ...filteredRecipients.map((r) => r.phone)])])}
                 disabled={!filteredRecipients.length}
               >
-                Select all
+                {allVisibleSelected ? 'Deselect all' : 'Select all'}
               </button>
               <button type="button" className="bulk-link-btn" onClick={() => setSelectedRecipients([])} disabled={!selectedRecipients.length}>Clear</button>
             </div>
@@ -1105,9 +1126,10 @@ export default function SocialBulkWhatsApp() {
           )}
 
           <div className="bulk-email-actions">
+            <span className="bulk-muted">{sendableRecipients.length ? `Only the ${sendableRecipients.length} ticked recipient${sendableRecipients.length === 1 ? '' : 's'} will be messaged` : 'Tick the recipients you want to message'}</span>
             <button type="button" className="bulk-btn-soft" onClick={() => toast('success', 'Draft saved')}>Save draft</button>
-            <button type="button" className="bulk-btn-primary" onClick={handleSendAll} disabled={!validRecipients.length || !selectedTpl || bulkState.active || Boolean(activeCampaignId)}>
-              {bulkState.active ? 'Sending...' : activeCampaignId ? 'Campaign in progress' : `Send to ${validRecipients.length}`}
+            <button type="button" className="bulk-btn-primary" onClick={handleSendAll} disabled={!sendableRecipients.length || !selectedTpl || bulkState.active || Boolean(activeCampaignId)}>
+              {bulkState.active ? 'Sending...' : activeCampaignId ? 'Campaign in progress' : `Send to ${sendableRecipients.length}`}
             </button>
           </div>
         </section>

@@ -188,7 +188,9 @@ function smtpCheckMailbox(host, email, timeoutMs = SMTP_TIMEOUT_MS) {
   });
 }
 
-export async function validateEmailValue(value) {
+// Syntax, disposable-domain and domain-shape checks shared by the extractor
+// probe (validateEmailValue) and the pre-send check (validateEmailForDelivery).
+function checkEmailShape(value) {
   const email = String(value || '').trim().toLowerCase();
   if (!email || !EMAIL_RE.test(email) || email.length > 320) {
     return { valid: false, reason: 'invalid_syntax' };
@@ -203,6 +205,31 @@ export async function validateEmailValue(value) {
   }
   const root = domain.replace(/^www\./, '');
   if (DISPOSABLE.has(root)) return { valid: false, reason: 'disposable_domain' };
+  return { valid: true, email, root };
+}
+
+/**
+ * Pre-send check for bulk campaigns and mailbox compose/reply: syntax,
+ * disposable domain, and a real MX record. It deliberately skips the port-25
+ * SMTP RCPT probe: corporate gateways (Microsoft 365, Proofpoint, Trend Micro,
+ * bank mail servers) reject probes from an unknown host even when the mailbox
+ * is real, and cloud hosts often cannot reach port 25 at all. Treating those
+ * responses as "mailbox does not exist" blocked valid HDFC/ICICI/Kotak
+ * addresses before they were ever sent. The authenticated sender's SMTP
+ * response is the authoritative final check instead.
+ */
+export async function validateEmailForDelivery(value, { resolveHosts = resolveMailHosts } = {}) {
+  const shape = checkEmailShape(value);
+  if (!shape.valid) return { valid: false, reason: shape.reason };
+  const hosts = await resolveHosts(shape.root);
+  if (hosts.length === 0) return { valid: false, reason: 'no_mail_server' };
+  return { valid: true, reason: 'mx_ok' };
+}
+
+export async function validateEmailValue(value) {
+  const shape = checkEmailShape(value);
+  if (!shape.valid) return { valid: false, reason: shape.reason };
+  const { email, root } = shape;
 
   const hosts = await resolveMailHosts(root);
   if (hosts.length === 0) return { valid: false, reason: 'no_mail_server' };
