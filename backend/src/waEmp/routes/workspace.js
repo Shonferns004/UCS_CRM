@@ -6,7 +6,6 @@ import { config } from '../config.js';
 import { AppError, asyncRoute } from '../errors.js';
 import { wa } from '../whatsapp/manager.js';
 import {
-  getChatRow,
   getRecentMessages,
   listCalls,
   listChannelChats,
@@ -15,12 +14,6 @@ import {
   listGroupChats,
   listStatusUpdates,
 } from '../store.js';
-import {
-  canSeeChat,
-  isAdminUser,
-  ownChatJids,
-  phoneKey,
-} from '../visibility.js';
 
 export const workspaceRouter = express.Router();
 
@@ -66,22 +59,6 @@ function resolveAccount(req, _res, next) {
   return next();
 }
 
-/**
- * Employees may only touch group chats (shared with everyone) and their own
- * direct chats (the DM with their registered phone number). Admins see all.
- */
-function guardChatAccess(req, _res, next) {
-  (async () => {
-    if (isAdminUser(req.user)) return;
-    const jid = String(req.params.jid || '');
-    const own = await ownChatJids(req.accountId, req.user);
-    if (canSeeChat({ jid }, req.user, own)) return;
-    const row = await getChatRow(jid, req.accountId);
-    if (row && canSeeChat({ jid: row.jid, type: row.type }, req.user, own)) return;
-    throw new AppError(403, 'This chat belongs to another team member. You can only open your own chats and group chats.', 'chat_forbidden');
-  })().then(() => next(), next);
-}
-
 /* --------------------------- Accounts list -------------------------- */
 
 workspaceRouter.get('/wa/accounts', requireAuth, (req, res) => {
@@ -90,29 +67,18 @@ workspaceRouter.get('/wa/accounts', requireAuth, (req, res) => {
 
 /* ----------------------------- Chats ------------------------------ */
 
+// Shared team inbox: every signed-in employee sees all chats and groups of the
+// linked WhatsApp account(s), just like the admin.
 workspaceRouter.get('/chats', requireAuth, resolveAccount, asyncRoute(async (req, res) => {
-  const chats = await listChats(req.accountId);
-  if (isAdminUser(req.user)) {
-    res.json({ chats, accountId: req.accountId });
-    return;
-  }
-  const own = await ownChatJids(req.accountId, req.user);
-  res.json({ chats: chats.filter((chat) => canSeeChat(chat, req.user, own)), accountId: req.accountId });
+  res.json({ chats: await listChats(req.accountId), accountId: req.accountId });
 }));
 
 workspaceRouter.post('/chats/start', requireAuth, resolveAccount, asyncRoute(async (req, res) => {
-  if (!isAdminUser(req.user)) {
-    const ownKey = phoneKey(req.user.phone);
-    const requestedKey = phoneKey(req.body?.phone);
-    if (!ownKey || !requestedKey || requestedKey !== ownKey) {
-      throw new AppError(403, 'You can only start a chat with your own registered phone number. Group chats are shared automatically.', 'chat_forbidden');
-    }
-  }
   const chat = await req.session.startChat(req.body?.phone);
   res.status(201).json({ chat });
 }));
 
-workspaceRouter.patch('/chats/:jid', requireAuth, resolveAccount, guardChatAccess, asyncRoute(async (req, res) => {
+workspaceRouter.patch('/chats/:jid', requireAuth, resolveAccount, asyncRoute(async (req, res) => {
   const { archived, pinned, muted } = req.body || {};
   const flags = {};
   if (typeof archived === 'boolean') flags.archived = archived;
@@ -123,7 +89,7 @@ workspaceRouter.patch('/chats/:jid', requireAuth, resolveAccount, guardChatAcces
   res.json({ chat });
 }));
 
-workspaceRouter.get('/chats/:jid/messages', requireAuth, resolveAccount, guardChatAccess, asyncRoute(async (req, res) => {
+workspaceRouter.get('/chats/:jid/messages', requireAuth, resolveAccount, asyncRoute(async (req, res) => {
   const limit = Math.min(200, Math.max(1, Number(req.query.limit) || 80));
   const before = req.query.before != null ? Number(req.query.before) : null;
   const beforeId = typeof req.query.beforeId === 'string' ? req.query.beforeId : null;
@@ -131,24 +97,24 @@ workspaceRouter.get('/chats/:jid/messages', requireAuth, resolveAccount, guardCh
   res.json(result);
 }));
 
-workspaceRouter.post('/chats/:jid/read', requireAuth, resolveAccount, guardChatAccess, asyncRoute(async (req, res) => {
+workspaceRouter.post('/chats/:jid/read', requireAuth, resolveAccount, asyncRoute(async (req, res) => {
   const chat = await req.session.markRead(req.params.jid);
   res.json({ chat });
 }));
 
-workspaceRouter.delete('/chats/:jid/messages', requireAuth, resolveAccount, guardChatAccess, asyncRoute(async (req, res) => {
+workspaceRouter.delete('/chats/:jid/messages', requireAuth, resolveAccount, asyncRoute(async (req, res) => {
   const chat = await req.session.clearChatForMe(req.params.jid, req.user);
   res.json({ chat });
 }));
 
-workspaceRouter.post('/chats/:jid/messages', requireAuth, resolveAccount, guardChatAccess, asyncRoute(async (req, res) => {
+workspaceRouter.post('/chats/:jid/messages', requireAuth, resolveAccount, asyncRoute(async (req, res) => {
   const text = typeof req.body?.text === 'string' ? req.body.text : '';
   const quotedId = req.body?.quotedId ? String(req.body.quotedId) : null;
   const message = await req.session.sendText(req.params.jid, text, quotedId);
   res.status(201).json({ message });
 }));
 
-workspaceRouter.post('/chats/:jid/media', requireAuth, resolveAccount, guardChatAccess, upload.single('file'), asyncRoute(async (req, res) => {
+workspaceRouter.post('/chats/:jid/media', requireAuth, resolveAccount, upload.single('file'), asyncRoute(async (req, res) => {
   if (!req.file) throw new AppError(400, 'Choose a file to send.');
   const kind = ['image', 'video', 'audio', 'document'].includes(req.body?.kind) ? req.body.kind : detectKind(req.file);
   const message = await req.session.sendMedia(req.params.jid, req.file, {
@@ -160,18 +126,18 @@ workspaceRouter.post('/chats/:jid/media', requireAuth, resolveAccount, guardChat
   res.status(201).json({ message });
 }));
 
-workspaceRouter.post('/chats/:jid/messages/:messageId/react', requireAuth, resolveAccount, guardChatAccess, asyncRoute(async (req, res) => {
+workspaceRouter.post('/chats/:jid/messages/:messageId/react', requireAuth, resolveAccount, asyncRoute(async (req, res) => {
   const emoji = typeof req.body?.emoji === 'string' ? req.body.emoji.trim() : '';
   const reactions = await req.session.sendReaction(req.params.jid, req.params.messageId, emoji, req.user.name);
   res.json({ reactions });
 }));
 
-workspaceRouter.patch('/chats/:jid/messages/:messageId/star', requireAuth, resolveAccount, guardChatAccess, asyncRoute(async (req, res) => {
+workspaceRouter.patch('/chats/:jid/messages/:messageId/star', requireAuth, resolveAccount, asyncRoute(async (req, res) => {
   const message = await req.session.setStarred(req.params.jid, req.params.messageId, Boolean(req.body?.starred));
   res.json({ message });
 }));
 
-workspaceRouter.delete('/chats/:jid/messages/:messageId', requireAuth, resolveAccount, guardChatAccess, asyncRoute(async (req, res) => {
+workspaceRouter.delete('/chats/:jid/messages/:messageId', requireAuth, resolveAccount, asyncRoute(async (req, res) => {
   const scope = req.query.scope === 'everyone' ? 'everyone' : 'me';
   const result = await req.session.deleteMessage(req.params.jid, req.params.messageId, scope, req.user);
   res.json(result);
@@ -179,7 +145,7 @@ workspaceRouter.delete('/chats/:jid/messages/:messageId', requireAuth, resolveAc
 
 /* ----------------------------- Media ------------------------------ */
 
-workspaceRouter.get('/media/:jid/:messageId', requireMediaAuth, resolveAccount, guardChatAccess, asyncRoute(async (req, res) => {
+workspaceRouter.get('/media/:jid/:messageId', requireMediaAuth, resolveAccount, asyncRoute(async (req, res) => {
   const media = await req.session.resolveMedia(req.params.jid, req.params.messageId);
   if (!media?.absPath || !fs.existsSync(media.absPath)) throw new AppError(404, 'Media not found.');
   const mime = String(media.mime || 'application/octet-stream').split(';')[0].trim().toLowerCase();
@@ -198,28 +164,11 @@ workspaceRouter.get('/media/:jid/:messageId', requireMediaAuth, resolveAccount, 
 
 workspaceRouter.get('/contacts', requireAuth, resolveAccount, asyncRoute(async (req, res) => {
   const search = typeof req.query.search === 'string' ? req.query.search : '';
-  const contacts = await listContacts(req.accountId, search);
-  if (isAdminUser(req.user)) {
-    res.json({ contacts });
-    return;
-  }
-  const own = await ownChatJids(req.accountId, req.user);
-  const ownKey = phoneKey(req.user.phone);
-  res.json({
-    contacts: contacts.filter((contact) => (
-      own.has(contact.jid) || (ownKey && phoneKey(contact.phone) === ownKey)
-    )),
-  });
+  res.json({ contacts: await listContacts(req.accountId, search) });
 }));
 
 workspaceRouter.get('/calls', requireAuth, resolveAccount, asyncRoute(async (req, res) => {
-  const calls = await listCalls(req.accountId);
-  if (isAdminUser(req.user)) {
-    res.json({ calls });
-    return;
-  }
-  const own = await ownChatJids(req.accountId, req.user);
-  res.json({ calls: calls.filter((call) => canSeeChat({ jid: call.chatJid, type: 'dm' }, req.user, own)) });
+  res.json({ calls: await listCalls(req.accountId) });
 }));
 
 workspaceRouter.get('/status-updates', requireAuth, resolveAccount, asyncRoute(async (req, res) => {

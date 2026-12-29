@@ -4,7 +4,6 @@ import { config } from './config.js';
 import { setIO } from './realtime.js';
 import { wa } from './whatsapp/manager.js';
 import { logInfo } from './logger.js';
-import { phoneKey } from './visibility.js';
 
 function accountsFor(user) {
   const statuses = wa.getStatuses();
@@ -44,13 +43,7 @@ export function initWaEmpSockets(server) {
     const { user } = socket;
     socket.join('waemp:workspace');
     socket.join(`waemp:user:${user.id}`);
-    if (user.role === 'admin') {
-      socket.join('waemp:admins');
-    } else {
-      // Employees receive direct-chat realtime events only for their own number.
-      const key = phoneKey(user.phone);
-      if (key) socket.join(`waemp:dm:${key}`);
-    }
+    if (user.role === 'admin') socket.join('waemp:admins');
 
     socket.emit('wa:accounts', accountsFor(user));
 

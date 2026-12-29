@@ -378,7 +378,7 @@ function ChatSidebar({
       {/* Quick filters over the chat list. Toggle buttons, not tabs: the tab bar above already is one. */}
       {activeTab === 'chats' && (
         <div className="chat-filters" role="group" aria-label={t('chats.filters.label')}>
-          {(froMode ? CHAT_LIST_FILTERS.filter(filter => filter !== 'direct') : CHAT_LIST_FILTERS).map(filter => (
+          {CHAT_LIST_FILTERS.map(filter => (
             <button
               key={filter}
               type="button"
