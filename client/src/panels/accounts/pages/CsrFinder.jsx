@@ -151,7 +151,6 @@ export default function CsrFinder() {
   const [folders, setFolders] = useState([]);
   const [folderId, setFolderId] = useState("");
   const [newFolderName, setNewFolderName] = useState("");
-  const [selectedIds, setSelectedIds] = useState([]);
   const [savingFolder, setSavingFolder] = useState(false);
 
   const applyData = useCallback((res) => {
@@ -222,7 +221,7 @@ export default function CsrFinder() {
           clearInterval(timer);
           if (res.status === "done") {
             setNotice(
-              `Screener scan finished: checked ${res.processed || 0}, eligible ${res.eligible || 0}, soon eligible ${res.near || 0}. Email lookup starts automatically for new leads.`
+              `Screener scan finished: checked ${res.processed || 0}, eligible ${res.eligible || 0}, soon eligible ${res.near || 0}. Results auto-save into the selected folder (deduped). Email lookup runs automatically for new leads.`
             );
           } else if (res.status === "failed") {
             setError(res.error || "Screener scan failed.");
@@ -264,7 +263,7 @@ export default function CsrFinder() {
           clearInterval(timer);
           if (job.status === "done") {
             setNotice((prev) =>
-              `Email lookup finished: checked ${job.processed || 0} companies, found emails for ${job.found || 0}.`
+              `Email lookup finished: checked ${job.processed || 0} companies, found emails for ${job.found || 0}. Newly contactable companies auto-saved into the folder (deduped).`
             );
           } else if (job.status === "failed") {
             setError(job.error || "Email lookup failed.");
@@ -312,18 +311,26 @@ export default function CsrFinder() {
     };
   }, [infoOpen]);
 
+  const selectedFolder = folders.find((f) => String(f.id) === String(folderId)) || null;
+  const hasSelectedFolder = Boolean(selectedFolder);
+
   const startScan = async () => {
     setError("");
     setNotice("");
+    if (!hasSelectedFolder) {
+      setError("Select a folder first — scanned companies will be saved there.");
+      return;
+    }
     try {
       const res = await apiPost("/csr/screener/sync", {
         limit: Number(limit) || 0,
         refreshDays: rescanAll ? 0 : 7,
+        folderId,
       });
       setData((prev) => ({ ...prev, job: res.job || { status: "running", log: [] } }));
       setNotice(
         res.started
-          ? "Screener scan started. Emails are found automatically after the scan finishes."
+          ? `Screener scan started. Eligible & soon-eligible companies auto-save into "${selectedFolder?.name || "your folder"}" after the scan (deduped, one lead per company).`
           : "Screener scan is already running."
       );
     } catch (e) {
@@ -340,14 +347,7 @@ export default function CsrFinder() {
     }
   };
 
-  const toggleSelect = (id) => {
-    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
-  };
-
-  const switchTab = (next) => {
-    setTab(next);
-    setSelectedIds([]);
-  };
+  const switchTab = (next) => setTab(next);
 
   const createFolderOnly = async () => {
     const name = newFolderName.trim();
@@ -361,54 +361,12 @@ export default function CsrFinder() {
     try {
       const res = await apiPost("/maps-folders", { name });
       const folder = res?.folder;
-      setNotice(`Folder "${folder?.name || name}" created. Now click Save selected / Save all to copy companies into it.`);
+      setNotice(`Folder "${folder?.name || name}" created. It is now the destination — scanning is unlocked and results will auto-save into it.`);
       if (folder?.id) setFolderId(String(folder.id));
       setNewFolderName("");
       await loadFolders();
     } catch (e) {
       setError(e?.message || "Failed to create folder");
-    } finally {
-      setSavingFolder(false);
-    }
-  };
-
-  const saveToFolder = async (useAll) => {
-    const usingNew = Boolean(newFolderName.trim()) || folderId === "__new__";
-    if (usingNew && !newFolderName.trim()) {
-      setError("Enter a folder name to create.");
-      return;
-    }
-    if (!usingNew && !folderId) {
-      setError("Choose a folder or type a new folder name.");
-      return;
-    }
-    if (!useAll && selectedIds.length === 0) {
-      setError("Select at least one company (or use Save all).");
-      return;
-    }
-    setSavingFolder(true);
-    setError("");
-    setNotice("");
-    try {
-      const body = {
-        ...(usingNew ? { folderName: newFolderName.trim() } : { folderId }),
-        ...(useAll ? { scope: tab === "near" ? "near" : "eligible" } : { ids: selectedIds }),
-      };
-      const res = await apiPost("/csr/screener/folders/save", body, 180000);
-      const folder = res?.folder;
-      setNotice(
-        `Saved ${res?.companiesSaved ?? 0} compan${res?.companiesSaved === 1 ? "y" : "ies"} (${res?.saved ?? 0} lead${res?.saved === 1 ? "" : "s"}) to folder "${folder?.name || ""}".` +
-          `${res?.skipped ? ` ${res.skipped} skipped (no email/phone).` : ""}` +
-          `${res?.phoneLeads ? ` ${res.phoneLeads} mobile number(s) queued for WhatsApp check.` : ""}` +
-          ` Saved companies were removed from your scraped list — use them in Bulk Email or Bulk WhatsApp → Saved Leads.`
-      );
-      if (folder?.id) setFolderId(String(folder.id));
-      setNewFolderName("");
-      setSelectedIds([]);
-      await loadFolders();
-      await load();
-    } catch (e) {
-      setError(e?.message || "Failed to save to folder");
     } finally {
       setSavingFolder(false);
     }
@@ -627,9 +585,10 @@ export default function CsrFinder() {
                   <div style={infoSectionTitle}>Automatic emails &amp; mobiles</div>
                   <p style={infoText}>
                     When the scan finishes, emails and mobile numbers are found automatically for newly eligible /
-                    soon-eligible companies — no separate email button. Save ready companies into folders (same as AI
-                    Scrapper) for Bulk Email and Bulk WhatsApp. Everything you scrape is private to your login —
-                    other users never see your list, and saved companies leave your list.
+                    soon-eligible companies — no separate email button. Pick a folder first, then save ready companies
+                    (one deduped lead per company, like AI Scrapper) for Bulk Email and Bulk WhatsApp. Everything you
+                    scrape is private to your login — other users never see your list, and saved companies leave your
+                    list.
                   </p>
                 </section>
 
@@ -782,12 +741,81 @@ export default function CsrFinder() {
             </span>
             Re-check companies already scanned
           </button>
+
+          <label className="mp-field" style={{ flex: "1 1 260px", minWidth: 220 }}>
+            <span style={{ fontSize: 11.5, fontWeight: 600, color: "var(--mp-ink-soft)" }}>
+              Save companies in folder *
+            </span>
+            <select
+              className="mp-input mp-select"
+              value={folderId}
+              onChange={(e) => {
+                setFolderId(e.target.value);
+                if (e.target.value !== "__new__") setNewFolderName("");
+              }}
+              aria-label="Destination folder for CSR companies"
+            >
+              <option value="">Select folder…</option>
+              {folders.map((f) => {
+                const count = Number(f.leadCount) || 0;
+                return (
+                  <option key={f.id} value={String(f.id)}>
+                    {f.name}
+                    {f.ownerName ? ` — ${f.ownerName}` : ""} ({count} lead{count === 1 ? "" : "s"})
+                  </option>
+                );
+              })}
+              <option value="__new__">＋ New folder…</option>
+            </select>
+          </label>
+          {folderId === "__new__" && (
+            <>
+              <label className="mp-field" style={{ flex: "1 1 200px", minWidth: 180 }}>
+                <span style={{ fontSize: 11.5, fontWeight: 600, color: "var(--mp-ink-soft)" }}>New folder name</span>
+                <input
+                  className="mp-input"
+                  value={newFolderName}
+                  onChange={(e) => setNewFolderName(e.target.value)}
+                  placeholder="e.g. CSR eligible companies"
+                />
+              </label>
+              <button
+                type="button"
+                className="mp-btn mp-btn-ghost"
+                onClick={createFolderOnly}
+                disabled={savingFolder || !newFolderName.trim()}
+                title="Create the folder first, then scanning unlocks"
+              >
+                + Create folder
+              </button>
+            </>
+          )}
+          <button
+            type="button"
+            className="mp-mini-btn"
+            onClick={() => loadFolders()}
+            title="Refresh folders"
+            aria-label="Refresh folders"
+          >
+            ↻
+          </button>
         </div>
 
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-          <button type="button" className="mp-btn mp-btn-primary mp-btn-lg" onClick={startScan} disabled={running}>
+          <button
+            type="button"
+            className="mp-btn mp-btn-primary mp-btn-lg"
+            onClick={startScan}
+            disabled={running || !hasSelectedFolder}
+            title={hasSelectedFolder ? "Start scanning your private list" : "Select a folder first to enable scanning"}
+          >
             {running ? "Screener scan running..." : "Sync eligible companies"}
           </button>
+          {!hasSelectedFolder && !running && (
+            <span style={{ fontSize: 11.5, color: "var(--mp-ink-soft)" }}>
+              Select a folder above first — companies will go into that folder.
+            </span>
+          )}
           {running && (
             <button type="button" className="mp-btn mp-btn-ghost" onClick={stopScan}>
               Stop
@@ -895,11 +923,42 @@ export default function CsrFinder() {
           <div>
             <h2>Eligible companies</h2>
             <p>
-              Only companies you scraped are shown here. Tick companies to save them into a folder for Bulk Email /
-              Bulk WhatsApp — once saved to a folder, a company leaves this list.
+              Only companies you scraped are shown here. Pick the destination folder in Run CSR scan above — every scan
+              auto-saves results into it (deduped, one lead per company), so saved companies leave this list.
             </p>
           </div>
         </div>
+
+        {/* Destination chosen in Run CSR scan above — every scan auto-saves into it */}
+        <div
+          style={{
+            display: "flex",
+            gap: 10,
+            flexWrap: "wrap",
+            alignItems: "center",
+            padding: "10px 12px",
+            border: "1px solid var(--mp-line)",
+            borderRadius: 14,
+            background: "var(--mp-container-low)",
+          }}
+        >
+          <span style={{ fontSize: 12, color: "var(--mp-ink-soft)" }}>
+            Destination folder:{" "}
+            <strong style={{ color: "var(--mp-ink)" }}>
+              {hasSelectedFolder ? selectedFolder.name : "not selected — choose it in Run CSR scan above"}
+            </strong>
+          </span>
+          <span className={`mp-pill ${hasSelectedFolder ? "is-green" : ""}`}>
+            Auto-save {hasSelectedFolder ? "ON" : "OFF"}
+          </span>
+          <span style={{ fontSize: 11.5, color: "var(--mp-ink-soft)" }}>
+            After every scan, eligible &amp; soon-eligible companies are saved here automatically — one deduped lead
+            per company, duplicates skipped (like AI Scrapper).
+          </span>
+        </div>
+        <p className="mp-hint" style={{ margin: 0 }}>
+          Find saved leads in Bulk Email → Saved Leads or Bulk WhatsApp → Saved Leads.
+        </p>
 
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
           <button
@@ -928,24 +987,6 @@ export default function CsrFinder() {
               Clear
             </button>
           )}
-          {shown.length > 0 && (
-            <button
-              type="button"
-              className="mp-mini-btn"
-              onClick={() => {
-                const ids = shown.map((c) => c.id);
-                const allShownSelected = ids.every((id) => selectedIds.includes(id));
-                setSelectedIds((prev) =>
-                  allShownSelected ? prev.filter((id) => !ids.includes(id)) : [...new Set([...prev, ...ids])]
-                );
-              }}
-            >
-              {shown.every((c) => selectedIds.includes(c.id)) ? "Unselect all shown" : "Select all shown"}
-            </button>
-          )}
-          <span style={{ fontSize: 11.5, color: "var(--mp-ink-soft)" }}>
-            {selectedIds.length} selected
-          </span>
         </div>
 
         {loading && sourceList.length === 0 && <div className="mp-empty-note">Loading Screener companies...</div>}
@@ -994,13 +1035,7 @@ export default function CsrFinder() {
                         alignItems: "center",
                       }}
                     >
-                      <label style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", cursor: "pointer" }}>
-                        <input
-                          type="checkbox"
-                          checked={selectedIds.includes(c.id)}
-                          onChange={() => toggleSelect(c.id)}
-                          style={{ accentColor: "var(--mp-primary)" }}
-                        />
+                      <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
                         <strong style={{ fontSize: 13.5, color: "var(--mp-ink)" }}>{c.company_name}</strong>
                         {c.symbol && <span className="mp-pill">{c.symbol}</span>}
                         {c.financial_year && <span className="mp-pill is-blue">{c.financial_year}</span>}
@@ -1009,7 +1044,7 @@ export default function CsrFinder() {
                             ~{c.years_to_eligibility} yr{Number(c.years_to_eligibility) > 1 ? "s" : ""} to eligibility
                           </span>
                         )}
-                      </label>
+                      </div>
                       <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                         {c.screener_url && !/tickertape\./i.test(c.screener_url) && (
                           <a
@@ -1090,117 +1125,6 @@ export default function CsrFinder() {
         )}
       </section>
 
-      {/* Folders */}
-      <section className="mp-card mp-folders-card" aria-label="Saved folders">
-        <div className="mp-folders-head">
-          <div className="mp-card-head">
-            <span className="mp-card-icon">
-              <Icon name="folder" size={19} />
-            </span>
-            <div>
-              <h2>Folders</h2>
-              <p>
-                Same folders as AI Scrapper. Pick one in Bulk Email → Saved Leads or Bulk WhatsApp → Saved Leads.
-                Selected companies are saved with all found emails and mobiles.
-              </p>
-            </div>
-          </div>
-          <button type="button" className="mp-mini-btn" onClick={() => loadFolders()}>
-            Refresh
-          </button>
-        </div>
-
-        {folders.length === 0 ? (
-          <div className="mp-empty-note">No folders yet. Type a new folder name below and save.</div>
-        ) : (
-          <div className="mp-folder-cards">
-            {folders.map((f) => {
-              const active = String(folderId) === String(f.id) && !newFolderName.trim();
-              const count = Number(f.leadCount) || 0;
-              return (
-                <button
-                  key={f.id}
-                  type="button"
-                  className={`mp-folder-card${active ? " is-active" : ""}`}
-                  onClick={() => {
-                    setFolderId(String(f.id));
-                    setNewFolderName("");
-                  }}
-                  title={f.name}
-                >
-                  <span className="mp-folder-card-icon">
-                    <Icon name="folder" size={16} />
-                  </span>
-                  <span className="mp-folder-card-body">
-                    <strong>{f.name}</strong>
-                    <span>
-                      {f.ownerName ? `${f.ownerName} · ` : ""}
-                      {count} lead{count === 1 ? "" : "s"}
-                    </span>
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        )}
-
-        <div
-          style={{
-            display: "flex",
-            gap: 10,
-            flexWrap: "wrap",
-            alignItems: "flex-end",
-            borderTop: "1px solid var(--mp-line)",
-            paddingTop: 12,
-          }}
-        >
-          <label className="mp-field" style={{ flex: "1 1 230px" }}>
-            <span style={{ fontSize: 11.5, fontWeight: 600, color: "var(--mp-ink-soft)" }}>
-              New folder name (leave empty to use the selected folder)
-            </span>
-            <input
-              className="mp-input"
-              value={newFolderName}
-              onChange={(e) => setNewFolderName(e.target.value)}
-              placeholder="e.g. CSR eligible companies"
-            />
-          </label>
-          <button
-            type="button"
-            className="mp-btn mp-btn-ghost"
-            onClick={createFolderOnly}
-            disabled={savingFolder || !newFolderName.trim()}
-            title="Create this folder without saving companies yet"
-          >
-            + Create folder
-          </button>
-          <button
-            type="button"
-            className="mp-btn mp-btn-primary"
-            onClick={() => saveToFolder(false)}
-            disabled={savingFolder || selectedIds.length === 0}
-            title={selectedIds.length === 0 ? "Tick company checkboxes first, or use Save all" : "Save selected companies into the folder"}
-          >
-            {savingFolder ? "Saving..." : `Save selected (${selectedIds.length})`}
-          </button>
-          <button
-            type="button"
-            className="mp-btn mp-btn-soft"
-            onClick={() => saveToFolder(true)}
-            disabled={savingFolder || sourceList.length === 0}
-            title="Save every company in this tab into the folder"
-          >
-            {savingFolder
-              ? "Saving..."
-              : `Save all ${tab === "near" ? "soon eligible" : "eligible"} (${tab === "near" ? data.nearCompanies.length : data.companies.length})`}
-          </button>
-        </div>
-        <p className="mp-hint" style={{ margin: 0 }}>
-          Saves one lead per company email (ready for Bulk Email) and mobile numbers (queued for WhatsApp validation).
-          Only companies with an email or mobile are saved. Once a company is saved it is removed from your scraped
-          list and won&apos;t be offered for saving again. Folder labels: CSR Eligible / CSR Soon Eligible.
-        </p>
-      </section>
     </div>
   );
 }

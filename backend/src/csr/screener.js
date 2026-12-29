@@ -43,6 +43,7 @@ let lastRequestAt = 0;
 // are kept per owner id instead of one global job.
 const scanJobs = new Map(); // ownerUserId -> job
 const emailJobs = new Map(); // ownerUserId -> job
+const autoSaveChains = new Map(); // ownerUserId -> promise (serialises auto-saves)
 
 const ownerKey = (value) => String(value ?? '').trim();
 
@@ -835,7 +836,7 @@ async function fetchCompanyHtml(url) {
 export function getScreenerJob(ownerUserId) {
   const job = scanJobs.get(ownerKey(ownerUserId));
   if (!job) return { status: 'idle', log: [] };
-  const { cancelRequested: _cancel, ownerUserId: _owner, ...rest } = job;
+  const { cancelRequested: _cancel, ownerUserId: _owner, user: _user, ...rest } = job;
   return { ...rest, log: [...job.log] };
 }
 
@@ -849,13 +850,33 @@ export function stopScreenerSync(ownerUserId) {
   return false;
 }
 
-export function startScreenerSync({ limit, refreshDays, ownerUserId } = {}) {
+export async function startScreenerSync({ limit, refreshDays, ownerUserId, folderId, user } = {}) {
   const owner = ownerKey(ownerUserId);
   if (!owner) throw Object.assign(new Error('A signed-in user is required to run a scan.'), { status: 400 });
   const existing = scanJobs.get(owner);
   if (existing && existing.status === 'running') {
     return { started: false, job: getScreenerJob(owner) };
   }
+
+  // Destination folder: scanned eligible/soon-eligible companies are auto-saved
+  // here (deduped like AI Scrapper) after the scan and after email lookup.
+  let autoFolderId = null;
+  if (folderId !== undefined && folderId !== null && String(folderId).trim() !== '') {
+    const id = String(folderId).trim();
+    if (!UUID_RE.test(id)) throw Object.assign(new Error('Invalid folder id.'), { status: 400 });
+    const folderRes = await db._pool.query(
+      "SELECT id, name, owner_user_id FROM extractor_folders WHERE id = $1 AND workspace_id = 'default'",
+      [id],
+    );
+    const folder = folderRes.rows[0] || null;
+    if (!folder) throw Object.assign(new Error('Folder not found.'), { status: 404 });
+    const restrictedOwner = await extractorOwnerScope(user);
+    if (restrictedOwner && String(folder.owner_user_id || '') !== String(restrictedOwner)) {
+      throw Object.assign(new Error('Folder not found.'), { status: 404 });
+    }
+    autoFolderId = folder.id;
+  }
+
   // limit 0 = all companies in the sitemap; default 25 for a quick run.
   const rawLimit = limit === undefined || limit === null || limit === '' ? 25 : Number(limit);
   const maxCompanies = Number.isFinite(rawLimit) ? Math.max(0, Math.min(20000, Math.round(rawLimit))) : 25;
@@ -863,6 +884,10 @@ export function startScreenerSync({ limit, refreshDays, ownerUserId } = {}) {
 
   const job = {
     ownerUserId: owner,
+    folderId: autoFolderId,
+    user: user
+      ? { id: owner, role: user.role, email: user.email, name: user.name, department: user.department }
+      : { id: owner },
     status: 'running',
     startedAt: new Date().toISOString(),
     finishedAt: null,
@@ -877,6 +902,7 @@ export function startScreenerSync({ limit, refreshDays, ownerUserId } = {}) {
     log: [],
     error: null,
     cancelRequested: false,
+    autoSave: null,
   };
   scanJobs.set(owner, job);
   const minDelay = envInt('SCREENER_MIN_DELAY_MS', 4000, 0, 60000);
@@ -885,6 +911,7 @@ export function startScreenerSync({ limit, refreshDays, ownerUserId } = {}) {
     job,
     `Starting your private Screener scan (limit=${maxCompanies || 'all'}, refreshDays=${refresh}, delay ${(minDelay / 1000).toFixed(1)}-${(maxDelay / 1000).toFixed(1)}s)...`,
   );
+  if (autoFolderId) pushLog(job, 'Results will auto-save into your selected folder (one deduped lead per company).');
 
   void runScreenerJob(job, maxCompanies, refresh, owner);
   return { started: true, job: getScreenerJob(owner) };
@@ -995,7 +1022,70 @@ async function runScreenerJob(job, maxCompanies, refreshDays, ownerUserId) {
     job.error = err?.message || 'Screener scan failed';
     job.finishedAt = new Date().toISOString();
     pushLog(job, `Failed: ${job.error}`);
+  } finally {
+    // Every scan (done / stopped / failed) auto-saves its results into the
+    // folder chosen for the run — deduped on every run, like AI Scrapper.
+    // Keep the job in 'running' until the save finishes so the UI's next poll
+    // already sees the filed companies.
+    const finalStatus = job.status;
+    job.status = 'running';
+    try {
+      await autoSaveJobFolder(job, finalStatus === 'done' ? 'scan finished' : `scan ${finalStatus || 'ended'}`);
+    } finally {
+      job.status = finalStatus;
+    }
   }
+}
+
+/**
+ * Auto-save the owner's eligible + soon-eligible companies that are not yet in a
+ * folder into the job's chosen folder. Runs on every scan and again after the
+ * automatic email lookup; saveScreenerCompaniesToFolder dedupes every time (one
+ * lead per company — duplicates / already-saved companies are skipped).
+ * Auto-saves for the same owner are chained so scans and email lookup never
+ * race each other.
+ */
+async function autoSaveJobFolder(job, trigger) {
+  if (!job?.folderId || !job?.ownerUserId) return null;
+  const key = ownerKey(job.ownerUserId);
+  const previous = autoSaveChains.get(key) || Promise.resolve();
+  const run = previous.catch(() => {}).then(async () => {
+    try {
+      const result = await saveScreenerCompaniesToFolder({
+        folderId: job.folderId,
+        scope: 'all',
+        user: job.user || { id: job.ownerUserId },
+      });
+      const parts = [];
+      if (result.companiesSaved) parts.push(`${result.companiesSaved} saved to "${result.folder.name}"`);
+      if (result.duplicates) parts.push(`${result.duplicates} duplicate skipped`);
+      if (result.skipped) parts.push(`${result.skipped} skipped without contact`);
+      if (parts.length) pushLog(job, `Auto-save (${trigger}): ${parts.join(', ')}.`);
+      job.autoSave = {
+        saved: result.companiesSaved,
+        duplicates: result.duplicates,
+        skipped: result.skipped,
+        folder: result.folder,
+        at: new Date().toISOString(),
+      };
+    } catch (err) {
+      pushLog(job, `Auto-save failed: ${err?.message || err}`);
+    }
+  });
+  autoSaveChains.set(key, run);
+  try {
+    await run;
+  } finally {
+    if (autoSaveChains.get(key) === run) autoSaveChains.delete(key);
+  }
+  return job.autoSave || null;
+}
+
+/** After an automatic email lookup finishes, push the newly enriched companies to the scan's folder. */
+async function autoSaveAfterEmailLookup(ownerUserId) {
+  const scanJob = scanJobs.get(ownerKey(ownerUserId));
+  if (!scanJob?.folderId) return null;
+  return autoSaveJobFolder(scanJob, 'email lookup finished');
 }
 
 // ---------------------------------------------------------------------------
@@ -1300,8 +1390,10 @@ async function upsertFolderLead(row) {
     return { id: res.rows[0]?.id, withPhone: Boolean(row.phoneE164) };
   } catch (err) {
     // Phone already belongs to another lead under the unique phone index:
-    // keep the email row but drop the phone from it.
+    // keep the email row but drop the phone from it. A phone-only company is
+    // skipped instead of inserting an empty lead (no email, no phone).
     if (err?.code === '23505' && row.phoneE164) {
+      if (!row.email) return { id: null, withPhone: false, skipped: true };
       params[4] = null;
       params[5] = null;
       params[6] = null;
@@ -1312,11 +1404,19 @@ async function upsertFolderLead(row) {
   }
 }
 
+/** Stable company identity used to dedupe CSR leads across scans and user pools. */
+function csrCompanyKey(name) {
+  return normalizeCompanyName(name) || String(name || '').trim().toLowerCase();
+}
+
 /**
  * Copy eligible / soon-eligible Screener companies into an extractor folder
  * (the same folder system Bulk Email "Saved Leads" and Bulk WhatsApp read).
- * One lead row per company email; mobile numbers are attached and queued for
- * WhatsApp validation.
+ *
+ * One lead per company (like AI Scrapper): the primary email and first free
+ * mobile number are attached. A company already saved to ANY folder (or with a
+ * mobile number already on another lead) is skipped as a duplicate — never
+ * added again. Saved and duplicate companies leave the scraped list.
  */
 export async function saveScreenerCompaniesToFolder({ folderId, folderName, ids, scope = 'eligible', user } = {}) {
   const creator = user?.email || user?.name || user?.id || null;
@@ -1395,63 +1495,92 @@ export async function saveScreenerCompaniesToFolder({ folderId, folderName, ids,
   let savedRows = 0;
   let phoneLeads = 0;
   let skipped = 0;
+  let duplicates = 0;
   const savedCompanyIds = [];
+  const duplicateCompanyIds = [];
   const folderOwner = folder.owner_user_id || ownerUserId;
 
+  // Dedupe like AI Scrapper: a company already saved to any folder (from any
+  // user pool) is skipped, and a mobile number already on another saved lead is
+  // never attached twice.
+  const existingLeads = await db._pool.query(
+    `SELECT display_name, folder_id,
+            regexp_replace(COALESCE(phone_e164, ''), '[^0-9]', '', 'g') AS phone_digits
+       FROM extractor_leads
+      WHERE workspace_id = 'default'
+        AND 'Screener CSR' = ANY(COALESCE(source_names, '{}'))`,
+  );
+  const existingByName = new Map();
+  const existingPhones = new Set();
+  for (const row of existingLeads.rows) {
+    const key = csrCompanyKey(row.display_name);
+    if (key && !existingByName.has(key)) existingByName.set(key, row);
+    if (row.phone_digits) existingPhones.add(row.phone_digits);
+  }
+  const seenKeys = new Set();
+
   for (const company of companies) {
-    const emails = [...new Set((company.company_emails || []).map((e) => String(e).toLowerCase()).filter(Boolean))];
-    const phones = [...new Set((company.phones || []).map((p) => String(p).replace(/\D/g, '')).filter((p) => /^91[6-9]\d{9}$/.test(p)))];
-    const tasks = [];
-    if (emails.length) {
-      emails.forEach((email, index) => {
-        tasks.push({ email, phone: index === 0 ? phones[0] || null : null });
-      });
-      phones.slice(1).forEach((phone) => tasks.push({ email: null, phone }));
-    } else {
-      phones.forEach((phone) => tasks.push({ email: null, phone }));
+    const key = csrCompanyKey(company.company_name);
+    if (!key || existingByName.has(key) || seenKeys.has(key)) {
+      duplicates += 1;
+      duplicateCompanyIds.push(company.id);
+      continue;
     }
-    if (!tasks.length) {
+
+    const email = (company.company_emails || [])
+      .map((e) => String(e).trim().toLowerCase())
+      .find(Boolean) || null;
+    const phones = [...new Set(
+      (company.phones || [])
+        .map((p) => String(p).replace(/\D/g, ''))
+        .filter((p) => /^91[6-9]\d{9}$/.test(p)),
+    )];
+    const phoneDigits = phones.find((p) => !existingPhones.has(p)) || '';
+    if (!email && !phoneDigits) {
       skipped += 1;
       continue;
     }
 
-    let companySaved = false;
-    for (const task of tasks) {
-      const suffix = task.email ? `email:${task.email}` : `phone:${task.phone}`;
-      const rowHash = crypto.createHash('sha1').update(`screener-csr:${company.id}:${suffix}`).digest('hex').slice(0, 16);
-      const phoneDigits = task.phone || '';
-      const phoneE164 = phoneDigits ? `+91${phoneDigits.slice(2)}` : null;
-      const phoneRaw = phoneDigits ? `+91 ${phoneDigits.slice(2, 7)} ${phoneDigits.slice(7)}` : null;
-      const res = await upsertFolderLead({
-        displayName: company.company_name,
-        categoryLabel: company.eligible ? 'CSR Eligible' : 'CSR Soon Eligible',
-        website: company.website,
-        email: task.email,
-        phoneE164,
-        phoneRaw,
-        sourceUrl: company.screener_url,
-        rowHash,
-        folderId: folder.id,
-        ownerUserId: folderOwner,
-      });
-      savedRows += 1;
-      if (res.withPhone) phoneLeads += 1;
-      companySaved = true;
+    // Identity-based key: the same company never gets a second lead row.
+    const rowHash = crypto.createHash('sha1').update(`screener-csr:${key}`).digest('hex').slice(0, 16);
+    const phoneE164 = phoneDigits ? `+91${phoneDigits.slice(2)}` : null;
+    const phoneRaw = phoneDigits ? `+91 ${phoneDigits.slice(2, 7)} ${phoneDigits.slice(7)}` : null;
+    const res = await upsertFolderLead({
+      displayName: company.company_name,
+      categoryLabel: company.eligible ? 'CSR Eligible' : 'CSR Soon Eligible',
+      website: company.website,
+      email,
+      phoneE164,
+      phoneRaw,
+      sourceUrl: company.screener_url,
+      rowHash,
+      folderId: folder.id,
+      ownerUserId: folderOwner,
+    });
+    if (res?.skipped) {
+      duplicates += 1;
+      duplicateCompanyIds.push(company.id);
+      continue;
     }
-    if (companySaved) {
-      companiesSaved += 1;
-      savedCompanyIds.push(company.id);
-    }
+    savedRows += 1;
+    if (res.withPhone) phoneLeads += 1;
+    companiesSaved += 1;
+    savedCompanyIds.push(company.id);
+    seenKeys.add(key);
+    existingByName.set(key, { folder_id: folder.id });
+    if (phoneDigits) existingPhones.add(phoneDigits);
   }
 
   // Mark filed companies so they disappear from the scraped list / counts and
-  // are not offered for folder saving again.
-  if (savedCompanyIds.length) {
+  // are not offered for folder saving again. Duplicates already saved in a
+  // folder are hidden from the list too, so they do not keep coming back.
+  const filedIds = [...savedCompanyIds, ...duplicateCompanyIds];
+  if (filedIds.length) {
     await db._pool.query(
       `UPDATE csr_eligible_companies
           SET folder_id = $2, folder_saved_at = NOW(), updated_at = NOW()
         WHERE id = ANY($1::uuid[]) AND owner_user_id = $3 AND folder_id IS NULL`,
-      [savedCompanyIds, folder.id, ownerUserId],
+      [filedIds, folder.id, ownerUserId],
     );
   }
 
@@ -1469,6 +1598,7 @@ export async function saveScreenerCompaniesToFolder({ folderId, folderName, ids,
     companiesSaved,
     saved: savedRows,
     skipped,
+    duplicates,
     phoneLeads,
   };
 }
@@ -1576,5 +1706,16 @@ async function runScreenerEmailJob(job, maxCompanies, recheckAll, ownerUserId) {
     job.error = err?.message || 'Email lookup failed';
     job.finishedAt = new Date().toISOString();
     pushLog(job, `Failed: ${job.error}`);
+  } finally {
+    // Newly found emails/mobiles make more companies saveable — auto-save again
+    // (deduped, so companies already saved earlier are skipped). Stay 'running'
+    // until the save finishes so the UI polling sees the filed companies.
+    const finalStatus = job.status;
+    job.status = 'running';
+    try {
+      await autoSaveAfterEmailLookup(ownerUserId);
+    } finally {
+      job.status = finalStatus;
+    }
   }
 }
