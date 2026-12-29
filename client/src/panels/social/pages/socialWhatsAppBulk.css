@@ -1143,6 +1143,199 @@
 .bulk-wa .bulk-email-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px; padding-top: 4px; }
 .bulk-wa .bulk-email-actions .bulk-muted { margin-right: auto; }
 
+/* Template Library popover beside the chat attachment button */
+.social-wa .wa-chat-tpl-wrap { position: relative; display: inline-flex; }
+.social-wa .wa-chat-tpl-pop {
+  position: absolute;
+  bottom: calc(100% + 10px);
+  left: 0;
+  z-index: 90;
+  width: min(430px, calc(100vw - 40px));
+  max-height: min(72vh, 560px);
+  display: flex;
+  flex-direction: column;
+  background: #ffffff;
+  border: 1px solid var(--wa-line);
+  border-radius: 14px;
+  box-shadow: 0 16px 38px rgba(20, 25, 18, 0.2);
+  overflow: hidden;
+}
+.social-wa .wa-chat-tpl-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 11px 13px;
+  border-bottom: 1px solid var(--wa-line);
+  flex-shrink: 0;
+}
+.social-wa .wa-chat-tpl-head h4 { margin: 0; font-size: 13px; font-weight: 700; color: var(--wa-ink); }
+.social-wa .wa-chat-tpl-head > div > span { display: block; margin-top: 1px; font-size: 10.5px; color: var(--wa-ink-muted); }
+.social-wa .wa-chat-tpl-head-actions { display: inline-flex; align-items: center; gap: 4px; }
+.social-wa .wa-chat-tpl-icon-btn {
+  width: 26px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--wa-ink-soft);
+  cursor: pointer;
+}
+.social-wa .wa-chat-tpl-icon-btn:hover { background: var(--wa-container); color: var(--wa-primary); }
+.social-wa .wa-chat-tpl-search { padding: 8px 10px 6px; flex-shrink: 0; }
+.social-wa .wa-chat-tpl-search input {
+  width: 100%;
+  border: 1px solid var(--wa-line);
+  border-radius: 8px;
+  background: var(--wa-container-low);
+  padding: 7px 10px;
+  font-size: 12px;
+  color: var(--wa-ink);
+  outline: none;
+}
+.social-wa .wa-chat-tpl-search input:focus { border-color: var(--wa-primary); box-shadow: 0 0 0 2px rgba(62, 79, 50, 0.12); }
+.social-wa .wa-chat-tpl-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: 280px;
+  overflow-y: auto;
+  padding: 4px 8px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.social-wa .wa-chat-tpl-item {
+  width: 100%;
+  text-align: left;
+  border: 1px solid var(--wa-line);
+  border-radius: 9px;
+  background: #ffffff;
+  padding: 8px 10px;
+  cursor: pointer;
+  transition: background 120ms ease-out, border-color 120ms ease-out;
+}
+.social-wa .wa-chat-tpl-item:hover { background: var(--wa-container-low); border-color: #b9c9ae; }
+.social-wa .wa-chat-tpl-item.is-active { background: var(--wa-variant); border-color: var(--wa-primary); }
+.social-wa .wa-chat-tpl-name { font-size: 12.5px; font-weight: 700; color: var(--wa-ink); word-break: break-word; }
+.social-wa .wa-chat-tpl-lang { margin-top: 1px; font-size: 10px; letter-spacing: 0.03em; text-transform: uppercase; color: var(--wa-ink-muted); }
+.social-wa .wa-chat-tpl-preview {
+  margin-top: 4px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--wa-ink-soft);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  white-space: pre-wrap;
+}
+.social-wa .wa-chat-tpl-empty { padding: 20px 10px; text-align: center; font-size: 12px; color: var(--wa-ink-muted); }
+.social-wa .wa-chat-tpl-empty.is-error { color: #b91c1c; }
+.social-wa .wa-chat-tpl-empty button {
+  margin-top: 8px;
+  border: 1px solid var(--wa-line);
+  background: #ffffff;
+  border-radius: 7px;
+  padding: 5px 10px;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.social-wa .wa-chat-tpl-form {
+  flex: 0 1 auto;
+  max-height: 52%;
+  overflow-y: auto;
+  padding: 10px 12px 12px;
+  border-top: 1px solid var(--wa-line);
+  background: var(--wa-container-low);
+}
+.social-wa .wa-chat-tpl-copy {
+  margin-bottom: 9px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--wa-ink-soft);
+  white-space: pre-wrap;
+}
+.social-wa .wa-chat-tpl-field { display: block; margin-bottom: 8px; }
+.social-wa .wa-chat-tpl-field span {
+  display: block;
+  margin-bottom: 3px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--wa-ink-muted);
+}
+.social-wa .wa-chat-tpl-field input {
+  width: 100%;
+  border: 1px solid var(--wa-line);
+  border-radius: 8px;
+  background: #ffffff;
+  padding: 7px 9px;
+  font-size: 12.5px;
+  color: var(--wa-ink);
+  outline: none;
+}
+.social-wa .wa-chat-tpl-field input:focus { border-color: var(--wa-primary); box-shadow: 0 0 0 2px rgba(62, 79, 50, 0.12); }
+.social-wa .wa-chat-tpl-send {
+  width: 100%;
+  height: 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: none;
+  border-radius: 8px;
+  background: var(--wa-primary);
+  color: var(--wa-on-primary);
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.social-wa .wa-chat-tpl-send:hover:not(:disabled) { background: var(--wa-primary-container); }
+.social-wa .wa-chat-tpl-send:disabled { opacity: 0.55; cursor: not-allowed; }
+.social-wa .wa-chat-tpl-thumb {
+  display: block;
+  width: 100%;
+  max-height: 110px;
+  object-fit: cover;
+  border-radius: 7px;
+  margin-bottom: 6px;
+  border: 1px solid var(--wa-line);
+  background: var(--wa-container);
+}
+.social-wa .wa-chat-tpl-preview-image {
+  display: block;
+  width: 100%;
+  max-height: 240px;
+  object-fit: contain;
+  border-radius: 8px;
+  margin-bottom: 8px;
+  border: 1px solid var(--wa-line);
+  background: #ffffff;
+  cursor: zoom-in;
+}
+
+/* WhatsApp rich text formatting in chat bubbles and template previews */
+.social-wa .wa-bubble-text strong,
+.social-wa .wa-chat-tpl-preview strong,
+.social-wa .wa-chat-tpl-copy strong,
+.social-wa .wa-template-preview-bubble strong { font-weight: 800; }
+.social-wa .wa-bubble-text em,
+.social-wa .wa-chat-tpl-preview em,
+.social-wa .wa-chat-tpl-copy em,
+.social-wa .wa-template-preview-bubble em { font-style: italic; }
+.social-wa .wa-bubble-text s,
+.social-wa .wa-chat-tpl-preview s,
+.social-wa .wa-chat-tpl-copy s,
+.social-wa .wa-template-preview-bubble s { text-decoration: line-through; }
+.social-wa .wa-bubble-text code,
+.social-wa .wa-chat-tpl-preview code,
+.social-wa .wa-chat-tpl-copy code,
+.social-wa .wa-template-preview-bubble code { font-family: var(--wa-mono); font-size: 12px; }
+
 @media (max-width: 1000px) {
   .social-wa .wa-workspace { grid-template-columns: 1fr; }
   .social-wa .wa-list-card,

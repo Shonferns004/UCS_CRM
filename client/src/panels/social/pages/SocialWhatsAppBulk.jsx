@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../../../api/auth'
 import './socialWhatsAppBulk.css'
 
@@ -166,6 +166,36 @@ const dynamicUrlButtonsFor = (template) => templateButtonsOf(template)
   .map((button, index) => ({ ...(button || {}), index }))
   .filter((button) => String(button.type || '').toUpperCase() === 'URL' && /\{\{\s*\d+\s*\}\}/.test(String(button.url || '')))
 
+// WhatsApp formatting: *bold*, _italic_, ~strike~, ```mono```. Meta template
+// authors also often type **bold** / ***bold***; render those as bold in the
+// CRM too so the asterisks never show up in the chat bubble or preview.
+const renderWaRichText = (text) => {
+  const source = String(text || '')
+  if (!source) return null
+  const parts = source.split(/(\*\*\*[^*\n]+\*\*\*|\*\*[^*\n]+\*\*|\*[^*\n]+\*|_[^_\n]+_|~[^~\n]+~|```[\s\S]+?```)/g)
+  return parts.filter(Boolean).map((part, index) => {
+    if (part.startsWith('***') && part.endsWith('***') && part.length > 6) {
+      return <strong key={index}>{part.slice(3, -3)}</strong>
+    }
+    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+      return <strong key={index}>{part.slice(2, -2)}</strong>
+    }
+    if (part.startsWith('*') && part.endsWith('*') && part.length > 2) {
+      return <strong key={index}>{part.slice(1, -1)}</strong>
+    }
+    if (part.startsWith('_') && part.endsWith('_') && part.length > 2) {
+      return <em key={index}>{part.slice(1, -1)}</em>
+    }
+    if (part.startsWith('~') && part.endsWith('~') && part.length > 2) {
+      return <s key={index}>{part.slice(1, -1)}</s>
+    }
+    if (part.startsWith('```') && part.endsWith('```') && part.length > 6) {
+      return <code key={index}>{part.slice(3, -3)}</code>
+    }
+    return <Fragment key={index}>{part}</Fragment>
+  })
+}
+
 function TemplateHeaderMedia({ header }) {
   if (!header) return null
   const format = String(header.format || '').toUpperCase()
@@ -253,7 +283,7 @@ function TemplatePreviewBubble({ template, params, mediaUrlOverride = '' }) {
       {['IMAGE', 'VIDEO', 'DOCUMENT'].includes(format) && !mediaUrl ? (
         <div className="wa-template-media-note">{format.charAt(0) + format.slice(1).toLowerCase()} header</div>
       ) : null}
-      <p>{fill(bodyText) || 'No body text in this template.'}</p>
+      <p>{renderWaRichText(fill(bodyText) || 'No body text in this template.')}</p>
       {footerText ? <div className="wa-template-preview-footer">{fill(footerText)}</div> : null}
       {buttons.length > 0 ? (
         <div className="wa-template-preview-buttons">
@@ -1148,16 +1178,27 @@ export default function SocialWhatsAppBulk({ view = 'chat', onViewChange } = {})
   const [newPhone, setNewPhone] = useState('')
   const [newName, setNewName] = useState('')
   const [newAccountId, setNewAccountId] = useState('')
+  const [chatTplOpen, setChatTplOpen] = useState(false)
+  const [chatTplTemplates, setChatTplTemplates] = useState([])
+  const [chatTplLoading, setChatTplLoading] = useState(false)
+  const [chatTplError, setChatTplError] = useState('')
+  const [chatTplQuery, setChatTplQuery] = useState('')
+  const [chatTplSelected, setChatTplSelected] = useState(null)
+  const [chatTplParams, setChatTplParams] = useState([])
+  const [chatTplButtonValues, setChatTplButtonValues] = useState({})
+  const [chatTplSending, setChatTplSending] = useState(false)
   const fileRef = useRef(null)
   const streamRef = useRef(null)
   const composerRef = useRef(null)
   const toastTimer = useRef(null)
   const quickRef = useRef(null)
+  const chatTplRef = useRef(null)
   const prevTemplateStatusesRef = useRef(new Map())
 
   useEffect(() => {
     const onDown = (e) => {
       if (quickRef.current && !quickRef.current.contains(e.target)) setQuickOpen(false)
+      if (chatTplRef.current && !chatTplRef.current.contains(e.target)) setChatTplOpen(false)
     }
     document.addEventListener('mousedown', onDown)
     return () => document.removeEventListener('mousedown', onDown)
@@ -1165,6 +1206,11 @@ export default function SocialWhatsAppBulk({ view = 'chat', onViewChange } = {})
 
   useEffect(() => {
     setQuickOpen(false)
+    setChatTplOpen(false)
+    setChatTplSelected(null)
+    setChatTplParams([])
+    setChatTplButtonValues({})
+    setChatTplQuery('')
     // Selecting a recipient from the Templates tab must not close the template detail.
     if (view !== 'templates') setSelectedTemplate(null)
   }, [selected?.threadKey, view])
@@ -1307,6 +1353,31 @@ export default function SocialWhatsAppBulk({ view = 'chat', onViewChange } = {})
       if (!silent) setTemplatesLoading(false)
     }
   }, [templateAccountId])
+
+  const chatTemplateAccountId = selected?.accountId
+    ? String(selected.accountId)
+    : (accountFilter !== 'all' ? accountFilter : (accounts[0]?.id ? String(accounts[0].id) : ''))
+
+  const loadChatTemplates = useCallback(async () => {
+    if (!chatTemplateAccountId) { setChatTplTemplates([]); return }
+    setChatTplLoading(true)
+    setChatTplError('')
+    try {
+      const data = await apiGet(`/whatsapp/templates?accountId=${encodeURIComponent(chatTemplateAccountId)}`)
+      setChatTplTemplates(Array.isArray(data) ? data : [])
+      setChatTplError('')
+    } catch (e) {
+      setChatTplTemplates([])
+      setChatTplError(e?.message || 'Could not load Meta templates')
+    } finally {
+      setChatTplLoading(false)
+    }
+  }, [chatTemplateAccountId])
+
+  useEffect(() => {
+    if (!chatTplOpen || !selected) return
+    loadChatTemplates()
+  }, [chatTplOpen, selected?.threadKey, chatTemplateAccountId, loadChatTemplates])
 
   const loadAccountTemplates = useCallback(async ({ silent = false } = {}) => {
     if (!templateAccountId) return
@@ -1476,6 +1547,66 @@ export default function SocialWhatsAppBulk({ view = 'chat', onViewChange } = {})
       notify(e?.message || 'Could not send the template.')
     } finally {
       setTemplateSending(false)
+    }
+  }
+
+  const closeChatTemplatePopover = () => {
+    setChatTplOpen(false)
+    setChatTplSelected(null)
+    setChatTplParams([])
+    setChatTplButtonValues({})
+    setChatTplQuery('')
+  }
+
+  const toggleChatTemplates = () => {
+    setQuickOpen(false)
+    if (chatTplOpen) closeChatTemplatePopover()
+    else setChatTplOpen(true)
+  }
+
+  const selectChatTemplate = (template) => {
+    setChatTplSelected(template)
+    setChatTplParams(templateVariables(template).map(() => ''))
+    setChatTplButtonValues({})
+  }
+
+  const sendChatTemplate = async () => {
+    if (!chatTplSelected || chatTplSending || !selected) return
+    const variables = templateVariables(chatTplSelected)
+    if (variables.length && chatTplParams.some((value) => !String(value).trim())) {
+      notify('Fill every template variable before sending.')
+      return
+    }
+    const urlButtons = dynamicUrlButtonsFor(chatTplSelected)
+    if (urlButtons.some((button) => !String(chatTplButtonValues?.[button.index] ?? '').trim())) {
+      notify('Enter a value for each URL button parameter before sending.')
+      return
+    }
+    const header = templateHeaderOf(chatTplSelected)
+    setChatTplSending(true)
+    try {
+      await apiPost('/whatsapp/send-bulk-template', {
+        accountId: chatTemplateAccountId || undefined,
+        to: selected.phone,
+        templateName: chatTplSelected.name,
+        templateLang: chatTplSelected.language || 'en',
+        parameters: chatTplParams.map((value) => String(value).trim()),
+        parameterNames: variables.map((variable) => variable.name || null),
+        buttonParameters: urlButtons.map((button) => ({
+          index: button.index,
+          text: String(chatTplButtonValues?.[button.index] ?? '').trim(),
+        })),
+        headerFormat: header?.format ? String(header.format).toUpperCase() : undefined,
+        recipientName: selected.recipientName || undefined,
+      })
+      closeChatTemplatePopover()
+      notify('Template sent')
+      await loadMessages({ silent: true })
+      loadThreads({ silent: true })
+    } catch (e) {
+      notify(e?.message || 'Could not send the template.')
+    } finally {
+      setChatTplSending(false)
     }
   }
 
@@ -2121,8 +2252,8 @@ export default function SocialWhatsAppBulk({ view = 'chat', onViewChange } = {})
                           {templateHeader && <TemplateHeaderMedia header={templateHeader} />}
                           {m.media_url && <MessageMedia message={m} />}
                           {showBody ? (
-                            <p>{body}</p>
-                          ) : (!hasVisual ? <p>{isMedia ? `[${m.message_type}]` : ''}</p> : null)}
+                            <p className="wa-bubble-text">{renderWaRichText(body)}</p>
+                          ) : (!hasVisual ? <p className="wa-bubble-text">{renderWaRichText(isMedia ? `[${m.message_type}]` : '')}</p> : null)}
                           {templateButtons.length > 0 && (
                             <div className="wa-template-bubble-buttons">
                               {templateButtons.map((button, index) => {
@@ -2166,7 +2297,7 @@ export default function SocialWhatsAppBulk({ view = 'chat', onViewChange } = {})
                         aria-haspopup="menu"
                         aria-expanded={quickOpen}
                         title="Quick replies"
-                        onClick={() => setQuickOpen((v) => !v)}
+                        onClick={() => { setChatTplOpen(false); setQuickOpen((v) => !v) }}
                       >
                         <Icon name="zap" size={16} />
                       </button>
@@ -2192,11 +2323,163 @@ export default function SocialWhatsAppBulk({ view = 'chat', onViewChange } = {})
                       className="wa-icon-btn wa-attach-btn"
                       aria-label="Attach file"
                       title="Attach file"
-                      onClick={() => { setQuickOpen(false); fileRef.current?.click() }}
+                      onClick={() => { setQuickOpen(false); setChatTplOpen(false); fileRef.current?.click() }}
                       disabled={uploading}
                     >
                       <Icon name="attach" size={17} />
                     </button>
+                    <div className="wa-chat-tpl-wrap" ref={chatTplRef}>
+                      <button
+                        type="button"
+                        className={`wa-icon-btn wa-attach-btn${chatTplOpen ? ' is-active' : ''}`}
+                        aria-label="Template Library"
+                        title="Template Library"
+                        aria-haspopup="dialog"
+                        aria-expanded={chatTplOpen}
+                        onClick={toggleChatTemplates}
+                        disabled={uploading || sending}
+                      >
+                        <Icon name="template" size={17} />
+                      </button>
+                      {chatTplOpen && (
+                        <div className="wa-chat-tpl-pop" role="dialog" aria-label="Template Library">
+                          <div className="wa-chat-tpl-head">
+                            <div>
+                              <h4>Template Library</h4>
+                              <span>Meta approved templates</span>
+                            </div>
+                            <div className="wa-chat-tpl-head-actions">
+                              <button type="button" className="wa-chat-tpl-icon-btn" title="Refresh templates" aria-label="Refresh templates" onClick={loadChatTemplates}>
+                                <Icon name="refresh" size={13} />
+                              </button>
+                              <button type="button" className="wa-chat-tpl-icon-btn" title="Close" aria-label="Close" onClick={closeChatTemplatePopover}>
+                                <Icon name="close" size={13} />
+                              </button>
+                            </div>
+                          </div>
+                          <div className="wa-chat-tpl-search">
+                            <input
+                              type="search"
+                              value={chatTplQuery}
+                              onChange={(e) => setChatTplQuery(e.target.value)}
+                              placeholder="Search Meta templates..."
+                              aria-label="Search Meta templates"
+                            />
+                          </div>
+                          <div className="wa-chat-tpl-body">
+                            {chatTplLoading && <div className="wa-chat-tpl-empty">Loading Meta templates…</div>}
+                            {!chatTplLoading && chatTplError && (
+                              <div className="wa-chat-tpl-empty is-error">
+                                <div>{chatTplError}</div>
+                                <button type="button" onClick={loadChatTemplates}>Try again</button>
+                              </div>
+                            )}
+                            {!chatTplLoading && !chatTplError && (() => {
+                              const q = chatTplQuery.trim().toLowerCase()
+                              const visible = chatTplTemplates.filter((template) => {
+                                if (!q) return true
+                                const body = templateBodyOf(template)
+                                return String(template.name || '').toLowerCase().includes(q)
+                                  || String(template.language || '').toLowerCase().includes(q)
+                                  || body.toLowerCase().includes(q)
+                              })
+                              if (chatTplTemplates.length === 0) {
+                                return <div className="wa-chat-tpl-empty">No approved Meta templates found for this account.</div>
+                              }
+                              if (visible.length === 0) {
+                                return <div className="wa-chat-tpl-empty">No template matches your search.</div>
+                              }
+                              return visible.map((template) => {
+                                const thumb = templateMediaPreviewUrl(template)
+                                const active = chatTplSelected?.name === template.name && chatTplSelected?.language === template.language
+                                return (
+                                  <button
+                                    key={`${template.name}-${template.language || 'en'}`}
+                                    type="button"
+                                    className={`wa-chat-tpl-item${active ? ' is-active' : ''}`}
+                                    onClick={() => selectChatTemplate(template)}
+                                  >
+                                    {thumb && (
+                                      <img
+                                        className="wa-chat-tpl-thumb"
+                                        src={thumb}
+                                        alt=""
+                                        loading="lazy"
+                                        onError={(e) => { e.currentTarget.style.display = 'none' }}
+                                      />
+                                    )}
+                                    <div className="wa-chat-tpl-name">{template.name}</div>
+                                    <div className="wa-chat-tpl-lang">{template.language || 'en'} · approved{thumb ? ' · image header' : ''}</div>
+                                    {templateBodyOf(template) && (
+                                      <div className="wa-chat-tpl-preview">{renderWaRichText(templateBodyOf(template))}</div>
+                                    )}
+                                  </button>
+                                )
+                              })
+                            })()}
+                          </div>
+                          {chatTplSelected && (() => {
+                            const variables = templateVariables(chatTplSelected)
+                            const urlButtons = dynamicUrlButtonsFor(chatTplSelected)
+                            const body = templateBodyOf(chatTplSelected)
+                            const previewImage = templateMediaPreviewUrl(chatTplSelected)
+                            const blocked = chatTplSending
+                              || variables.some((_, index) => !String(chatTplParams[index] || '').trim())
+                              || urlButtons.some((button) => !String(chatTplButtonValues?.[button.index] ?? '').trim())
+                            return (
+                              <div className="wa-chat-tpl-form">
+                                {previewImage && (
+                                  <img
+                                    className="wa-chat-tpl-preview-image"
+                                    src={previewImage}
+                                    alt="Template header"
+                                    title="Click to open full image"
+                                    onClick={() => window.open(previewImage, '_blank', 'noopener')}
+                                    onError={(e) => { e.currentTarget.style.display = 'none' }}
+                                  />
+                                )}
+                                {body && <div className="wa-chat-tpl-copy">{renderWaRichText(body)}</div>}
+                                {variables.map((variable, index) => (
+                                  <label className="wa-chat-tpl-field" key={variable.key}>
+                                    <span>{`Variable {{${variable.label}}}`}</span>
+                                    <input
+                                      type="text"
+                                      value={chatTplParams[index] || ''}
+                                      onChange={(e) => {
+                                        const next = [...chatTplParams]
+                                        next[index] = e.target.value
+                                        setChatTplParams(next)
+                                      }}
+                                      placeholder={`Value for {{${variable.label}}}`}
+                                    />
+                                  </label>
+                                ))}
+                                {urlButtons.map((button) => (
+                                  <label className="wa-chat-tpl-field" key={`button-${button.index}`}>
+                                    <span>{button.text || `Button ${button.index + 1}`}</span>
+                                    <input
+                                      type="text"
+                                      value={chatTplButtonValues?.[button.index] ?? ''}
+                                      onChange={(e) => setChatTplButtonValues((prev) => ({ ...prev, [button.index]: e.target.value }))}
+                                      placeholder="Value for URL variable"
+                                    />
+                                  </label>
+                                ))}
+                                <button
+                                  type="button"
+                                  className="wa-chat-tpl-send"
+                                  onClick={sendChatTemplate}
+                                  disabled={blocked}
+                                >
+                                  <Icon name="send" size={14} />
+                                  <span>{chatTplSending ? 'Sending…' : 'Send template'}</span>
+                                </button>
+                              </div>
+                            )
+                          })()}
+                        </div>
+                      )}
+                    </div>
 
                     <textarea
                       ref={composerRef}
