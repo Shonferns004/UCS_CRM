@@ -64,6 +64,7 @@ import SevakPanel from '../sevak-library/SevakPanel'
 import MetropadPage from './metropad/MetropadPage'
 import GoogleMapApi from './pages/GoogleMapApi'
 import BusinessFinder from './pages/BusinessFinder'
+import CsrFinder from './pages/CsrFinder'
 import GooglePlacesSearch from './pages/GooglePlacesSearch'
 import OsmPlacesSearch from './pages/OsmPlacesSearch'
 import GoogleAdsAnalytics from './pages/GoogleAdsAnalytics'
@@ -222,6 +223,9 @@ const API_NAV = [
   { id: 'business-finder', path: '/accounts/business-finder', label: 'Business Finder',
     icon: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>,
     match: (p) => p.startsWith('/accounts/business-finder') },
+  { id: 'csr-finder', path: '/accounts/csr-finder', label: 'CSR Finder',
+    icon: <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 2v20"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>,
+    match: (p) => p.startsWith('/accounts/csr-finder') },
 ]
 
 const ALL_NAV = [
@@ -649,6 +653,7 @@ export default function AccountsPanel() {
                 its own (the standalone build in metropad/App.jsx owns those). */}
             <Route path="metropad" element={<MetropadPage />} />
             <Route path="business-finder" element={<BusinessFinder />} />
+            <Route path="csr-finder" element={<CsrFinder />} />
               <Route path="google-map-api" element={<GoogleMapApi />} />
             <Route path="google-places-search" element={<GooglePlacesSearch />} />
             <Route path="osm-places-search" element={<OsmPlacesSearch />} />
