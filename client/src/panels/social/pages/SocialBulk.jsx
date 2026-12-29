@@ -2142,7 +2142,7 @@ function EmailMailboxPanel() {
   const [failedTotal, setFailedTotal] = useState(0)
   const [unread, setUnread] = useState(0)
   const [failedUnread, setFailedUnread] = useState(0)
-  const [category, setCategory] = useState('primary')
+  const [category, setCategory] = useState('all')
   const [categoryCounts, setCategoryCounts] = useState(EMPTY_MAILBOX_CATEGORY_COUNTS)
   const [categoryUnread, setCategoryUnread] = useState(EMPTY_MAILBOX_CATEGORY_COUNTS)
   const [readFilter, setReadFilter] = useState('all')
@@ -2209,7 +2209,7 @@ function EmailMailboxPanel() {
       }
     }
     setReadFilter('all')
-    setCategory('primary')
+    setCategory('all')
   }
 
   const loadMessages = useCallback(async ({ silent = false } = {}) => {
@@ -2359,8 +2359,8 @@ function EmailMailboxPanel() {
   const endRow = Math.min(total, page * PAGE_SIZE)
   const allChecked = messages.length > 0 && selectedIds.size === messages.length
   const senderLabel = (row) => row.from_name || row.from_email || row.from || 'Unknown'
-  const activeCategoryTotal = folder === 'INBOX' ? Number(categoryCounts[category] || 0) : 0
-  const activeCategoryUnread = folder === 'INBOX' ? Number(categoryUnread[category] || 0) : 0
+  const activeCategoryTotal = folder === 'INBOX' ? (category === 'all' ? inboxTotal : Number(categoryCounts[category] || 0)) : 0
+  const activeCategoryUnread = folder === 'INBOX' ? (category === 'all' ? unread : Number(categoryUnread[category] || 0)) : 0
   const folderRead = folder === 'Sent' ? sentTotal : folder === 'Failed' ? Math.max(0, failedTotal - failedUnread) : Math.max(0, activeCategoryTotal - activeCategoryUnread)
   const folderUnread = folder === 'Sent' ? 0 : folder === 'Failed' ? failedUnread : activeCategoryUnread
   const folderAll = folderRead + folderUnread
@@ -2392,7 +2392,7 @@ function EmailMailboxPanel() {
               </optgroup>
             )}
           </select>
-          <select className="bulk-input bulk-select bulk-mailbox-account" value={mailbox} onChange={(e) => { setMailbox(e.target.value); setPage(1); setCategory('primary'); setReadFilter('all'); setDetail(null); setSelectedIds(new Set()) }}>
+          <select className="bulk-input bulk-select bulk-mailbox-account" value={mailbox} onChange={(e) => { setMailbox(e.target.value); setPage(1); setCategory('all'); setReadFilter('all'); setDetail(null); setSelectedIds(new Set()) }}>
             {filteredSenders.length === 0 && <option value="">{companyFilter ? 'No sender for this company' : 'No sender configured'}</option>}
             {filteredSenders.map((s) => <option key={s.id} value={s.email}>{s.email}</option>)}
           </select>
@@ -2408,7 +2408,7 @@ function EmailMailboxPanel() {
         <aside className="bulk-mailbox-side">
           <button type="button" className="bulk-btn-primary bulk-mailbox-compose" onClick={() => setComposeOpen(true)}><Icon name="edit" size={15} /> Compose</button>
           <span className="bulk-mailbox-side-label">MAILBOX</span>
-          <button type="button" className={`bulk-mailbox-folder${folder === 'INBOX' ? ' is-active' : ''}`} onClick={() => { setFolder('INBOX'); setPage(1); setReadFilter('all'); setDetail(null) }}>
+          <button type="button" className={`bulk-mailbox-folder${folder === 'INBOX' && category === 'all' ? ' is-active' : ''}`} onClick={() => { setFolder('INBOX'); setCategory('all'); setPage(1); setReadFilter('all'); setDetail(null) }}>
             <span>Inbox</span><span className="bulk-mailbox-folder-counts"><strong>{inboxTotal}</strong>{unread > 0 && <em className="is-unread">{unread} unread</em>}</span>
           </button>
           <button type="button" className={`bulk-mailbox-folder${folder === 'Failed' ? ' is-active' : ''}`} onClick={() => { setFolder('Failed'); setPage(1); setReadFilter('all'); setDetail(null) }}>
@@ -2417,25 +2417,20 @@ function EmailMailboxPanel() {
           <button type="button" className={`bulk-mailbox-folder${folder === 'Sent' ? ' is-active' : ''}`} onClick={() => { setFolder('Sent'); setPage(1); setReadFilter('all'); setDetail(null) }}>
             <span>Sent</span><em>{sentTotal}</em>
           </button>
+          <span className="bulk-mailbox-side-label">CATEGORIES</span>
+          {MAILBOX_CATEGORIES.map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              className={`bulk-mailbox-folder bulk-mailbox-category${folder === 'INBOX' && category === tab.id ? ' is-active' : ''}`}
+              onClick={() => { setFolder('INBOX'); setCategory(tab.id); setPage(1); setReadFilter('all'); setDetail(null); setSelectedIds(new Set()) }}
+            >
+              <span>{tab.label}</span>
+              <em>{Number(categoryCounts[tab.id] || 0).toLocaleString('en-IN')}</em>
+            </button>
+          ))}
         </aside>
         <div className="bulk-mailbox-list">
-          {!detail && folder === 'INBOX' && (
-            <div className="bulk-mailbox-category-tabs" role="tablist" aria-label="Filter mail by category">
-              {MAILBOX_CATEGORIES.map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={category === tab.id}
-                  className={`bulk-mailbox-category-tab${category === tab.id ? ' is-active' : ''}`}
-                  onClick={() => { setCategory(tab.id); setPage(1); setSelectedIds(new Set()); setDetail(null) }}
-                >
-                  <span>{tab.label}</span>
-                  <span className="bulk-mailbox-category-count">{Number(categoryCounts[tab.id] || 0).toLocaleString('en-IN')}</span>
-                </button>
-              ))}
-            </div>
-          )}
           {!detail && (
           <div className="bulk-mailbox-read-tabs" role="tablist" aria-label="Filter mail by read status">
             {[
@@ -2555,7 +2550,7 @@ function EmailMailboxPanel() {
               {loading && <div className="bulk-table-empty">Loading mailbox…</div>}
               {!loading && messages.length === 0 && (
                 <div className="bulk-table-empty">
-                  {search.trim() ? 'No mail matches this search.' : folder === 'Sent' ? 'Nothing sent from this mailbox yet.' : folder === 'Failed' ? 'No failed emails.' : `No ${mailboxCategoryLabel(category)} mail.`}
+                  {search.trim() ? 'No mail matches this search.' : folder === 'Sent' ? 'Nothing sent from this mailbox yet.' : folder === 'Failed' ? 'No failed emails.' : category === 'all' ? 'No messages yet. Refresh to check the inbox.' : `No ${mailboxCategoryLabel(category)} mail.`}
                 </div>
               )}
               {!loading && messages.map((row) => {

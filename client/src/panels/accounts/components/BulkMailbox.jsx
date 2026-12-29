@@ -160,7 +160,7 @@ export default function BulkMailbox({ senders = [], defaultEmail = '', onUnreadC
   const [sentTotal, setSentTotal] = useState(0);
   const [failedTotal, setFailedTotal] = useState(0);
   const [unread, setUnread] = useState(0);
-  const [category, setCategory] = useState('primary');
+  const [category, setCategory] = useState('all');
   const [categoryCounts, setCategoryCounts] = useState(EMPTY_MAILBOX_CATEGORY_COUNTS);
   const [lastSynced, setLastSynced] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -471,7 +471,7 @@ export default function BulkMailbox({ senders = [], defaultEmail = '', onUnreadC
   const changeFolder = (next) => {
     if (next === folder) return;
     setFolder(next);
-    setCategory('primary');
+    setCategory('all');
     setPage(1);
     setMessages([]);
     clearSelection();
@@ -480,7 +480,7 @@ export default function BulkMailbox({ senders = [], defaultEmail = '', onUnreadC
 
   const changeMailbox = (next) => {
     setMailbox(next);
-    setCategory('primary');
+    setCategory('all');
     setPage(1);
     setMessages([]);
     clearSelection();
@@ -780,16 +780,41 @@ export default function BulkMailbox({ senders = [], defaultEmail = '', onUnreadC
           {FOLDERS.map((item) => {
             const Icon = item.Icon;
             const count = item.id === 'INBOX' ? unread : item.id === 'Sent' ? sentTotal : failedTotal;
+            const active = item.id === 'INBOX' ? (folder === 'INBOX' && category === 'all') : folder === item.id;
             return (
               <button
                 key={item.id}
                 type="button"
-                className={`be-gmail-folder${folder === item.id ? ' is-active' : ''}`}
+                className={`be-gmail-folder${active ? ' is-active' : ''}`}
                 onClick={() => changeFolder(item.id)}
               >
                 <Icon size={16} strokeWidth={2} aria-hidden="true" />
                 <span>{item.label}</span>
                 {count > 0 && <span className="be-gmail-folder-count">{count}</span>}
+              </button>
+            );
+          })}
+          <div className="be-gmail-nav-label">Categories</div>
+          {MAILBOX_CATEGORIES.map((tab) => {
+            const CatIcon = CATEGORY_ICONS[tab.id] || Inbox;
+            const active = folder === 'INBOX' && category === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                className={`be-gmail-folder${active ? ' is-active' : ''}`}
+                onClick={() => {
+                  setFolder('INBOX');
+                  setCategory(tab.id);
+                  setPage(1);
+                  setMessages([]);
+                  clearSelection();
+                  resetView();
+                }}
+              >
+                <CatIcon size={16} strokeWidth={2} aria-hidden="true" />
+                <span>{tab.label}</span>
+                <span className="be-gmail-folder-count">{Number(categoryCounts[tab.id] || 0).toLocaleString('en-IN')}</span>
               </button>
             );
           })}
@@ -803,33 +828,6 @@ export default function BulkMailbox({ senders = [], defaultEmail = '', onUnreadC
         <div className="be-gmail-content">
           {!selectedId && (
             <>
-              {isInbox && (
-                <div className="be-gmail-cats" role="tablist" aria-label="Mailbox categories">
-                  {MAILBOX_CATEGORIES.map((tab) => {
-                    const CatIcon = CATEGORY_ICONS[tab.id] || Inbox;
-                    return (
-                      <button
-                        key={tab.id}
-                        type="button"
-                        role="tab"
-                        aria-selected={category === tab.id}
-                        className={`be-gmail-cat${category === tab.id ? ' is-active' : ''}`}
-                        onClick={() => {
-                          setCategory(tab.id);
-                          setPage(1);
-                          setMessages([]);
-                          clearSelection();
-                          resetView();
-                        }}
-                      >
-                        <CatIcon size={15} strokeWidth={2} aria-hidden="true" />
-                        <span>{tab.label}</span>
-                        <em>{Number(categoryCounts[tab.id] || 0).toLocaleString('en-IN')}</em>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
               <div className="be-gmail-list" role="list" aria-busy={loading || initializing}>
                 {(loading || initializing) && (
                   <div className="be-gmail-loading">
@@ -848,7 +846,9 @@ export default function BulkMailbox({ senders = [], defaultEmail = '', onUnreadC
                           ? 'Nothing sent from this mailbox yet. Sent campaigns appear here.'
                           : isFailed
                             ? 'No failed emails.'
-                            : `No ${mailboxCategoryLabel(category)} mail.`}
+                            : category === 'all'
+                              ? 'No messages yet. Press Sync to check the inbox.'
+                              : `No ${mailboxCategoryLabel(category)} mail.`}
                     </span>
                   </div>
                 )}
