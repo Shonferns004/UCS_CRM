@@ -563,12 +563,12 @@ export default function SocialLeadsReport() {
           <div className="sl-card-head">
             <div>
               <h2>Mail replies</h2>
-              <p>Campaign-wise replies, sender employee and mailbox</p>
+              <p>Unread campaign replies, sender employee and mailbox</p>
             </div>
-            <span className="sl-pill">{num(emailReplyTotal)} replies</span>
+            <span className="sl-pill">{num(emailReplyTotal)} unread</span>
           </div>
           <div className="sl-reply-list">
-            {!emailReplySummary.length && <div className="sl-empty">No mail replies in this period.</div>}
+            {!emailReplySummary.length && <div className="sl-empty">No unread mail replies in this period.</div>}
             {emailReplySummary.map((item) => (
               <div className="sl-reply-row" key={item.campaign_id}>
                 <div className="sl-reply-main">

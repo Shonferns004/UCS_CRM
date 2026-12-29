@@ -461,11 +461,15 @@ export const getSocialLeadsOverview = async (req, res) => {
                   WHERE r.campaign_id = c.id
                     AND r.received_at >= $1::date
                     AND r.received_at < $2::date
+                    AND NOT EXISTS (
+                      SELECT 1 FROM email_messages m
+                       WHERE m.message_id = r.message_id
+                         AND COALESCE(m.is_read, FALSE) = TRUE
+                    )
                   GROUP BY lower(r.from_email)
                ) s
            ) agg ON TRUE
-          WHERE (c.created_at >= $1::date AND c.created_at < $2::date)
-             OR COALESCE(agg.reply_count, 0) > 0
+          WHERE COALESCE(agg.reply_count, 0) > 0
           ORDER BY reply_count DESC, last_reply_at DESC NULLS LAST, c.created_at DESC
           LIMIT 25`,
         [start, endExclusive],
