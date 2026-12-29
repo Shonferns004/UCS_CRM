@@ -30,8 +30,8 @@ const EventReports = lazy(() => import('../event-head/pages/EventReports'))
 const SocialBulk = lazy(() => import('./pages/SocialBulk'))
 const MetaAdsPage = lazy(() => import('./pages/SocialMetaAds'))
 const SocialGoogleAds = lazy(() => import('./pages/SocialGoogleAds'))
-const SocialMapsScraper = lazy(() => import('./pages/SocialMapsScraper'))
 const SocialAiScrapper = lazy(() => import('./pages/SocialAiScrapper'))
+const CsrFinder = lazy(() => import('../accounts/pages/CsrFinder'))
 const SocialSettings = lazy(() => import('./pages/SocialSettings'))
 const SocialAccess = lazy(() => import('./pages/SocialAccess'))
 const SocialEmployeeReport = lazy(() => import('./pages/SocialEmployeeReport'))
@@ -41,8 +41,8 @@ const SocialEmployeeReport = lazy(() => import('./pages/SocialEmployeeReport'))
 // planner (borrowed from the Event Manager workspace) and community.
 
 const NAV = [
-  { id: 'maps-scraper', path: '/social/maps-scraper', label: 'Scrapper', icon: 'scrapper' },
   { id: 'ai-scrapper', path: '/social/ai-scrapper', label: 'AI Scrapper', icon: 'sparkle' },
+  { id: 'csr-finder', path: '/social/csr-finder', label: 'CSR Finder', icon: 'csr' },
   { id: 'calendar', path: '/social/calendar', label: 'Calendar', icon: 'calendar' },
   { id: 'planner', path: '/social/planner', label: 'Monthly Planner', icon: 'planner' },
   { id: 'suggest-programmes', path: '/social/suggest-programmes', label: 'Suggest Programmes', icon: 'sparkle' },
@@ -80,6 +80,7 @@ const ICONS = {
   meta: <svg className="ss-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="m9 9 5 12 2-5 5-2z"/><path d="M5 4v3M3.5 5.5h3M20 3v2M19 4h2"/></svg>,
   map: <svg className="ss-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M12 21s-6-5.2-6-10a6 6 0 1 1 12 0c0 4.8-6 10-6 10z"/><circle cx="12" cy="11" r="2.2"/></svg>,
   scrapper: <svg className="ss-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="1" fill="currentColor" stroke="none"/><line x1="12" y1="2" x2="12" y2="5.5"/><line x1="12" y1="18.5" x2="12" y2="22"/><line x1="2" y1="12" x2="5.5" y2="12"/><line x1="18.5" y1="12" x2="22" y2="12"/></svg>,
+  csr: <svg className="ss-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M6 3h12"/><path d="M6 21h12"/><path d="M17 3a9 9 0 0 1-9 9"/><path d="M7 3a9 9 0 0 0 9 9"/><path d="M12 12v9"/><path d="m9 16 3 3 3-3"/></svg>,
   help: <svg className="ss-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>,
   access: <svg className="ss-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>,
   employees: <svg className="ss-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>,
@@ -365,7 +366,7 @@ export default function SocialPanel() {
           }}
         >
           <Routes>
-            <Route index element={<Navigate to="maps-scraper" replace />} />
+            <Route index element={<Navigate to="csr-finder" replace />} />
             <Route path="daily-report" element={<SocialDailyReport />} />
             <Route path="calendar" element={
               <Suspense fallback={<div style={{ padding: 8, color: 'var(--ink-soft)', fontSize: 13 }}>Loading calendar…</div>}>
@@ -432,14 +433,15 @@ export default function SocialPanel() {
                 <MetaAdsPage />
               </Suspense>
             } />
-            <Route path="maps-scraper" element={
-              <Suspense fallback={<div style={{ padding: 8, color: 'var(--ink-soft)', fontSize: 13 }}>Loading maps scraper…</div>}>
-                <SocialMapsScraper />
-              </Suspense>
-            } />
+
             <Route path="ai-scrapper" element={
               <Suspense fallback={<div style={{ padding: 8, color: 'var(--ink-soft)', fontSize: 13 }}>Loading AI scrapper…</div>}>
                 <SocialAiScrapper />
+              </Suspense>
+            } />
+            <Route path="csr-finder" element={
+              <Suspense fallback={<div style={{ padding: 8, color: 'var(--ink-soft)', fontSize: 13 }}>Loading CSR Finder…</div>}>
+                <CsrFinder />
               </Suspense>
             } />
             <Route path="settings" element={canManageAccess === null ? (
