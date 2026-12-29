@@ -29,3 +29,6 @@ npm-debug.log*
 # Uploads — donor paperwork, bank statements, payment screenshots. Must never
 # be committed; see docs/security/SECURITY.md P1-A.
 /uploads/
+
+# WaEmp runtime data: linked-WhatsApp Baileys auth files and downloaded media.
+/data/

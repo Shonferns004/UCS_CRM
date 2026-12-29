@@ -74,6 +74,9 @@ router.post('/', adminHrAccounts, async (req, res) => {
     return res.status(400).json({ error: 'Asset name is required' })
   }
 
+  // A code supplied by the caller is kept as-is (a duplicate gets a clear 409);
+  // only auto-generated codes silently move to the next free AST number.
+  const requestedCode = Boolean(body.code)
   if (!body.code) body.code = await nextCode()
 
   if (!Array.isArray(body.history) || body.history.length === 0) {
@@ -89,12 +92,16 @@ router.post('/', adminHrAccounts, async (req, res) => {
 
   if (error) {
     if (String(error.message).includes('duplicate')) {
+      if (requestedCode) {
+        const msg = 'This asset code is already used by another asset'
+        return res.status(409).json({ error: msg, message: msg })
+      }
       body.code = await nextCode()
       const retry = await db.from('assets').insert(body).select().single()
-      if (retry.error) return res.status(500).json({ error: retry.error.message })
+      if (retry.error) return res.status(500).json({ error: retry.error.message, message: retry.error.message })
       return res.status(201).json(retry.data)
     }
-    return res.status(500).json({ error: error.message })
+    return res.status(500).json({ error: error.message, message: error.message })
   }
   res.status(201).json(data)
 })
@@ -110,7 +117,11 @@ router.put('/:id', adminHrAccounts, async (req, res) => {
     .select()
     .single()
 
-  if (error) return res.status(500).json({ error: error.message })
+  if (error) {
+    const dup = String(error.message).includes('duplicate')
+    const msg = dup ? 'This asset code is already used by another asset' : error.message
+    return res.status(dup ? 409 : 500).json({ error: msg, message: msg })
+  }
   res.json(data)
 })
 

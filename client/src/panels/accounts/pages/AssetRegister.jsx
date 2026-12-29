@@ -5,12 +5,12 @@ import { api } from '../api/auth'
 import { deptLabel } from '../../../lib/labels'
 import {
   Package, Boxes, IndianRupee, Banknote, UserCheck, CheckCircle2, Wrench, PackageX, SearchX, Search,
-  SlidersHorizontal, Download, Upload, FileSpreadsheet, FileDown, Plus, X, Pencil, RotateCcw, History, MapPin,
+  SlidersHorizontal, Download, Upload, FileSpreadsheet, FileDown, Plus, X, Pencil, RotateCcw, History,
   AlertTriangle, Clock, ShieldCheck, ShieldAlert, TrendingUp, BarChart3, ChevronDown, ChevronLeft,
   ChevronRight, ArrowUpDown, ArrowUp, ArrowDown, Building2, Monitor, Laptop, Smartphone, Phone,
   Lightbulb, Fan, Cctv, Armchair, Snowflake, Wind, Droplets, Plug, Network, Blinds, Server, HardDrive,
   Aperture, Guitar, ChefHat, Info, Sparkles, Loader2, RefreshCw, CalendarDays, ListChecks, Layers,
-  BadgeCheck, Trash2, UserPlus, Cpu, CircuitBoard,
+  BadgeCheck, Trash2, UserPlus, Cpu, CircuitBoard, Hash,
 } from 'lucide-react'
 
 /* ================= CONSTANTS & HELPERS ================= */
@@ -20,7 +20,6 @@ const MINT_SOFT = '#EAF7EE'
 
 const CAT_COLORS = ['#2563eb', '#7c3aed', '#db2777', '#dc2626', '#ea580c', '#d97706', '#65a30d', '#16a34a', '#0d9488', '#0891b2', '#6366f1', '#9333ea', '#f43f5e', '#64748b']
 const CATEGORIES = ['Desktop', 'Laptop', 'Android Mobile', 'Nokia Mobile', 'Ceiling Lights', 'Ceiling Fan', 'Cameras', 'Furniture', 'Air Conditioner', 'Exhaust Fan', 'Office Chair', 'Water Tank', 'Office Equipment', 'Networking Switch', 'Blind Curtain', 'Server Desktop', 'External Hard Drive 2GB', 'External Hard Drive 5GB', 'Shooting Accessories', 'Guitar', 'Kitchen Equipment']
-const LOCATIONS = ['Balcony', 'AFLF Cabin', 'MANN Cabin', 'BPO Cabin', 'Library Cabin', "Vocational Cabin", "Director's Cabin", "Director's Washroom", 'Kitchen', 'Reception Cabin', 'AFLF Staircase', 'BSCT Staircase']
 const CONDITIONS = ['New', 'Good', 'Average', 'Damaged']
 const CONDITION_COLORS = { New: '#16a34a', Good: '#0d9488', Average: '#d97706', Damaged: '#dc2626' }
 
@@ -93,7 +92,8 @@ const daysSince = d => d ? Math.floor((Date.now() - new Date(d).getTime()) / 864
 const daysUntil = d => d ? Math.ceil((new Date(d).getTime() - Date.now()) / 86400000) : null
 const uq = a => Number(a?.quantity || 1) || 1
 const aval = a => Number(a?.purchase_price || 0) * uq(a)
-const locOf = a => a?.location || a?.department || ''
+// Imported rows can carry "Available" / " Available " etc. — always compare lowercase.
+const stOf = a => String(a?.status || 'available').trim().toLowerCase()
 
 /* ================= HOOKS ================= */
 function useCountUp(target, duration = 900) {
@@ -137,12 +137,12 @@ function downloadCSV(csv, name) {
 
 function exportAssets(assets) {
   const rows = [['ASSET REGISTER'], ['Generated', new Date().toLocaleString('en-IN')], []]
-  rows.push(['Code', 'Name', 'Category', 'Location', 'Quantity', 'Team Leader', 'Owner Name', 'Company', 'Brand', 'Model', 'Serial No', 'Hard Drive / SSD', 'RAM', 'Processor', 'Motherboard', 'Condition', 'Status', 'Assigned To', 'Purchase Date', 'Price', 'Warranty Expiry', 'SIM Number', 'Remarks'])
+  rows.push(['Code', 'Name', 'Category', 'Quantity', 'Company', 'Brand', 'Model', 'Serial No', 'Hard Drive / SSD', 'RAM', 'Processor', 'Motherboard', 'Condition', 'Status', 'Assigned To', 'Purchase Date', 'Price', 'Warranty Expiry', 'SIM Number', 'Remarks'])
   assets.forEach(a => rows.push([
-    a.code, a.name, a.category, locOf(a), uq(a), a.team_leader || '', a.owner_name || '', a.company || '',
+    a.code, a.name, a.category, uq(a), a.company || '',
     a.brand || '', a.model || '', a.serial_no || '',
     a.storage || '', a.ram || '', a.processor || '', a.motherboard || '',
-    a.condition || '', STATUS_META[a.status]?.label || a.status, a.assigned_to_name || '',
+    a.condition || '', STATUS_META[stOf(a)]?.label || a.status, a.assigned_to_name || '',
     a.purchase_date || '', a.purchase_price || 0, a.warranty_expiry || '', a.sim_number || '', a.remarks || '',
   ]))
   downloadCSV(csvEscape(rows), `asset-register-${new Date().toISOString().slice(0, 10)}.csv`)
@@ -167,7 +167,7 @@ function Toast({ toast, onClose }) {
 }
 
 function StatusBadge({ status }) {
-  const m = STATUS_META[status] || STATUS_META.available
+  const m = STATUS_META[String(status || 'available').trim().toLowerCase()] || STATUS_META.available
   return (
     <span className="arx-badge" style={{ background: m.bg, color: m.text }}>
       <m.Icon size={12} strokeWidth={2.4} /> {m.label}
@@ -616,14 +616,14 @@ function AssetFormModal({ initial, onClose, onSave }) {
     if (initial) {
       const isMachine = initial.category === 'Desktop' || initial.category === 'Laptop' || initial.category === 'Server Desktop'
       const derivedCompany = isMachine && !String(initial.brand || '').trim() ? companyFromCode(initial.code) : ''
-      return { ...initial, quantity: Number(initial.quantity || 1), location: initial.location || initial.department || '', brand: initial.brand || derivedCompany }
+      return { ...initial, quantity: Number(initial.quantity || 1), brand: initial.brand || derivedCompany }
     }
     return {
-      name: '', category: 'Desktop', brand: '', model: '', serial_no: '',
-      location: '', quantity: 1, team_leader: '', condition: 'New', status: 'available',
+      code: '', name: '', category: 'Desktop', brand: '', model: '', serial_no: '',
+      quantity: 1, condition: 'New', status: 'available',
       purchase_date: '', purchase_price: '', vendor: '', warranty_expiry: '',
       sim_number: '', sim_operator: '', sim_plan: '', remarks: '',
-      storage: '', ram: '', processor: '', motherboard: '', owner_name: '', company: '',
+      storage: '', ram: '', processor: '', motherboard: '', company: '',
     }
   })
   const set = (k, v) => setF(p => ({ ...p, [k]: v }))
@@ -647,6 +647,13 @@ function AssetFormModal({ initial, onClose, onSave }) {
         <div className="arx-modal-body">
           <div className="arx-fsec"><span><Package size={13} /> Identity</span></div>
           <div className="arx-form-grid">
+            <Field label="Asset Code" icon={Hash}>
+              <input
+                value={f.code || ''}
+                onChange={e => set('code', e.target.value)}
+                placeholder={initial ? 'e.g. LAP-1 (MANN)' : 'Auto-generated if left blank'}
+              />
+            </Field>
             <Field label="Asset Name *" icon={Pencil}>
               <input value={f.name} onChange={e => set('name', e.target.value)} placeholder="e.g. Dell Laptop" list="arx-item-suggestions" />
               <datalist id="arx-item-suggestions">
@@ -661,15 +668,7 @@ function AssetFormModal({ initial, onClose, onSave }) {
             <Field label="Brand / Company" icon={BadgeCheck}><input value={f.brand} onChange={e => set('brand', e.target.value)} placeholder="Dell, Samsung…" /></Field>
             <Field label="Model" icon={Monitor}><input value={f.model} onChange={e => set('model', e.target.value)} placeholder="Inspiron 15" /></Field>
             <Field label="Serial No / IMEI" icon={Layers}><input value={f.serial_no} onChange={e => set('serial_no', e.target.value)} /></Field>
-            <Field label="Location" icon={MapPin}>
-              <select value={f.location} onChange={e => set('location', e.target.value)}>
-                <option value="">—</option>
-                {LOCATIONS.map(d => <option key={d}>{d}</option>)}
-              </select>
-            </Field>
             {!isMachine && <Field label="Quantity" icon={Boxes}><input type="number" min="1" value={f.quantity} onChange={e => set('quantity', e.target.value)} /></Field>}
-            {isMachine && <Field label="Team Leader (opt.)" icon={UserCheck}><input value={f.team_leader} onChange={e => set('team_leader', e.target.value)} placeholder="e.g. Anjana Vyas" /></Field>}
-            <Field label="Owner Name" icon={UserCheck}><input value={f.owner_name} onChange={e => set('owner_name', e.target.value)} placeholder="e.g. Rajesh Kumar" /></Field>
             <Field label="Company" icon={Building2}><input value={f.company} onChange={e => set('company', e.target.value)} placeholder="e.g. AFLF Foundation" /></Field>
             <Field label="Condition" icon={ShieldCheck}>
               <select value={f.condition} onChange={e => set('condition', e.target.value)}>
@@ -812,10 +811,11 @@ function ActionModal({ type, asset, workers, onClose, onDone }) {
   )
 }
 /* ================= ASSET DETAIL MODAL ================= */
-function AssetDetailModal({ asset, onClose, onAction, onEdit, onScrap, onLost }) {
-  const repairDays = asset.status === 'repair' ? daysSince(asset.repair_date) : 0
+function AssetDetailModal({ asset, onClose, onAction, onEdit, onScrap, onLost, onDelete }) {
+  const status = stOf(asset)
+  const repairDays = status === 'repair' ? daysSince(asset.repair_date) : 0
   const warrantyDays = daysUntil(asset.warranty_expiry)
-  const totalRepair = Number(asset.total_repair_cost || 0) + (asset.status === 'repair' ? Number(asset.repair_cost || 0) : 0)
+  const totalRepair = Number(asset.total_repair_cost || 0) + (status === 'repair' ? Number(asset.repair_cost || 0) : 0)
   const repairHeavy = asset.purchase_price && totalRepair > Number(asset.purchase_price) / 2
   const CIcon = catIcon(asset.category)
   useEsc(onClose)
@@ -824,10 +824,7 @@ function AssetDetailModal({ asset, onClose, onAction, onEdit, onScrap, onLost })
     ['Category', <span className="arx-kv-cat" style={{ color: catColor(asset.category) }}><CIcon size={14} /> {asset.category}</span>],
     ['Brand / Company', [asset.brand, asset.model].filter(Boolean).join(' ') || '—'],
     ['Serial No / IMEI', asset.serial_no ? <code>{asset.serial_no}</code> : '—'],
-    ['Location', locOf(asset) || '—'],
     ...(uq(asset) > 1 ? [['Quantity', <>{uq(asset)} pcs <em className="arx-kv-note">(grouped line item)</em></>]] : []),
-    ['Team Leader', asset.team_leader || '—'],
-    ['Owner Name', asset.owner_name || '—'],
     ['Condition', asset.condition ? <span className="arx-cond" data-cond={asset.condition}>{asset.condition}</span> : '—'],
     ['Assigned To', asset.assigned_to_name ? <>{asset.assigned_to_name} <em className="arx-kv-note">since {fmtDate(asset.assigned_date)}</em></> : '—'],
     ['Purchase', <>{fmtDate(asset.purchase_date)} · {money(asset.purchase_price)}{asset.vendor ? ` · ${asset.vendor}` : ''}</>],
@@ -839,7 +836,7 @@ function AssetDetailModal({ asset, onClose, onAction, onEdit, onScrap, onLost })
       ...(asset.motherboard ? [['Motherboard', asset.motherboard]] : []),
     ] : []),
     ...(asset.sim_number ? [['SIM Number', <><code>{asset.sim_number}</code>{asset.sim_operator ? ` (${asset.sim_operator})` : ''}{asset.sim_plan ? ` · ${money(asset.sim_plan)}/month` : ''}</>]] : []),
-    ...(asset.status === 'repair' ? [['Repair', <>{asset.repair_shop || '—'} · {money(asset.repair_cost)} · {repairDays} days</>]] : []),
+    ...(status === 'repair' ? [['Repair', <>{asset.repair_shop || '—'} · {money(asset.repair_cost)} · {repairDays} days</>]] : []),
     ...(totalRepair > 0 ? [['Total Repair Cost', money(totalRepair)]] : []),
     ...(asset.remarks ? [['Remarks', asset.remarks]] : []),
   ]
@@ -861,7 +858,7 @@ function AssetDetailModal({ asset, onClose, onAction, onEdit, onScrap, onLost })
           <button className="arx-close" onClick={onClose}><X size={17} /></button>
         </div>
         <div className="arx-modal-body">
-          {asset.status === 'repair' && repairDays > 30 && (
+          {status === 'repair' && repairDays > 30 && (
             <div className="arx-inline-alert danger"><AlertTriangle size={15} /> In repair for <b>{repairDays} days</b> — please follow up with the shop.</div>
           )}
           {warrantyDays !== null && warrantyDays > 0 && warrantyDays <= 30 && (
@@ -881,13 +878,14 @@ function AssetDetailModal({ asset, onClose, onAction, onEdit, onScrap, onLost })
           </div>
 
           <div className="arx-actions">
-            {(asset.status === 'available' || asset.status === 'not_working') && <button className="arx-btn arx-btn-mint" onClick={() => onAction('assign')}><UserPlus size={15} /> Assign</button>}
-            {asset.status === 'assigned' && <button className="arx-btn arx-btn-teal" onClick={() => onAction('return')}><RotateCcw size={15} /> Return</button>}
-            {(asset.status === 'available' || asset.status === 'assigned' || asset.status === 'not_working') && <button className="arx-btn arx-btn-amber" onClick={() => onAction('repair')}><Wrench size={15} /> Send to Repair</button>}
-            {asset.status === 'repair' && <button className="arx-btn arx-btn-mint" onClick={() => onAction('repair_done')}><CheckCircle2 size={15} /> Repair Done</button>}
+            {(status === 'available' || status === 'not_working') && <button className="arx-btn arx-btn-mint" onClick={() => onAction('assign')}><UserPlus size={15} /> Assign</button>}
+            {status === 'assigned' && <button className="arx-btn arx-btn-teal" onClick={() => onAction('return')}><RotateCcw size={15} /> Return</button>}
+            {(status === 'available' || status === 'assigned' || status === 'not_working') && <button className="arx-btn arx-btn-amber" onClick={() => onAction('repair')}><Wrench size={15} /> Send to Repair</button>}
+            {status === 'repair' && <button className="arx-btn arx-btn-mint" onClick={() => onAction('repair_done')}><CheckCircle2 size={15} /> Repair Done</button>}
             <button className="arx-btn arx-btn-ghost" onClick={onEdit}><Pencil size={15} /> Edit</button>
-            {asset.status !== 'lost' && <button className="arx-btn arx-btn-red" onClick={onLost}><SearchX size={15} /> Mark Lost</button>}
-            {asset.status !== 'scrapped' && <button className="arx-btn arx-btn-red" onClick={onScrap}><Trash2 size={15} /> Scrap</button>}
+            {status !== 'lost' && <button className="arx-btn arx-btn-red" onClick={onLost}><SearchX size={15} /> Mark Lost</button>}
+            {status !== 'scrapped' && <button className="arx-btn arx-btn-red" onClick={onScrap}><Trash2 size={15} /> Scrap</button>}
+            <button className="arx-btn arx-btn-red" onClick={onDelete} title="Permanently delete this asset"><Trash2 size={15} /> Delete</button>
           </div>
 
           <h4 className="arx-sub-title"><History size={13} /> History</h4>
@@ -911,6 +909,40 @@ function AssetDetailModal({ asset, onClose, onAction, onEdit, onScrap, onLost })
     </div>
   )
 }
+/* ================= DELETE CONFIRM MODAL ================= */
+function DeleteAssetModal({ asset, deleting, onCancel, onConfirm }) {
+  useEsc(() => { if (!deleting) onCancel() })
+  return (
+    <div className="arx-overlay" onClick={() => { if (!deleting) onCancel() }}>
+      <div className="arx-modal arx-modal-sm" role="alertdialog" aria-modal="true" aria-label="Delete asset" onClick={e => e.stopPropagation()}>
+        <div className="arx-modal-head">
+          <div className="arx-mhead-left">
+            <span className="arx-micon" style={{ background: '#fee2e2', color: '#dc2626' }}><AlertTriangle size={20} /></span>
+            <div>
+              <h3 className="arx-modal-title">Delete this asset?</h3>
+              <p className="arx-modal-sub">This permanently removes the record — it can&apos;t be undone.</p>
+            </div>
+          </div>
+          <button className="arx-close" onClick={onCancel} disabled={deleting} aria-label="Close"><X size={17} /></button>
+        </div>
+        <div className="arx-modal-body">
+          <p className="arx-muted" style={{ margin: 0 }}>
+            <b style={{ color: 'var(--arx-ink)' }}>{asset.code || '—'}</b> · {asset.name}
+            {asset.category ? ` (${asset.category})` : ''}
+            {uq(asset) > 1 ? ` · ${uq(asset)} units` : ''} will be deleted from the Asset Register.
+          </p>
+        </div>
+        <div className="arx-modal-foot">
+          <button className="arx-btn arx-btn-ghost" onClick={onCancel} disabled={deleting}>Cancel</button>
+          <button className="arx-btn arx-btn-danger" onClick={onConfirm} disabled={deleting}>
+            {deleting ? <><Loader2 size={15} className="arx-spin" /> Deleting…</> : <><Trash2 size={15} /> Delete Asset</>}
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 /* ================= TABS BAR (measured sliding indicator) ================= */
 function TabsBar({ tab, setTab }) {
   const wrapRef = useRef(null)
@@ -960,7 +992,6 @@ export default function AssetRegister() {
   const [q, setQ] = useState('')
   const [fCat, setFCat] = useState('all')
   const [fStatus, setFStatus] = useState('all')
-  const [fLoc, setFLoc] = useState('all')
   const [fCond, setFCond] = useState('all')
   const [sortKey, setSortKey] = useState('code')
   const [sortDir, setSortDir] = useState('asc')
@@ -974,6 +1005,8 @@ export default function AssetRegister() {
   const [action, setAction] = useState(null)
   const [showImport, setShowImport] = useState(false)
   const [catView, setCatView] = useState('count')
+  const [deleteTarget, setDeleteTarget] = useState(null)
+  const [deleting, setDeleting] = useState(false)
   const [toast, setToast] = useState(null)
   const [lastSync, setLastSync] = useState('')
 
@@ -983,7 +1016,10 @@ export default function AssetRegister() {
     if (silent) setRefreshing(true)
     return api('/assets')
       .then(list => {
-        setAssets(Array.isArray(list) ? list : list?.data || [])
+        const rows = Array.isArray(list) ? list : list?.data || []
+        // Normalise imported status values ("Available" -> "available") so
+        // status badges and action buttons (Assign, Return, Repair…) match.
+        setAssets(rows.map(a => ({ ...a, status: stOf(a) })))
         setOffline(false)
         setLastSync(new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }))
       })
@@ -998,32 +1034,29 @@ export default function AssetRegister() {
       .catch(err => { console.error('Error:', err.message) })
   }, [loadAssets])
 
-  useEffect(() => { setPage(1) }, [q, fCat, fStatus, fLoc, fCond, sortKey, sortDir, pageSize])
+  useEffect(() => { setPage(1) }, [q, fCat, fStatus, fCond, sortKey, sortDir, pageSize])
 
   const selected = assets.find(a => a.id === selectedId) || null
 
   /* ---- filtered + sorted list ---- */
   const filtered = useMemo(() => assets.filter(a => {
     if (fCat !== 'all' && a.category !== fCat) return false
-    if (fStatus !== 'all' && String(a.status || 'available').toLowerCase() !== fStatus) return false
-    if (fLoc !== 'all' && locOf(a) !== fLoc) return false
+    if (fStatus !== 'all' && stOf(a) !== fStatus) return false
     if (fCond !== 'all' && a.condition !== fCond) return false
     if (q.trim()) {
       const s = q.trim().toLowerCase()
-      return [a.code, a.name, a.brand, a.model, a.serial_no, a.assigned_to_name, a.sim_number, a.location, a.team_leader, a.owner_name, a.company]
+      return [a.code, a.name, a.brand, a.model, a.serial_no, a.assigned_to_name, a.sim_number, a.company]
         .some(v => (v || '').toLowerCase().includes(s))
     }
     return true
-  }), [assets, q, fCat, fStatus, fLoc, fCond])
+  }), [assets, q, fCat, fStatus, fCond])
 
   const CMP = {
     code: (a, b) => String(a.code || '').localeCompare(String(b.code || ''), undefined, { numeric: true }),
-    name: (a, b) => String(a.name || '').localeCompare(String(b.name || '')),
     category: (a, b) => String(a.category || '').localeCompare(String(b.category || '')),
-    location: (a, b) => locOf(a).localeCompare(locOf(b)),
     qty: (a, b) => uq(a) - uq(b),
     value: (a, b) => aval(a) - aval(b),
-    status: (a, b) => (STATUS_META[a.status]?.order ?? 9) - (STATUS_META[b.status]?.order ?? 9),
+    status: (a, b) => (STATUS_META[stOf(a)]?.order ?? 9) - (STATUS_META[stOf(b)]?.order ?? 9),
     warranty: (a, b) => (daysUntil(a.warranty_expiry) ?? 1e9) - (daysUntil(b.warranty_expiry) ?? 1e9),
   }
 
@@ -1076,7 +1109,7 @@ export default function AssetRegister() {
     CATEGORIES.forEach(c => { s[c] = 0 })
     CONDITIONS.forEach(c => { s['cond_' + c] = 0 })
     sorted.forEach(a => {
-      const st = String(a.status || 'available').toLowerCase()
+      const st = stOf(a)
       const qt = uq(a)
       if (s[st] !== undefined) s[st]++
       if (st !== 'scrapped' && st !== 'lost') {
@@ -1091,19 +1124,7 @@ export default function AssetRegister() {
   }, [sorted])
 
   const warrantySoon = useMemo(() => assets.filter(a => { const d = daysUntil(a.warranty_expiry); return d !== null && d > 0 && d <= 30 }), [assets])
-  const longRepair = useMemo(() => assets.filter(a => a.status === 'repair' && daysSince(a.repair_date) > 30), [assets])
-
-  const allLocations = useMemo(() => {
-    const set = new Set(LOCATIONS)
-    assets.forEach(a => { const l = locOf(a); if (l) set.add(l) })
-    return [...set].sort()
-  }, [assets])
-
-  const locCounts = useMemo(() => {
-    const m = {}
-    sorted.forEach(a => { const l = locOf(a); if (l) m[l] = (m[l] || 0) + uq(a) })
-    return Object.entries(m).sort((a, b) => b[1] - a[1])
-  }, [sorted])
+  const longRepair = useMemo(() => assets.filter(a => stOf(a) === 'repair' && daysSince(a.repair_date) > 30), [assets])
 
   const catStats = useMemo(() => groups
     .map(g => ({ c: g.category, color: g.color, recs: g.recs, units: g.units, value: g.value }))
@@ -1123,7 +1144,7 @@ export default function AssetRegister() {
   }, [sorted])
 
   const topValue = useMemo(() => [...sorted]
-    .filter(a => a.status !== 'scrapped' && a.status !== 'lost' && Number(a.purchase_price || 0) > 0)
+    .filter(a => stOf(a) !== 'scrapped' && stOf(a) !== 'lost' && Number(a.purchase_price || 0) > 0)
     .sort((a, b) => aval(b) - aval(a)).slice(0, 6), [sorted])
 
   const warrantyStats = useMemo(() => {
@@ -1146,8 +1167,6 @@ export default function AssetRegister() {
     label: STATUS_META[k].label, value: summary[k] || 0, color: STATUS_META[k].color,
   })), [summary])
 
-  const locBars = useMemo(() => locCounts.slice(0, 10).map(([l, n]) => ({ label: l, value: n, color: '#0d9488' })), [locCounts])
-
   const snapshotBars = useMemo(() => catStats.slice(0, 8).map(x => ({
     label: x.c, value: x.units, sub: `${x.recs} records · ${money(x.value)}`, color: x.color,
   })), [catStats])
@@ -1159,12 +1178,11 @@ export default function AssetRegister() {
     if (q.trim()) chips.push({ key: 'q', icon: Search, label: `"${q.trim()}"`, clear: () => setQ('') })
     if (fCat !== 'all') chips.push({ key: 'cat', icon: catIcon(fCat), label: fCat, clear: () => setFCat('all') })
     if (fStatus !== 'all') chips.push({ key: 'st', icon: STATUS_META[fStatus]?.Icon || Package, label: STATUS_META[fStatus]?.label || fStatus, clear: () => setFStatus('all') })
-    if (fLoc !== 'all') chips.push({ key: 'loc', icon: MapPin, label: fLoc, clear: () => setFLoc('all') })
     if (fCond !== 'all') chips.push({ key: 'cond', icon: ShieldCheck, label: fCond, clear: () => setFCond('all') })
     return chips
-  }, [q, fCat, fStatus, fLoc, fCond])
+  }, [q, fCat, fStatus, fCond])
 
-  const clearAll = () => { setQ(''); setFCat('all'); setFStatus('all'); setFLoc('all'); setFCond('all') }
+  const clearAll = () => { setQ(''); setFCat('all'); setFStatus('all'); setFCond('all') }
 
   /* ---- helpers to update an asset (API + local fallback) ---- */
   function nextCode() {
@@ -1180,17 +1198,45 @@ export default function AssetRegister() {
   }
 
   function saveNew(form) {
-    const asset = { ...form, code: nextCode(), status: form.status || 'available',
-      history: [{ date: new Date().toISOString().slice(0, 10), text: 'Asset registered' }] }
-    api('/assets', { method: 'POST', body: JSON.stringify(asset) })
-      .then(saved => { setAssets(p => [...p, saved?.id ? saved : asset]); pushToast(`Asset ${asset.code} added`, 'ok'); setShowAdd(false) })
+    const typedCode = String(form.code || '').trim()
+    const asset = {
+      ...form,
+      ...(typedCode ? { code: typedCode } : {}),
+      status: form.status || 'available',
+      history: [{ date: new Date().toISOString().slice(0, 10), text: 'Asset registered' }],
+    }
+    const payload = { ...asset }
+    if (!typedCode) delete payload.code // let the server assign the next auto code
+    api('/assets', { method: 'POST', body: JSON.stringify(payload) })
+      .then(saved => {
+        const row = saved?.id ? saved : { ...asset, code: saved?.code || typedCode || nextCode() }
+        setAssets(p => [...p, row])
+        pushToast(`Asset ${row.code || row.name} added`, 'ok')
+        setShowAdd(false)
+      })
       .catch(err => { pushToast(`Could not save asset: ${err?.message || 'unknown error'}`, 'error') })
   }
 
   function saveEdit(form) {
-    updateAsset(editAsset.id, form, 'Details updated')
-    setEditAsset(null)
-    pushToast('Asset details updated', 'ok')
+    const id = editAsset.id
+    const current = assets.find(a => a.id === id)
+    const changes = { ...form }
+    const code = String(changes.code || '').trim()
+    if (isMachineAsset(changes.category) && !code) {
+      pushToast('Asset code is required for Desktop / Laptop / Server Desktop', 'error')
+      return
+    }
+    if (code) changes.code = code
+    else delete changes.code
+    const newHistory = current ? addHistory(current, 'Details updated') : []
+    const payload = { ...changes, history: newHistory }
+    api(`/assets/${id}`, { method: 'PUT', body: JSON.stringify(payload) })
+      .then(saved => {
+        setAssets(p => p.map(a => a.id === id ? { ...a, ...(saved?.id ? saved : payload) } : a))
+        setEditAsset(null)
+        pushToast('Asset details updated', 'ok')
+      })
+      .catch(err => { pushToast(`Could not update asset: ${err?.message || 'unknown error'}`, 'error') })
   }
 
   function updateAsset(id, changes, historyText) {
@@ -1206,6 +1252,23 @@ export default function AssetRegister() {
     updateAsset(selected.id, changes, historyText)
     setAction(null)
     pushToast(historyText.split(' — ')[0], 'ok')
+  }
+
+  function confirmDelete() {
+    const asset = deleteTarget
+    if (!asset || deleting) return
+    setDeleting(true)
+    api(`/assets/${asset.id}`, { method: 'DELETE' })
+      .then(() => {
+        setAssets(p => p.filter(a => a.id !== asset.id))
+        setSelectedId(cur => (cur === asset.id ? null : cur))
+        setDeleteTarget(null)
+        pushToast(`${asset.code || asset.name} deleted`, 'ok')
+      })
+      .catch(err => {
+        pushToast(`Could not delete asset: ${err?.message || 'unknown error'}`, 'error')
+      })
+      .finally(() => setDeleting(false))
   }
 
   /* ---- report export ---- */
@@ -1230,10 +1293,6 @@ export default function AssetRegister() {
     add(['CATEGORY BREAKDOWN'])
     add(['Category', 'Records', 'Units', 'Value'])
     catStats.forEach(x => add([x.c, x.recs, x.units, money(x.value)]))
-    add([])
-    add(['LOCATION BREAKDOWN'])
-    add(['Location', 'Units'])
-    locCounts.forEach(([l, n]) => add([l, n]))
     add([])
     add(['CONDITION BREAKDOWN'])
     add(['Condition', 'Units'])
@@ -1291,6 +1350,8 @@ export default function AssetRegister() {
         .arx-btn-amber { background: linear-gradient(135deg, #f5a623, #dd8a06); color: #fff; }
         .arx-btn-red { background: #fef2f2; color: #dc2626; }
         .arx-btn-red:hover { background: #fee2e2; }
+        .arx-btn-danger { background: linear-gradient(135deg, #ef4444, #dc2626); color: #fff; }
+        .arx-btn-danger:hover { background: linear-gradient(135deg, #dc2626, #b91c1c); box-shadow: 0 8px 18px -8px rgba(220,38,38,.55); }
         .arx-btn-ghost { background: #f1f5f3; color: #33453e; }
         .arx-btn-ghost:hover { background: #e6eeeb; }
         .arx-spin { animation: arxSpin .8s linear infinite; }
@@ -1374,6 +1435,11 @@ export default function AssetRegister() {
         .arx-table tbody tr:hover td:first-child { box-shadow: inset 3px 0 0 0 var(--arx-mint); }
         .arx-table tbody tr:last-child td { border-bottom: none; }
         .arx-table tbody tr.dim { opacity: .45; }
+        .arx-table thead th.arx-act-col, .arx-table td.arx-act-col { width: 48px; text-align: center; padding-left: 4px; padding-right: 12px; }
+        .arx-table thead th.arx-act-col { padding: 12px 10px; }
+        .arx-del-btn { border: 1px solid transparent; background: transparent; color: #9aa9a3; width: 30px; height: 30px; border-radius: 9px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; transition: background .15s ease, color .15s ease, border-color .15s ease, transform .15s ease; }
+        .arx-del-btn:hover { background: #fee2e2; color: #dc2626; border-color: #fecaca; transform: translateY(-1px); }
+        .arx-del-btn:active { transform: scale(.94); }
         .arx-code { font-weight: 750; color: #52655e; font-family: 'SF Mono', 'Cascadia Code', Consolas, monospace; font-size: 11.5px; letter-spacing: .2px; }
         .arx-badge { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 700; padding: 4px 11px; border-radius: 99px; white-space: nowrap; letter-spacing: .2px; }
         .arx-qty { display: inline-flex; align-items: center; justify-content: center; min-width: 30px; background: #eef3f1; color: #33453e; border-radius: 8px; padding: 3px 8px; font-size: 11.5px; font-weight: 750; font-variant-numeric: tabular-nums; }
@@ -1693,7 +1759,7 @@ export default function AssetRegister() {
           <div className="arx-fbar">
             <div className="arx-search">
               <Search size={15} />
-              <input placeholder="Search code, name, location, team leader, serial, SIM, worker…" value={q} onChange={e => setQ(e.target.value)} />
+              <input placeholder="Search code, name, company, serial, SIM, worker…" value={q} onChange={e => setQ(e.target.value)} />
             </div>
             <button type="button" className={`arx-btn arx-btn-ghost arx-fmore`} onClick={() => setShowFilters(s => !s)}>
               <SlidersHorizontal size={14} /> Filters{activeChips.length > 0 ? ` (${activeChips.length})` : ''}
@@ -1703,11 +1769,10 @@ export default function AssetRegister() {
               const sortVal = `${sortKey}-${sortDir}`
               const sortOpts = [
                 { v: 'code-asc', l: 'Code A→Z' }, { v: 'code-desc', l: 'Code Z→A' },
-                { v: 'name-asc', l: 'Name A→Z' }, { v: 'name-desc', l: 'Name Z→A' },
                 { v: 'value-desc', l: 'Highest value' }, { v: 'value-asc', l: 'Lowest value' },
                 { v: 'qty-desc', l: 'Most units' }, { v: 'qty-asc', l: 'Fewest units' },
                 { v: 'status-asc', l: 'Group by status' }, { v: 'warranty-asc', l: 'Warranty ending soon' },
-                { v: 'location-asc', l: 'Location A→Z' }, { v: 'category-asc', l: 'Category A→Z' },
+                { v: 'category-asc', l: 'Category A→Z' },
               ]
               return (
                 <select value={sortVal} onChange={e => { const [k, d] = e.target.value.split('-'); onSort(k, d) }} aria-label="Sort assets">
@@ -1720,10 +1785,6 @@ export default function AssetRegister() {
               <select value={fCat} onChange={e => setFCat(e.target.value)} aria-label="Filter by category">
                 <option value="all">All Categories</option>
                 {catStats.map(x => <option key={x.c} value={x.c}>{x.c} ({x.recs})</option>)}
-              </select>
-              <select value={fLoc} onChange={e => setFLoc(e.target.value)} aria-label="Filter by location">
-                <option value="all">All Locations</option>
-                {locCounts.map(([l, n]) => <option key={l} value={l}>{l} ({n})</option>)}
               </select>
               <select value={fCond} onChange={e => setFCond(e.target.value)} aria-label="Filter by condition">
                 <option value="all">Any Condition</option>
@@ -1770,15 +1831,12 @@ export default function AssetRegister() {
                 <thead>
                   <tr>
                     <STh label="Code" k="code" sortKey={sortKey} sortDir={sortDir} onSort={onSort} />
-                    <STh label="Name" k="name" sortKey={sortKey} sortDir={sortDir} onSort={onSort} />
                     <STh label="Category" k="category" sortKey={sortKey} sortDir={sortDir} onSort={onSort} />
-                    <STh label="Location" k="location" cls="col-loc" sortKey={sortKey} sortDir={sortDir} onSort={onSort} />
                     <STh label="Qty" k="qty" sortKey={sortKey} sortDir={sortDir} onSort={onSort} />
-                    <th className="col-tl">Team Leader</th>
-                    <th>Owner Name</th>
                     <th>Company</th>
                     <th>Assigned To</th>
                     <STh label="Status" k="status" sortKey={sortKey} sortDir={sortDir} onSort={onSort} />
+                    <th className="arx-act-col" aria-label="Actions"></th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1787,7 +1845,7 @@ export default function AssetRegister() {
                     return (
                       <Fragment key={g.category}>
                         <tr className="arx-ghead" style={{ '--gcol': g.color }} onClick={() => setFCat(fCat === g.category ? 'all' : g.category)}>
-                            <td colSpan={10}>
+                            <td colSpan={7}>
                             <span className="arx-ghead-inner">
                               <span className="arx-ghead-name">
                                 <span className="ci" style={{ background: g.color + '18', color: g.color }}><GIcon size={14} /></span>
@@ -1805,20 +1863,27 @@ export default function AssetRegister() {
                           return (
                             <tr key={a.id} style={{ animationDelay: `${Math.min(i, 14) * 25}ms` }} onClick={() => setSelectedId(a.id)}>
                               <td className="arx-code">{a.code}</td>
-                              <td style={{ fontWeight: 700, color: 'var(--arx-ink)' }}>{isMachineAsset(a.category) ? <SpecPop asset={a} /> : a.name}</td>
                               <td>
                                 <span className="arx-tcat">
                                   <span className="ci" style={{ background: catColor(a.category) + '16', color: catColor(a.category) }}><CIcon size={14} /></span>
                                   {a.category}
                                 </span>
                               </td>
-                              <td className="col-loc">{locOf(a) || '—'}</td>
                               <td><span className="arx-qty">{uq(a)}</span></td>
-                              <td className="col-tl">{a.team_leader || '—'}</td>
-                              <td>{a.owner_name || '—'}</td>
                               <td>{isMachineAsset(a.category) ? (companyOf(a) || '—') : (a.company || '—')}</td>
                               <td>{a.assigned_to_name || '—'}</td>
                               <td><StatusBadge status={a.status} /></td>
+                              <td className="arx-act-col" onClick={e => e.stopPropagation()}>
+                                <button
+                                  type="button"
+                                  className="arx-del-btn"
+                                  title={`Delete ${a.code || a.name}`}
+                                  aria-label={`Delete ${a.code || a.name}`}
+                                  onClick={e => { e.stopPropagation(); setDeleteTarget(a) }}
+                                >
+                                  <Trash2 size={15} />
+                                </button>
+                              </td>
                             </tr>
                           )
                         })}
@@ -1851,10 +1916,7 @@ export default function AssetRegister() {
                             {isMachineAsset(a.category) ? <SpecPop asset={a} /> : a.name}
                           </div>
                           <div className="arx-mcard-meta">
-                            <span><MapPin size={12} /> {locOf(a) || '—'}</span>
                             <span><Boxes size={12} /> {uq(a)} {uq(a) > 1 ? 'units' : 'unit'}</span>
-                            {a.team_leader && <span><UserCheck size={12} /> {a.team_leader}</span>}
-                            {a.owner_name && <span><UserCheck size={12} /> {a.owner_name}</span>}
                             {a.company && <span><Building2 size={12} /> {a.company}</span>}
                             {a.assigned_to_name && <span><UserPlus size={12} /> {a.assigned_to_name}</span>}
                           </div>
@@ -1950,44 +2012,38 @@ export default function AssetRegister() {
 
           <div className="arx-rrow">
             <div className="arx-card">
-              <h3 className="arx-card-title"><MapPin size={14} /> Location Breakdown</h3>
-              <BarList rows={locBars} empty="No locations recorded yet" />
-            </div>
-            <div className="arx-card">
               <h3 className="arx-card-title"><BadgeCheck size={14} /> Condition Breakdown</h3>
               <BarList rows={condStats} empty="No conditions recorded yet" />
             </div>
-          </div>
-
-          <div className="arx-rrow">
             <div className="arx-card">
               <h3 className="arx-card-title"><CalendarDays size={14} /> Purchase Timeline</h3>
               <BarList rows={timelineStats} empty="No purchase dates recorded yet" />
             </div>
-            <div className="arx-card">
-              <h3 className="arx-card-title"><TrendingUp size={14} /> High-Value Assets</h3>
-              {topValue.length === 0 ? <p className="arx-muted arx-padt">No purchase prices recorded yet — add prices to see the most valuable assets.</p> : (
-                <div className="arx-top-list">
-                  {topValue.map((a, i) => {
-                    const CIcon = catIcon(a.category)
-                    return (
-                      <button type="button" key={a.id} className="arx-top-item" style={{ animationDelay: `${i * 55}ms` }} onClick={() => setSelectedId(a.id)}>
-                        <span className="arx-top-rank">{i + 1}</span>
-                        <span className="arx-tcat"><span className="ci" style={{ background: catColor(a.category) + '16', color: catColor(a.category) }}><CIcon size={14} /></span></span>
-                        <span className="arx-top-name"><b>{a.name}</b><span>{a.code} · {a.category}{uq(a) > 1 ? ` · ${uq(a)} pcs` : ''}</span></span>
-                        <span className="arx-top-val">{money(aval(a))}</span>
-                      </button>
-                    )
-                  })}
-                </div>
-              )}
-            </div>
+          </div>
+
+          <div className="arx-card">
+            <h3 className="arx-card-title"><TrendingUp size={14} /> High-Value Assets</h3>
+            {topValue.length === 0 ? <p className="arx-muted arx-padt">No purchase prices recorded yet — add prices to see the most valuable assets.</p> : (
+              <div className="arx-top-list">
+                {topValue.map((a, i) => {
+                  const CIcon = catIcon(a.category)
+                  return (
+                    <button type="button" key={a.id} className="arx-top-item" style={{ animationDelay: `${i * 55}ms` }} onClick={() => setSelectedId(a.id)}>
+                      <span className="arx-top-rank">{i + 1}</span>
+                      <span className="arx-tcat"><span className="ci" style={{ background: catColor(a.category) + '16', color: catColor(a.category) }}><CIcon size={14} /></span></span>
+                      <span className="arx-top-name"><b>{a.name}</b><span>{a.code} · {a.category}{uq(a) > 1 ? ` · ${uq(a)} pcs` : ''}</span></span>
+                      <span className="arx-top-val">{money(aval(a))}</span>
+                    </button>
+                  )
+                })}
+              </div>
+            )}
           </div>
 
           <div className="arx-card" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 14 }}>
             <div>
               <h3 className="arx-card-title" style={{ marginBottom: 5 }}><FileDown size={14} /> Full Analysis Report</h3>
-              <p className="arx-muted" style={{ margin: 0 }}>Overview, status, category, location, condition, warranty &amp; high-value breakdown — exported as CSV.</p>
+              <p className="arx-muted" style={{ margin: 0 }}>Overview, status, category, condition, warranty &amp; high-value breakdown — exported as CSV.</p>
             </div>
             <button className="arx-btn arx-btn-mint" onClick={exportReport}><FileDown size={15} /> Export Report</button>
           </div>
@@ -2012,6 +2068,15 @@ export default function AssetRegister() {
           onEdit={() => setEditAsset(selected)}
           onLost={() => { updateAsset(selected.id, { status: 'lost' }, 'Marked as Lost'); pushToast(`${selected.code} marked as lost`, 'info') }}
           onScrap={() => { updateAsset(selected.id, { status: 'scrapped' }, 'Scrapped'); pushToast(`${selected.code} scrapped`, 'info') }}
+          onDelete={() => setDeleteTarget(selected)}
+        />
+      )}
+      {deleteTarget && (
+        <DeleteAssetModal
+          asset={deleteTarget}
+          deleting={deleting}
+          onCancel={() => { if (!deleting) setDeleteTarget(null) }}
+          onConfirm={confirmDelete}
         />
       )}
       {selected && action && (

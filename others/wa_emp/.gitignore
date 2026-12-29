@@ -1,0 +1,6 @@
+.env
+.env.local
+*.log
+client/node_modules/
+# WaEmp runtime data: Baileys linked-device session + downloaded media.
+data/

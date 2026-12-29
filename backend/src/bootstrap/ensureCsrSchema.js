@@ -129,4 +129,69 @@ export async function ensureCsrSchema() {
     ON csr_eligible_companies (eligible, turnover_cr DESC)`);
   await db._pool.query(`CREATE INDEX IF NOT EXISTS csr_eligible_near_idx
     ON csr_eligible_companies (near_eligible, years_to_eligibility ASC)`);
+
+  // Per-user scraper pools:
+  //  - owner_user_id: which user scraped the company (each user only sees their own)
+  //  - folder_id/folder_saved_at: set once the company is saved into a folder, so it
+  //    leaves the scraped list and is not offered for saving again.
+  await db._pool.query(`ALTER TABLE csr_eligible_companies ADD COLUMN IF NOT EXISTS owner_user_id TEXT`);
+  await db._pool.query(`ALTER TABLE csr_eligible_companies ADD COLUMN IF NOT EXISTS folder_id UUID`);
+  await db._pool.query(`ALTER TABLE csr_eligible_companies ADD COLUMN IF NOT EXISTS folder_saved_at TIMESTAMPTZ`);
+
+  // screener_url used to be globally unique; with per-user pools the same company
+  // may be scraped by more than one user, so uniqueness is per owner.
+  await db._pool.query(
+    `ALTER TABLE csr_eligible_companies DROP CONSTRAINT IF EXISTS csr_eligible_companies_screener_url_key`,
+  );
+  await db._pool.query(`CREATE UNIQUE INDEX IF NOT EXISTS csr_eligible_owner_url_uidx
+    ON csr_eligible_companies (owner_user_id, screener_url)`);
+  await db._pool.query(`CREATE INDEX IF NOT EXISTS csr_eligible_owner_idx
+    ON csr_eligible_companies (owner_user_id, folder_id, eligible, near_eligible)`);
+
+  // One-time backfill for rows scraped before per-user pools existed.
+  const migrated = await db._pool.query(
+    `SELECT 1 FROM csr_scan_meta WHERE key = 'csr_owner_migration_v1' LIMIT 1`,
+  );
+  if (!migrated.rows.length) {
+    try {
+      // Legacy rows were scraped by the shared system crawler (run by the super admin login).
+      await db._pool.query(
+        `UPDATE csr_eligible_companies SET owner_user_id = '0' WHERE owner_user_id IS NULL`,
+      );
+      const hasLeads = await db._pool.query(`SELECT to_regclass('public.extractor_leads') AS t`);
+      if (hasLeads.rows[0]?.t) {
+        // Companies already saved into a folder before this migration must not
+        // appear again in the scraped list.
+        await db._pool.query(
+          `UPDATE csr_eligible_companies c
+              SET folder_id = x.folder_id,
+                  folder_saved_at = x.first_at
+             FROM (
+               SELECT l.folder_id, l.source_url, MIN(l.created_at) AS first_at
+                 FROM extractor_leads l
+                WHERE 'Screener CSR' = ANY(COALESCE(l.source_names, '{}'))
+                  AND l.folder_id IS NOT NULL
+                GROUP BY l.folder_id, l.source_url
+             ) x
+            WHERE c.folder_id IS NULL
+              AND (x.source_url = c.screener_url OR x.source_url = c.tickertape_url)`,
+        );
+      }
+      await db._pool.query(
+        `INSERT INTO csr_scan_meta (key, value, updated_at)
+         VALUES ('csr_owner_migration_v1', 'done', NOW())
+         ON CONFLICT (key) DO NOTHING`,
+      );
+    } catch (err) {
+      console.error('CSR owner migration failed (will retry next boot):', err?.message || err);
+    }
+  }
+
+  // The old shared Tickertape cursor belonged to the legacy pool, which now
+  // lives under owner '0' (super admin) — carry the scan progress over once.
+  await db._pool.query(`INSERT INTO csr_scan_meta (key, value, updated_at)
+    SELECT 'tickertape_cursor:0', value, NOW()
+      FROM csr_scan_meta
+     WHERE key = 'tickertape_cursor'
+    ON CONFLICT (key) DO NOTHING`);
 }

@@ -134,6 +134,8 @@ import metropadRouter from './metropad/router.js';
 import votingRoutes from './routes/votingRoutes.js';
 import audienceVotingRoutes from './routes/audienceVotingRoutes.js';
 import sevakLibraryRouter from './sevakLibrary/router.js';
+import waEmpRouter from './waEmp/router.js';
+import { ensureWaEmpSchema } from './waEmp/db.js';
 import { whatsappLogin } from './controllers/froWhatsAppAuthController.js';
 import { startMemoryWatchdog } from './services/memoryWatchdog.js';
 import { authenticate } from './middleware/authMiddleware.js';
@@ -288,7 +290,7 @@ app.set('trust proxy', 'loopback');
 app.use(cors({
   origin: '*',
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-   allowedHeaders: ['Content-Type', 'Authorization', 'X-Client-Type', 'x-admin-key', 'X-Scraper-Key', 'ngrok-skip-browser-warning'],
+   allowedHeaders: ['Content-Type', 'Authorization', 'X-Client-Type', 'X-WA-Account', 'x-admin-key', 'X-Scraper-Key', 'ngrok-skip-browser-warning'],
 }));
 app.use(express.json({
   limit: '10mb',
@@ -319,6 +321,7 @@ const recruitDist = path.resolve(__dirname, '../../recruit-quizz/dist');
 const votingDist = path.resolve(__dirname, '../../others/voting/dist');
 const audienceVotingDist = path.resolve(__dirname, '../../others/audience-voting/dist');
 const sevakLibraryDist = path.resolve(__dirname, '../../others/sevak-library/dist');
+const waEmpDist = path.resolve(__dirname, '../../others/wa_emp/client/dist');
 
 const REPO_ROOT = path.resolve(__dirname, '../..');
 let gitCommit = 'unknown';
@@ -521,6 +524,7 @@ app.use('/api/metropad', metropadRouter);
 app.use('/api/voting', votingRoutes);
 app.use('/api/audience-voting', audienceVotingRoutes);
 app.use('/api/sevak-library', sevakLibraryRouter);
+app.use('/api/wa-emp', waEmpRouter);
 
 app.get('/api/deploy-test', (req, res) => {
   res.json({ status: 'ok', deployed: true, timestamp: new Date().toISOString(), commit: 'shon2-deploy-test' });
@@ -1233,13 +1237,29 @@ if (fs.existsSync(databaseDist)) {
   });
 }
 
+// WaEmp (others/wa_emp): shared WhatsApp workspace. Mounted before the FRO SPA
+// catch-all so /wa-emp and its deep links never get the FRO shell. The client is
+// built with base "/wa-emp/" and served whole (assets, favicon, SPA shell).
+if (fs.existsSync(waEmpDist)) {
+  app.use('/wa-emp', express.static(waEmpDist, {
+    index: false,
+    setHeaders(res, filePath) {
+      if (filePath.endsWith('index.html')) res.setHeader('Cache-Control', 'no-cache');
+    },
+  }));
+  app.get('/wa-emp*', (req, res) => {
+    res.setHeader('Cache-Control', 'no-cache');
+    res.sendFile(path.join(waEmpDist, 'index.html'));
+  });
+}
+
 if (fs.existsSync(froDist)) {
   app.use('/assets', express.static(path.join(froDist, 'assets')));
   // `audience-voting` is excluded from the FRO catch-all below, which is
   // registered BEFORE this app's own mount and would otherwise answer every
   // /audience-voting request with the FRO SPA. Note that `voting` in this list
   // does not cover it: the path starts with "audience-", not "voting".
-  app.get(/^\/(?!api\/|admin$|admin\/|accounts$|accounts\/|whatsapp|bank-import|database|voting|audience-voting|sevak-library).*$/, (req, res) => {
+  app.get(/^\/(?!api\/|admin$|admin\/|accounts$|accounts\/|whatsapp|bank-import|database|voting|audience-voting|sevak-library|wa-emp).*$/, (req, res) => {
     res.sendFile(path.join(froDist, 'index.html'));
   });
   app.get('/', (req, res) => {
@@ -1602,6 +1622,7 @@ await ensureSsLeadAiSchema().catch(e => console.error('ensureSsLeadAiSchema fail
     await ensureSevakDiscountSchema().catch(e => console.error('ensureSevakDiscountSchema failed:', e?.message || e));
     await ensureSevakPgSchema().catch(e => console.error('ensureSevakPgSchema failed:', e?.message || e));
     await ensureSevakSignatureSchema().catch(e => console.error('ensureSevakSignatureSchema failed:', e?.message || e));
+    await ensureWaEmpSchema().catch(e => console.error('ensureWaEmpSchema failed:', e?.message || e));
     await ensureFroDonorLogOperatorSchema().catch(e => console.error('ensureFroDonorLogOperatorSchema failed:', e?.message || e));
     await ensureTaskAssignmentSchema().catch(e => console.error('ensureTaskAssignmentSchema failed:', e?.message || e));
     await ensureAssetSchema().catch(e => console.error('ensureAssetSchema failed:', e?.message || e));
@@ -1707,6 +1728,17 @@ await ensureMonthlyAllocationSchema().catch(e => console.error('ensureMonthlyAll
 
   const { initRealtime } = await import('./socket.js');
   await initRealtime(server);
+
+  // WaEmp (others/wa_emp): teams share one Baileys-linked WhatsApp number from a
+  // WhatsApp-style inbox. Runs inside this backend on its own Socket.IO path,
+  // with tables in the main Postgres database. Failure here must never take the
+  // CRM backend down.
+  try {
+    const { initWaEmp } = await import('./waEmp/init.js');
+    await initWaEmp(server);
+  } catch (error) {
+    console.error('[wa-emp] failed to start:', error?.message || error);
+  }
 }
 
 export default app;
