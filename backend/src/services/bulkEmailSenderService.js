@@ -79,6 +79,14 @@ export function smtpConfigFor(sender) {
   };
 }
 
+// True when the provider rejected the sender's credentials rather than the
+// recipient. Every later send on the same transport will fail the same way, so
+// campaigns stop using that sender instead of burning through its quota.
+export function isSmtpAuthError(error) {
+  const message = String(error?.message || error || '');
+  return /535|Invalid login|Username and Password not accepted|EAUTH|authentication|LOGIN failed/i.test(message);
+}
+
 // Turn nodemailer/SMTP failures into a message the UI can show without leaking
 // a raw stack trace or the credential. The hint depends on the provider: a
 // Gmail app password is a different thing from a Hostinger mailbox password.
@@ -88,7 +96,7 @@ export function friendlySmtpError(error, sender) {
   const isHostinger = host.includes('hostinger');
   const isGoogle = !host || host.includes('gmail') || host.includes('googlemail');
 
-  if (/535|Invalid login|Username and Password not accepted|EAUTH|authentication|LOGIN failed/i.test(message)) {
+  if (isSmtpAuthError(message)) {
     if (isHostinger) {
       return 'Hostinger rejected this email or password. Use the mailbox password (not a Google app password) and check the address exists in hPanel → Emails.';
     }

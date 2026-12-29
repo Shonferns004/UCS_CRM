@@ -11,10 +11,13 @@ import {
   normalizePublicBaseUrl,
 } from './bulkEmailUnsubscribe.js';
 import { buildInlineImageAttachments } from './emailImageAssets.js';
-import { validateEmailValue } from '../extractor/emailValidator.js';
+import { validateEmailForDelivery } from '../extractor/emailValidator.js';
 import {
   buildSenderFromHeader,
+  friendlySmtpError,
   getTransportForSender,
+  isSmtpAuthError,
+  verifySenderLogin,
 } from './bulkEmailSenderService.js';
 import {
   getSenderByEmail,
@@ -28,13 +31,12 @@ import {
 // (sevakLibrary/services/email.service.js) and is not involved here.
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-// Per-sender cap for one day (Asia/Kolkata) across all campaigns. A cold
-// Gmail mailbox sending 180/day in one burst lands in spam, so the default is
-// a conservative warm-up cap; raise it with BULK_EMAIL_DAILY_LIMIT once the
-// sender has built reputation.
+// Per-sender cap for one day (Asia/Kolkata) across all campaigns. Defaults to
+// Gmail's safe 180/day working cap; override with BULK_EMAIL_DAILY_LIMIT
+// (clamped to 500, Gmail's free-account daily limit).
 export const PER_SENDER_LIMIT = (() => {
   const value = Number(process.env.BULK_EMAIL_DAILY_LIMIT);
-  return Number.isFinite(value) && value > 0 ? Math.min(500, Math.floor(value)) : 50;
+  return Number.isFinite(value) && value > 0 ? Math.min(500, Math.floor(value)) : 180;
 })();
 
 const EMAIL_VALIDATION_REASON = {
@@ -48,14 +50,15 @@ const EMAIL_VALIDATION_REASON = {
 };
 
 /**
- * Check every recipient's mailbox (syntax + MX + SMTP RCPT) immediately before
- * sending. Nothing is handed to SMTP unless the address validates, so invalid
- * addresses are reported as failed in the campaign history instead of being
- * sent and bouncing later.
+ * Pre-send recipient check (syntax + MX only). A port-25 RCPT probe is not
+ * used because corporate mail gateways reject probes from unknown hosts even
+ * for real mailboxes, which previously failed valid addresses (HDFC, ICICI,
+ * Kotak, etc.) before they were ever handed to the authenticated sender. If a
+ * mailbox truly does not exist, the sender's SMTP response reports it.
  */
 async function validateCampaignRecipient(email) {
   try {
-    const result = await validateEmailValue(email);
+    const result = await validateEmailForDelivery(email);
     if (result.valid) return { valid: true };
     const reason = result.reason || 'invalid';
     return {
@@ -559,6 +562,15 @@ export async function createBulkEmailCampaign({ subject, text, html, source, rec
   const senders = await resolveSendersForSend(
     Array.isArray(senderIds) && senderIds.length ? senderIds : senderId,
   );
+  // Preflight every selected sender before creating the campaign row so a
+  // revoked app password fails once with an actionable message instead of
+  // producing dozens of per-recipient auth failures mid-campaign.
+  for (const sender of senders) {
+    const verification = await verifySenderLogin(sender);
+    if (!verification.ok) {
+      throw new Error(`Sender ${sender.email} could not be verified: ${verification.message}`);
+    }
+  }
   const primarySender = senders[0];
 
   const unsubscribed = await getUnsubscribedSet();
@@ -897,6 +909,7 @@ export async function runBulkEmailCampaign(id, { unsubscribeBaseUrl } = {}) {
       if (!senderIndexes.length) continue;
       const transporter = getTransportForSender(sender);
       const fromHeader = buildSenderFromHeader(sender);
+      let authFailureMessage = null;
 
       for (let i = 0; i < senderIndexes.length; i += batchSize) {
         if (cancelRequests.has(key)) {
@@ -978,13 +991,33 @@ export async function runBulkEmailCampaign(id, { unsubscribeBaseUrl } = {}) {
         settled.forEach((item, index) => {
           const recipient = recipients[batchIndexes[index]];
           recipient.ok = item.status === 'fulfilled';
-          recipient.error = item.status === 'fulfilled' ? null : (item.reason?.message || 'Send failed');
+          if (item.status === 'fulfilled') {
+            recipient.error = null;
+            return;
+          }
+          recipient.error = friendlySmtpError(item.reason, sender) || 'Send failed';
+          if (isSmtpAuthError(item.reason)) authFailureMessage = recipient.error;
         });
 
         if (cancelRequests.has(key)) {
           cancelRequests.delete(key);
           await finishCampaign(id, recipients, 'cancelled');
           return { status: 'cancelled' };
+        }
+
+        if (authFailureMessage) {
+          // This sender's credentials are rejected; every later attempt on it
+          // would fail the same way. Record the remaining assigned recipients
+          // with the actionable message and let the next sender continue.
+          for (const restIndex of senderIndexes.slice(i + batchSize)) {
+            const recipient = recipients[restIndex];
+            if (recipient.ok === true) continue;
+            recipient.ok = false;
+            recipient.error = authFailureMessage;
+          }
+          doneCount += senderIndexes.length - i;
+          await persistCampaignProgress(id, recipients, 'processing');
+          break;
         }
 
         doneCount += batchIndexes.length;

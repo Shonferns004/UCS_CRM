@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../../../api/auth'
 import './socialWhatsAppBulk.css'
 
@@ -1150,6 +1150,7 @@ export default function SocialWhatsAppBulk({ view = 'chat', onViewChange } = {})
   const [newAccountId, setNewAccountId] = useState('')
   const fileRef = useRef(null)
   const streamRef = useRef(null)
+  const composerRef = useRef(null)
   const toastTimer = useRef(null)
   const quickRef = useRef(null)
   const prevTemplateStatusesRef = useRef(new Map())
@@ -1167,6 +1168,17 @@ export default function SocialWhatsAppBulk({ view = 'chat', onViewChange } = {})
     // Selecting a recipient from the Templates tab must not close the template detail.
     if (view !== 'templates') setSelectedTemplate(null)
   }, [selected?.threadKey, view])
+
+  // Grow the WhatsApp-style composer as the operator types so long messages
+  // wrap and stay fully visible (Enter sends, Shift+Enter adds a new line).
+  useLayoutEffect(() => {
+    const el = composerRef.current
+    if (!el) return
+    el.style.height = 'auto'
+    const maxHeight = 160
+    el.style.height = `${Math.max(38, Math.min(el.scrollHeight, maxHeight))}px`
+    el.style.overflowY = el.scrollHeight > maxHeight ? 'auto' : 'hidden'
+  }, [text, selected?.threadKey])
 
   const notify = useCallback((msg) => {
     setToast(msg)
@@ -2186,8 +2198,9 @@ export default function SocialWhatsAppBulk({ view = 'chat', onViewChange } = {})
                       <Icon name="attach" size={17} />
                     </button>
 
-                    <input
-                      type="text"
+                    <textarea
+                      ref={composerRef}
+                      rows={1}
                       className="wa-composer-input"
                       placeholder={`Type a WhatsApp reply to ${selected.recipientName || formatPhone(selected.phone)}...`}
                       aria-label="Type a WhatsApp reply"

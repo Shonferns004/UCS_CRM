@@ -267,7 +267,10 @@ function BulkEmailComposer({ prefill }) {
   const loadSenders = useCallback(async (preferId = null) => {
     try {
       const data = await apiGet('/accounts/bulk-email/senders')
-      const list = Array.isArray(data?.senders) ? data.senders : Array.isArray(data) ? data : []
+      const rawList = Array.isArray(data?.senders) ? data.senders : Array.isArray(data) ? data : []
+      // Disabled senders are managed from Social > Account Access; hide them
+      // here so campaigns can never pick a switched-off mailbox.
+      const list = rawList.filter((sender) => sender && sender.is_active !== false)
       setSenders(list)
       const validIds = list.map((sender) => String(sender.id))
       setSenderIds((prev) => {
@@ -1367,6 +1370,12 @@ function EmailHistoryPanel() {
   const [detailFilter, setDetailFilter] = useState('all')
   const [detailQuery, setDetailQuery] = useState('')
   const [exporting, setExporting] = useState(false)
+  const [retrying, setRetrying] = useState(false)
+  const retryTimerRef = useRef(null)
+
+  useEffect(() => () => {
+    if (retryTimerRef.current) window.clearInterval(retryTimerRef.current)
+  }, [])
 
   const load = useCallback(async () => {
     setLoading(true); setError('')
@@ -1425,6 +1434,33 @@ function EmailHistoryPanel() {
       || String(r?.name || '').toLowerCase().includes(dq)
       || String(r?.error || '').toLowerCase().includes(dq)
   })
+
+  const retryFailed = async () => {
+    if (!selectedLog?.id || retrying) return
+    const id = selectedLog.id
+    setRetrying(true)
+    try {
+      await apiPost(`/accounts/bulk-email/logs/${id}/resume`, {})
+      toast('success', 'Retry started — failed recipients are being sent again.')
+      setSelectedLog((prev) => (prev?.id === id ? { ...prev, status: 'processing' } : prev))
+      if (retryTimerRef.current) window.clearInterval(retryTimerRef.current)
+      retryTimerRef.current = window.setInterval(async () => {
+        try {
+          const data = await apiGet(`/accounts/bulk-email/logs/${id}`)
+          setSelectedLog((prev) => (prev?.id === id ? { ...data, loading: false } : prev))
+          if (data?.status !== 'processing' && data?.status !== 'queued') {
+            window.clearInterval(retryTimerRef.current)
+            retryTimerRef.current = null
+            setRetrying(false)
+            load()
+          }
+        } catch { /* keep polling until the campaign finishes */ }
+      }, 3000)
+    } catch (e) {
+      toast('error', e?.message || 'Could not retry the campaign.')
+      setRetrying(false)
+    }
+  }
 
   const exportFiltered = async () => {
     if (exporting || visibleRecipients.length === 0) return
@@ -1596,6 +1632,14 @@ function EmailHistoryPanel() {
                   ))}
                 </div>
                 <div className="bulk-log-tools">
+                  {(statFailed > 0 || statPending > 0 || listFailed > 0) && selectedLog?.status !== 'processing' && selectedLog?.status !== 'queued' && (
+                    <button type="button" className="bulk-log-export" onClick={retryFailed}
+                      disabled={retrying || selectedLog?.loading}
+                      title="Send again to recipients that failed or were not processed">
+                      <Icon name="refresh" size={14} />
+                      <span>{retrying ? 'Retrying...' : `Retry failed (${Math.max(statFailed, listFailed) + statPending})`}</span>
+                    </button>
+                  )}
                   <label className="bulk-log-search">
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" /></svg>
                     <input type="search" value={detailQuery} onChange={(e) => setDetailQuery(e.target.value)}
@@ -2121,9 +2165,11 @@ function EmailMailboxPanel() {
 
   useEffect(() => {
     apiGet('/accounts/bulk-email/senders').then((data) => {
-      const list = Array.isArray(data?.senders) ? data.senders : Array.isArray(data) ? data : []
+      const rawList = Array.isArray(data?.senders) ? data.senders : Array.isArray(data) ? data : []
+      // Disabled mailboxes stay hidden from Mailbox, same as Bulk Email.
+      const list = rawList.filter((sender) => sender && sender.is_active !== false)
       setSenders(list)
-      setMailbox((prev) => prev || (list[0]?.email || ''))
+      setMailbox((prev) => (list.some((s) => s.email === prev) ? prev : (list[0]?.email || '')))
     }).catch(() => {})
     apiGet('/social-settings/companies').then((data) => {
       setCompanies(Array.isArray(data?.companies) ? data.companies : [])

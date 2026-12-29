@@ -200,7 +200,10 @@ const [sending, setSending] = useState(false);
     setSendersLoading(true);
     try {
       const data = await apiGet('/accounts/bulk-email/senders');
-      const list = Array.isArray(data?.senders) ? data.senders : Array.isArray(data) ? data : [];
+      const rawList = Array.isArray(data?.senders) ? data.senders : Array.isArray(data) ? data : [];
+      // Disabled senders are hidden from Bulk Email / Mailbox; enable them again
+      // from Social > Account Access.
+      const list = rawList.filter((sender) => sender && sender.is_active !== false);
       setSenders(list);
       const validIds = list.map((sender) => String(sender.id));
       setSenderIds((prev) => {

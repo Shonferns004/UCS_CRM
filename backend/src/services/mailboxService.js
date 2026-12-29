@@ -4,7 +4,7 @@ import { closeImapClient, createImapClient } from './imapClient.js';
 import db from '../config/db.js';
 import { emitDbChange } from '../socket.js';
 import { getSenderByEmail, listActiveSenders } from '../models/bulkEmailSenderModel.js';
-import { validateEmailValue } from '../extractor/emailValidator.js';
+import { validateEmailForDelivery } from '../extractor/emailValidator.js';
 import {
   buildSenderFromHeader,
   getTransportForSender,
@@ -794,12 +794,17 @@ const EMAIL_VALIDATION_REASON = {
   validation_error: 'validation check failed',
 };
 
-/** Validate every To/Cc/Bcc mailbox before a message is handed to SMTP. */
+/**
+ * Validate To/Cc/Bcc syntax and domain MX before a message is handed to SMTP.
+ * The port-25 RCPT probe is intentionally skipped: corporate gateways reject
+ * probes from unknown hosts even for existing mailboxes, so the authenticated
+ * SMTP send is the authoritative check for whether the mailbox exists.
+ */
 async function validateRecipientAddresses(addresses, fieldLabel = 'recipient') {
   if (!addresses.length) return;
   const results = await Promise.all(addresses.map(async (email) => {
     try {
-      return { email, result: await validateEmailValue(email) };
+      return { email, result: await validateEmailForDelivery(email) };
     } catch (error) {
       return { email, result: { valid: false, reason: 'validation_error', error } };
     }

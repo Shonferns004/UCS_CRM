@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   buildSenderFromHeader,
   friendlySmtpError,
+  isSmtpAuthError,
   isValidSenderEmail,
   maskSenderPassword,
   normalizeAppPassword,
@@ -82,6 +83,11 @@ test('Hostinger auth failures point at the mailbox password, not Google', () => 
   );
   assert.match(message, /Hostinger/);
   assert.doesNotMatch(message, /App password/);
+});
+
+test('auth failures are distinguished from recipient failures', () => {
+  assert.equal(isSmtpAuthError(new Error('Invalid login: 535-5.7.8 Username and Password not accepted')), true);
+  assert.equal(isSmtpAuthError(new Error('550 5.1.1 Mailbox unavailable')), false);
 });
 
 test('rate limiting is reported as such instead of as a bad password', () => {

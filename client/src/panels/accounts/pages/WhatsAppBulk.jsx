@@ -143,6 +143,15 @@ export default function WhatsAppBulk() {
     });
   };
 
+  // Recipient checkboxes are the single source of truth for who receives the
+  // message. When a source loads recipients, tick all valid ones by default so
+  // the operator can untick or Clear to narrow the send to specific people.
+  const replaceRecipients = useCallback((rows) => {
+    const unique = dedupeByPhone(rows);
+    setRecipients(unique);
+    setSelectedRecipients(unique.filter(r => r.valid).map(r => r.phone));
+  }, []);
+
   const finalizeCampaign = (data) => {
     const campaign = data?.campaign || {};
     const retryable = Array.isArray(data?.retryableRecipients)
@@ -170,7 +179,8 @@ export default function WhatsAppBulk() {
         });
         return kept;
       });
-      setSelectedRecipients([]);
+      const retryPhones = retryable.map(r => String(r.phone));
+      setSelectedRecipients(prev => [...new Set([...prev.filter(p => retryPhones.includes(String(p))), ...retryPhones])]);
     } else {
       setRecipients([]);
       setSelectedRecipients([]);
@@ -358,8 +368,7 @@ export default function WhatsAppBulk() {
       }).filter(r => r.phone);
       allRows.push(...rows);
     }
-    setRecipients(dedupeByPhone(allRows));
-    setSelectedRecipients([]);
+    replaceRecipients(allRows);
     return;
   };
 
@@ -374,9 +383,8 @@ export default function WhatsAppBulk() {
 
   useEffect(() => {
     if (mode !== 'manual' || manualMode !== 'write') return;
-    setRecipients(dedupeByPhone(manualRecipients));
-    setSelectedRecipients([]);
-  }, [mode, manualMode, manualRecipients]);
+    replaceRecipients(manualRecipients);
+  }, [mode, manualMode, manualRecipients, replaceRecipients]);
 
   // Backward-compatible single-file handler
   const handleSheet = async (file) => {
@@ -404,8 +412,7 @@ export default function WhatsAppBulk() {
           });
         });
       }
-      setRecipients(dedupeByPhone(all));
-      setSelectedRecipients([]);
+      replaceRecipients(all);
     } catch (e) {
       toast('error', e.message || 'Failed to fetch recipients');
     } finally {
@@ -431,18 +438,12 @@ export default function WhatsAppBulk() {
 
       const data = await apiGet(`/whatsapp/bulk/extractor-leads?${params.toString()}`);
       const list = Array.isArray(data?.leads) ? data.leads : [];
-      const fresh = list.filter((lead) => !lead.used);
-      const rawLimit = Number(extractorLimit);
-      const sendLimit = rawLimit > 0 ? Math.min(2000, rawLimit) : 2000;
       setExtractorLeads(list);
       setExtractorCounts(data?.counts || { total: 0, used: 0, available: 0 });
       setExtractorFiltered(Number(data?.filtered) || list.length);
       setExtractorCategories(Array.isArray(data?.categories) ? data.categories : []);
-      // Used rows are shown for review/manual fixes, not for sending, so only
-      // the unused list gets a default selection.
-      setExtractorSelected(
-        extractorUsage === 'used' ? [] : fresh.slice(0, sendLimit).map((lead) => lead.id),
-      );
+      // Nothing is ticked automatically: tick only the leads you want to message.
+      setExtractorSelected([]);
     } catch (e) {
       toast('error', e?.message || 'Failed to load saved leads');
     } finally {
@@ -476,8 +477,7 @@ export default function WhatsAppBulk() {
       ngoId: '',
       valid: true,
     }));
-    setRecipients(dedupeByPhone(rows));
-    setSelectedRecipients([]);
+    replaceRecipients(rows);
     toast('success', `${rows.length} saved lead(s) added to recipients`);
   };
 
@@ -591,6 +591,9 @@ export default function WhatsAppBulk() {
   const statusTotal = Object.values(statusCounts).reduce((sum, value) => sum + (Number(value) || 0), 0);
   const selectedAccountName = accounts.find(a => String(a.id) === String(selectedAccountId))?.name || '';
   const validRecipients = recipients.filter(r => r.valid);
+  // Only recipients with a ticked checkbox are sent, even if more were loaded.
+  const sendableRecipients = validRecipients.filter(r => selectedRecipients.includes(r.phone));
+  const allValidSelected = validRecipients.length > 0 && validRecipients.every(r => selectedRecipients.includes(r.phone));
   const filteredStations = stations.filter(s => {
     const name = s.station || s.name || String(s);
     return name.toLowerCase().includes(stationSearch.trim().toLowerCase());
@@ -613,11 +616,11 @@ export default function WhatsAppBulk() {
   };
 
   const handleSendAll = () => {
-    if (validRecipients.length === 0) {
-      toast('error', 'No valid recipients');
+    if (sendableRecipients.length === 0) {
+      toast('error', 'Tick the recipients you want to message before sending.');
       return;
     }
-    setConfirmBulk({ visible: true, donorCount: validRecipients.length });
+    setConfirmBulk({ visible: true, donorCount: sendableRecipients.length });
   };
 
   const handleConfirmBulkSend = async () => {
@@ -628,7 +631,7 @@ export default function WhatsAppBulk() {
     const headerComp = (selectedTpl?.components || []).find(c => String(c.type || '').toUpperCase() === 'HEADER');
     const headerImageUrl = (headerComp?.format === 'IMAGE' || headerComp?.format === 'DOCUMENT') ? (headerComp.example?.header_handle?.[0] || '') : '';
     const headerFormat = headerComp?.format || 'IMAGE';
-    const queuedRecipients = validRecipients.map(r => ({
+    const queuedRecipients = sendableRecipients.map(r => ({
       phone: r.phone,
       name: r.name,
       parameters: paramsArr.map(v => v === '{{name}}' ? r.name : v),
@@ -727,7 +730,8 @@ export default function WhatsAppBulk() {
         rows.forEach((r) => byPhone.set(String(r.phone), { ...(byPhone.get(String(r.phone)) || {}), ...r }));
         return [...byPhone.values()];
       });
-      setSelectedRecipients([]);
+      const failedPhones = rows.map(r => String(r.phone));
+      setSelectedRecipients(prev => [...new Set([...prev.filter(p => failedPhones.includes(String(p))), ...failedPhones])]);
       hideFailedBannerFor(selectedAccountId, statusCounts.failed);
       toast('success', `${rows.length} failed recipient(s) loaded with reason. Select the ones to send again.`);
     } catch (e) {
@@ -1160,7 +1164,7 @@ export default function WhatsAppBulk() {
                 Mark unused
               </button>
               <button type="button" className="wa-btn wa-btn-primary" onClick={fetchExtractorRecipients} disabled={extractorSelectedUnused === 0}>
-                Fetch recipients
+                Fetch recipients ({extractorSelectedUnused})
               </button>
             </div>
           </div>
@@ -1170,7 +1174,7 @@ export default function WhatsAppBulk() {
       <section className="wa-form" style={{ marginBottom: 12, background: '#fff', borderRadius: 16, padding: 16, boxShadow: '0 1px 3px rgba(20,30,60,.10)' }}>
         <div style={{ padding: 12, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
           <div>
-            <strong>Recipients:</strong> {recipients.length} total, {validRecipients.length} valid, {recipients.length - validRecipients.length} invalid
+            <strong>Recipients:</strong> {recipients.length} total, {validRecipients.length} valid, {recipients.length - validRecipients.length} invalid · <strong>{sendableRecipients.length} ticked</strong>
           </div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
             <input className="wa-input" placeholder="Test name" value={testName} onChange={e => setTestName(e.target.value)} style={{ width: 100 }} />
@@ -1186,12 +1190,14 @@ export default function WhatsAppBulk() {
             <button className="wa-btn wa-btn-outline" onClick={() => {
               const n = parseInt(keepCount, 10);
               if (!n || n < 1) return;
-              setRecipients(prev => prev.slice(0, n));
-              setSelectedRecipients([]);
+              const kept = recipients.slice(0, n);
+              setRecipients(kept);
+              setSelectedRecipients(kept.filter(r => r.valid).map(r => r.phone));
             }} disabled={!recipients.length || !keepCount}>Keep First</button>
             <button className="wa-btn wa-btn-outline" onClick={() => {
-              setRecipients(prev => prev.filter(r => !selectedRecipients.includes(r.phone)));
-              setSelectedRecipients([]);
+              const removed = new Set(selectedRecipients);
+              setRecipients(prev => prev.filter(r => !removed.has(r.phone)));
+              setSelectedRecipients(prev => prev.filter(p => !removed.has(p)));
             }} disabled={!selectedRecipients.length}>Remove Selected</button>
             <button className="wa-btn wa-btn-outline" onClick={async () => {
               try {
@@ -1211,13 +1217,16 @@ export default function WhatsAppBulk() {
               }
             }} disabled={!recipients.length || !selectedAccountId}>Validate WhatsApp</button>
             <button className="wa-btn wa-btn-outline" onClick={exportFailed} disabled={!recipients.length}>Export Failed/Invalid</button>
-            <button className="wa-btn wa-btn-primary" onClick={handleSendAll} disabled={!validRecipients.length || bulkState.active || Boolean(activeCampaignId)}>
+            <span style={{ fontSize: 11.5, color: '#5b6070' }}>
+              {sendableRecipients.length ? `Only the ${sendableRecipients.length} ticked recipient${sendableRecipients.length === 1 ? '' : 's'} will be messaged` : 'Tick the recipients you want to message'}
+            </span>
+            <button className="wa-btn wa-btn-primary" onClick={handleSendAll} disabled={!sendableRecipients.length || bulkState.active || Boolean(activeCampaignId)}>
               {bulkState.active ? (
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                   <span style={{ width: 14, height: 14, border: '2px solid rgba(255,255,255,.4)', borderTopColor: '#fff', borderRadius: '50%', animation: 'spin .7s linear infinite', display: 'inline-block' }} />
                   Sending...
                 </span>
-              ) : activeCampaignId ? 'Campaign in progress' : 'Send Bulk'}
+              ) : activeCampaignId ? 'Campaign in progress' : `Send to ${sendableRecipients.length}`}
             </button>
           </div>
         </div>
@@ -1229,8 +1238,8 @@ export default function WhatsAppBulk() {
             <thead>
               <tr style={{ background: '#f4f6fb' }}>
                 <th style={{ textAlign: 'left', padding: 6 }}>
-                  <input type="checkbox" checked={recipients.length > 0 && selectedRecipients.length === recipients.length} onChange={(e) => {
-                    if (e.target.checked) setSelectedRecipients(recipients.map(r => r.phone));
+                  <input type="checkbox" checked={allValidSelected} onChange={(e) => {
+                    if (e.target.checked) setSelectedRecipients(validRecipients.map(r => r.phone));
                     else setSelectedRecipients([]);
                   }} />
                 </th>
