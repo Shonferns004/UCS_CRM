@@ -765,6 +765,23 @@
 .social-bulk .bulk-mailbox-folder-counts { display: inline-flex; align-items: center; gap: 6px; }
 .social-bulk .bulk-mailbox-folder em.is-unread { background: var(--bk-error-container); color: var(--bk-on-error-container); font-weight: 600; }
 .social-bulk .bulk-mailbox-list { min-width: 0; display: flex; flex-direction: column; max-height: 680px; overflow-y: auto; }
+.social-bulk .bulk-mailbox-category-tabs {
+  display: flex; align-items: center; gap: 4px; padding: 8px 14px 0; overflow-x: auto;
+  border-bottom: 1px solid var(--bk-line); background: var(--bk-container-low); scrollbar-width: thin;
+}
+.social-bulk .bulk-mailbox-category-tab {
+  display: inline-flex; align-items: center; gap: 6px; padding: 8px 12px 9px;
+  border: none; border-bottom: 2px solid transparent; border-radius: 8px 8px 0 0;
+  background: transparent; color: var(--bk-ink-soft);
+  font-size: 12px; line-height: 18px; font-weight: 600; cursor: pointer; white-space: nowrap;
+}
+.social-bulk .bulk-mailbox-category-tab:hover { background: var(--bk-container); color: var(--bk-ink); }
+.social-bulk .bulk-mailbox-category-tab.is-active { color: var(--bk-primary); border-bottom-color: var(--bk-primary); background: var(--bk-surface); }
+.social-bulk .bulk-mailbox-category-count {
+  font-family: var(--bk-mono); font-size: 10.5px; font-weight: 600;
+  padding: 1px 6px; border-radius: 999px; background: var(--bk-container); color: var(--bk-ink-soft);
+}
+.social-bulk .bulk-mailbox-category-tab.is-active .bulk-mailbox-category-count { background: var(--bk-variant); color: var(--bk-primary); }
 .social-bulk .bulk-mailbox-read-tabs { display: flex; align-items: center; gap: 6px; padding: 10px 14px; border-bottom: 1px solid var(--bk-line); background: var(--bk-container-low); }
 .social-bulk .bulk-mailbox-read-tab {
   display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 999px;

@@ -10,6 +10,11 @@ import {
   getTransportForSender,
   normalizeAppPassword,
 } from './bulkEmailSenderService.js';
+import {
+  classifyMailboxMessage,
+  isMailboxCategory,
+  MAILBOX_CATEGORIES,
+} from './mailboxCategory.js';
 
 // ---------------------------------------------------------------------------
 // Inbound mailbox mirror for the Bulk Email "Mailbox" tab.
@@ -295,23 +300,35 @@ async function runMailboxSync(accountEmail, { sinceDays = DEFAULT_SINCE_DAYS, li
           const subject = String(parsed.subject || '');
           const bodyText = truncate(parsed.text, MAX_BODY_CHARS);
           const bodyHtml = truncate(parsed.html, MAX_BODY_CHARS);
+          const snippet = snippetFrom(bodyText, bodyHtml);
           const receivedAt = parsed.date ? new Date(parsed.date) : new Date();
 
           const byEmail = fromEmail ? maps.byEmail.get(fromEmail) : null;
           const bySubject = maps.bySubject.get(normalizeSubject(subject));
           const match = byEmail || (bySubject ? { campaign: bySubject, recipientName: null } : null);
           const campaignId = match?.campaign?.id || null;
+          const category = classifyMailboxMessage({
+            fromEmail,
+            fromName: from.name || null,
+            subject,
+            bodyText,
+            snippet,
+            headers: parsed.headers,
+            accountEmail,
+            campaignId,
+          });
 
           const saved = await db._pool.query(
             `INSERT INTO email_messages
                (account_email, folder, uid, uid_validity, message_id, from_email, from_name,
                 to_email, subject, snippet, body_text, body_html, has_attachments, attachments,
-                size_bytes, received_at, is_read, campaign_id)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::jsonb, $15, $16, $17, $18)
+                size_bytes, received_at, is_read, campaign_id, category)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::jsonb, $15, $16, $17, $18, $19)
              ON CONFLICT (account_email, message_id) DO UPDATE
                SET uid = EXCLUDED.uid,
                    is_read = email_messages.is_read OR EXCLUDED.is_read,
-                   campaign_id = COALESCE(email_messages.campaign_id, EXCLUDED.campaign_id)
+                   campaign_id = COALESCE(email_messages.campaign_id, EXCLUDED.campaign_id),
+                   category = COALESCE(NULLIF(email_messages.category, ''), EXCLUDED.category)
              RETURNING id, (xmax = 0) AS is_new`,
             [
               accountEmail,
@@ -323,7 +340,7 @@ async function runMailboxSync(accountEmail, { sinceDays = DEFAULT_SINCE_DAYS, li
               from.name || null,
               String(parsed.to?.value?.[0]?.address || accountEmail),
               subject || '(no subject)',
-              snippetFrom(bodyText, bodyHtml),
+              snippet,
               bodyText,
               bodyHtml || null,
               attachments.length > 0,
@@ -332,6 +349,7 @@ async function runMailboxSync(accountEmail, { sinceDays = DEFAULT_SINCE_DAYS, li
               receivedAt,
               isRead,
               campaignId,
+              category,
             ],
           );
           stats.synced += 1;
@@ -354,7 +372,7 @@ async function runMailboxSync(accountEmail, { sinceDays = DEFAULT_SINCE_DAYS, li
                   from_name: from.name || null,
                   to_email: String(parsed.to?.value?.[0]?.address || accountEmail),
                   subject: subject || '(no subject)',
-                  snippet: snippetFrom(bodyText, bodyHtml),
+                  snippet,
                   has_attachments: attachments.length > 0,
                   attachments,
                   size_bytes: Number(msg.size) || null,
@@ -362,6 +380,7 @@ async function runMailboxSync(accountEmail, { sinceDays = DEFAULT_SINCE_DAYS, li
                   is_read: isRead,
                   campaign_id: campaignId,
                   lead_id: null,
+                  category,
                 },
                 old: null,
               });
@@ -479,7 +498,7 @@ export async function syncAllMailboxes() {
   return results;
 }
 
-export async function listMailboxMessages({ email, folder = 'INBOX', search = '', unreadOnly = false, readOnly = false, page = 1, limit = 50 } = {}) {
+export async function listMailboxMessages({ email, folder = 'INBOX', search = '', unreadOnly = false, readOnly = false, category = 'all', page = 1, limit = 50 } = {}) {
   const accountEmail = normalizeEmail(email);
   if (!accountEmail) throw new Error('Mailbox email is required');
 
@@ -493,29 +512,47 @@ export async function listMailboxMessages({ email, folder = 'INBOX', search = ''
     folderName = 'Failed';
     folderClause = `folder = 'INBOX' AND ${BOUNCE_SQL}`;
   }
-  const params = [accountEmail];
-  const where = ['account_email = $1', folderClause];
 
+  // Categories only partition the Inbox. Older clients that omit `category`
+  // keep seeing the whole Inbox (`all`); the Gmail-style UI sends an explicit
+  // primary/promotions/social/updates/forums/purchases tab.
+  const requestedCategory = String(category || '').trim().toLowerCase();
+  const categoryFilter = folderName === INBOX && isMailboxCategory(requestedCategory)
+    ? requestedCategory
+    : null;
+
+  const baseParams = [accountEmail];
+  const baseFilters = [];
   const term = String(search || '').trim();
+  let searchFilter = '';
   if (term) {
-    params.push(`%${term.replace(/[%_\\]/g, '\\$&')}%`);
-    where.push(`(subject ILIKE $${params.length} OR from_email ILIKE $${params.length}
-                 OR to_email ILIKE $${params.length} OR to_name ILIKE $${params.length}
-                 OR from_name ILIKE $${params.length} OR snippet ILIKE $${params.length})`);
+    baseParams.push(`%${term.replace(/[%_\\]/g, '\\$&')}%`);
+    searchFilter = `(subject ILIKE $${baseParams.length} OR from_email ILIKE $${baseParams.length}
+                 OR to_email ILIKE $${baseParams.length} OR to_name ILIKE $${baseParams.length}
+                 OR from_name ILIKE $${baseParams.length} OR snippet ILIKE $${baseParams.length})`;
+    baseFilters.push(searchFilter);
   }
-  if (unreadOnly) where.push('is_read = FALSE');
-  else if (readOnly) where.push('is_read = TRUE');
+  if (unreadOnly) baseFilters.push('is_read = FALSE');
+  else if (readOnly) baseFilters.push('is_read = TRUE');
+
+  const params = [...baseParams];
+  const where = ['account_email = $1', folderClause, ...baseFilters];
+  if (categoryFilter) {
+    params.push(categoryFilter);
+    where.push(`COALESCE(NULLIF(category, ''), 'primary') = $${params.length}`);
+  }
 
   const limitNum = Math.min(200, Math.max(1, Number(limit) || 50));
   const pageNum = Math.max(1, Math.floor(Number(page) || 1));
   const offset = (pageNum - 1) * limitNum;
   const listParams = [...params, limitNum, offset];
+  const categorySearchFilter = searchFilter ? `AND ${searchFilter}` : '';
 
-  const [{ rows }, { rows: counts }, { rows: filtered }] = await Promise.all([
+  const [{ rows }, { rows: counts }, { rows: filtered }, { rows: categoryRows }] = await Promise.all([
     db._pool.query(
       `SELECT id, account_email, folder, from_email, from_name, to_email, to_name, subject, snippet,
               has_attachments, attachments, size_bytes, received_at, is_read, is_starred,
-              campaign_id, lead_id
+              campaign_id, lead_id, COALESCE(NULLIF(category, ''), 'primary') AS category
          FROM email_messages
         WHERE ${where.join(' AND ')}
         ORDER BY received_at DESC NULLS LAST, id DESC
@@ -536,12 +573,32 @@ export async function listMailboxMessages({ email, folder = 'INBOX', search = ''
       `SELECT COUNT(*)::int AS total FROM email_messages WHERE ${where.join(' AND ')}`,
       params,
     ),
+    db._pool.query(
+      `SELECT COALESCE(NULLIF(category, ''), 'primary') AS category,
+              COUNT(*)::int AS total,
+              COUNT(*) FILTER (WHERE is_read = FALSE)::int AS unread
+         FROM email_messages
+        WHERE account_email = $1 AND folder = 'INBOX' AND NOT ${BOUNCE_SQL} ${categorySearchFilter}
+        GROUP BY 1`,
+      baseParams,
+    ),
   ]);
+
+  const categoryCounts = Object.fromEntries(MAILBOX_CATEGORIES.map((key) => [key, 0]));
+  const categoryUnread = Object.fromEntries(MAILBOX_CATEGORIES.map((key) => [key, 0]));
+  for (const row of categoryRows) {
+    const key = MAILBOX_CATEGORIES.includes(row.category) ? row.category : 'primary';
+    categoryCounts[key] = Number(row.total) || 0;
+    categoryUnread[key] = Number(row.unread) || 0;
+  }
 
   const state = await readState(accountEmail);
   return {
     messages: rows,
     folder: folderName,
+    category: categoryFilter || 'all',
+    category_counts: categoryCounts,
+    category_unread: categoryUnread,
     page: pageNum,
     limit: limitNum,
     total: filtered[0]?.total || 0,
@@ -1075,6 +1132,46 @@ export async function sendMailboxMessage({
   });
 }
 
+/**
+ * Classify inbox rows that predate the category column (or force a re-run for
+ * every inbox row) and persist the Gmail-style tabs buckets.
+ */
+export async function backfillMailboxCategories({ force = false } = {}) {
+  const { rows } = await db._pool.query(
+    `SELECT id, account_email, from_email, from_name, subject, snippet, body_text, campaign_id, lead_id, category
+       FROM email_messages
+      WHERE folder = 'INBOX' AND NOT ${BOUNCE_SQL}
+        ${force ? '' : "AND (category IS NULL OR category = '')"}`,
+  );
+  if (!rows.length) return { scanned: 0, updated: 0 };
+  const updates = Object.fromEntries(MAILBOX_CATEGORIES.map((key) => [key, []]));
+  for (const row of rows) {
+    const category = classifyMailboxMessage({
+      fromEmail: row.from_email,
+      fromName: row.from_name,
+      subject: row.subject,
+      snippet: row.snippet,
+      bodyText: row.body_text,
+      accountEmail: row.account_email,
+      campaignId: row.campaign_id,
+      leadId: row.lead_id,
+    });
+    if (category !== row.category) updates[category].push(row.id);
+  }
+  let updated = 0;
+  for (const [category, ids] of Object.entries(updates)) {
+    for (let i = 0; i < ids.length; i += 500) {
+      const chunk = ids.slice(i, i + 500);
+      const { rowCount } = await db._pool.query(
+        'UPDATE email_messages SET category = $1 WHERE id = ANY($2::bigint[])',
+        [category, chunk],
+      );
+      updated += rowCount || 0;
+    }
+  }
+  return { scanned: rows.length, updated };
+}
+
 let schedulerTimer = null;
 let schedulerRunning = false;
 let lastFailureSignature = '';
@@ -1090,6 +1187,13 @@ function schedulerIntervalMs() {
 /** Poll every sender mailbox in the background. Safe to call twice. */
 export function startMailboxScheduler(intervalMs = schedulerIntervalMs()) {
   if (schedulerTimer) return;
+  // Fill categories for inbox rows synced before the feature existed. Runs in
+  // the background so boot and the first IMAP poll are not delayed.
+  setTimeout(() => {
+    backfillMailboxCategories().catch((error) => {
+      console.error('[mailbox] category backfill failed:', error?.message || error);
+    });
+  }, 5000).unref?.();
   const tick = async () => {
     if (schedulerRunning) return;
     schedulerRunning = true;

@@ -42,6 +42,9 @@ async function mailboxScope(req) {
 const EMPTY_LIST = (limit) => ({
   messages: [],
   folder: 'INBOX',
+  category: 'all',
+  category_counts: { primary: 0, promotions: 0, social: 0, updates: 0, forums: 0, purchases: 0 },
+  category_unread: { primary: 0, promotions: 0, social: 0, updates: 0, forums: 0, purchases: 0 },
   page: 1,
   limit: Number(limit) || 50,
   total: 0,
@@ -92,6 +95,7 @@ export async function listMessages(req, res) {
       search: req.query?.search,
       unreadOnly: String(req.query?.unread || '') === '1',
       readOnly: String(req.query?.read || '') === '1',
+      category: req.query?.category,
       page: req.query?.page,
       limit: req.query?.limit,
     });

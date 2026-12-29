@@ -262,6 +262,7 @@ export async function ensureBulkEmailSchema() {
       is_read BOOLEAN NOT NULL DEFAULT FALSE,
       campaign_id BIGINT,
       lead_id UUID,
+      category TEXT,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
   `);
@@ -278,6 +279,11 @@ export async function ensureBulkEmailSchema() {
   await db._pool.query(`ALTER TABLE email_messages ADD COLUMN IF NOT EXISTS bcc TEXT;`);
   // Starred flag for the Mailbox list (local to the CRM, like Gmail's star).
   await db._pool.query(`ALTER TABLE email_messages ADD COLUMN IF NOT EXISTS is_starred BOOLEAN NOT NULL DEFAULT FALSE;`);
+  // Gmail-style inbox category (primary / promotions / social / updates /
+  // forums / purchases). Nullable for old rows until the backfill runs; the
+  // list query treats NULL as primary.
+  await db._pool.query(`ALTER TABLE email_messages ADD COLUMN IF NOT EXISTS category TEXT;`);
+  await db._pool.query(`CREATE INDEX IF NOT EXISTS idx_email_messages_category ON email_messages(account_email, folder, category, received_at DESC);`);
 
   // Incremental sync bookmark: the highest UID already stored for a mailbox, so
   // a poll only asks IMAP for what is new instead of re-reading the inbox.
