@@ -107,3 +107,16 @@ CREATE INDEX IF NOT EXISTS csr_eligible_eligible_idx
   ON csr_eligible_companies (eligible, turnover_cr DESC);
 CREATE INDEX IF NOT EXISTS csr_eligible_near_idx
   ON csr_eligible_companies (near_eligible, years_to_eligibility ASC);
+
+-- Per-user scraper pools: owner_user_id scopes every scraped company to the
+-- user who scraped it. folder_id / folder_saved_at mark companies moved into a
+-- folder so they disappear from the scraped list. screener_url is unique per
+-- owner (not globally). The legacy backfill lives in ensureCsrSchema.js.
+ALTER TABLE csr_eligible_companies ADD COLUMN IF NOT EXISTS owner_user_id TEXT;
+ALTER TABLE csr_eligible_companies ADD COLUMN IF NOT EXISTS folder_id UUID;
+ALTER TABLE csr_eligible_companies ADD COLUMN IF NOT EXISTS folder_saved_at TIMESTAMPTZ;
+ALTER TABLE csr_eligible_companies DROP CONSTRAINT IF EXISTS csr_eligible_companies_screener_url_key;
+CREATE UNIQUE INDEX IF NOT EXISTS csr_eligible_owner_url_uidx
+  ON csr_eligible_companies (owner_user_id, screener_url);
+CREATE INDEX IF NOT EXISTS csr_eligible_owner_idx
+  ON csr_eligible_companies (owner_user_id, folder_id, eligible, near_eligible);

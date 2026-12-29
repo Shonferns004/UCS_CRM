@@ -1,0 +1,12 @@
+{
+  "name": "wa-emp",
+  "version": "1.0.0",
+  "private": true,
+  "description": "WaEmp frontend — shared WhatsApp workspace UI served by the main UCS CRM backend",
+  "scripts": {
+    "install:client": "npm install --prefix client",
+    "dev": "npm run dev --prefix client",
+    "build": "npm run build --prefix client",
+    "preview": "npm run preview --prefix client"
+  }
+}

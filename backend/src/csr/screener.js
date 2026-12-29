@@ -38,8 +38,13 @@ const SITEMAP_CACHE_MS = 24 * 60 * 60 * 1000;
 
 let sitemapCache = { at: 0, urls: [] };
 let lastRequestAt = 0;
-let currentJob = null;
-let cancelRequested = false;
+
+// Every scan / email lookup is private to the user who started it, so live jobs
+// are kept per owner id instead of one global job.
+const scanJobs = new Map(); // ownerUserId -> job
+const emailJobs = new Map(); // ownerUserId -> job
+
+const ownerKey = (value) => String(value ?? '').trim();
 
 function envInt(name, fallback, min, max) {
   const n = Number(process.env[name]);
@@ -599,10 +604,14 @@ async function politeTickertapeQuery(offset, count) {
   return json?.data || { results: [], stats: {} };
 }
 
-async function loadCompanyIndex() {
+async function loadCompanyIndex(ownerUserId) {
+  // Only the owner's own pool is indexed, so a scan never picks up (or
+  // overwrites) companies scraped by another user.
   const { rows } = await db._pool.query(
     `SELECT id, company_name, symbol, source, financial_year, screener_url, tickertape_url, website
-       FROM csr_eligible_companies`,
+       FROM csr_eligible_companies
+      WHERE owner_user_id = $1`,
+    [ownerUserId],
   );
   const index = { byId: new Map(), bySymbol: new Map(), byName: new Map() };
   for (const row of rows) addCompanyToIndex(index, row);
@@ -630,7 +639,7 @@ function findIndexedCompany(index, parsed) {
  * A company present in both Screener and Tickertape stays one row with
  * source like "screener.in+tickertape" and source links kept separately.
  */
-async function upsertCompanyUnified(index, parsed, sourceName) {
+async function upsertCompanyUnified(index, parsed, sourceName, ownerUserId) {
   const existing = findIndexedCompany(index, parsed);
   const incomingUrl = sourceName === 'tickertape' ? parsed.tickertape_url : parsed.screener_url;
   if (!incomingUrl) throw new Error(`Missing source URL for ${parsed.company_name}`);
@@ -641,9 +650,9 @@ async function upsertCompanyUnified(index, parsed, sourceName) {
       `INSERT INTO csr_eligible_companies (
          company_name, symbol, screener_url, tickertape_url, website, financial_year, turnover_cr, net_profit_cr,
          net_worth_cr, eligible, eligibility_basis, near_eligible, near_eligibility_basis,
-         years_to_eligibility, data_stale, exclusion_reason, source, fetched_at, updated_at
+         years_to_eligibility, data_stale, exclusion_reason, source, owner_user_id, fetched_at, updated_at
        ) VALUES (
-         $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,NOW(),NOW()
+         $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,NOW(),NOW()
        )
        RETURNING id`,
       [
@@ -664,6 +673,7 @@ async function upsertCompanyUnified(index, parsed, sourceName) {
         Boolean(parsed.data_stale),
         parsed.exclusion_reason || null,
         sourceName,
+        ownerUserId,
       ],
     );
     const newId = inserted.rows[0].id;
@@ -742,11 +752,12 @@ async function upsertCompanyUnified(index, parsed, sourceName) {
   return { id: existing.id, created: false, financialUpdated: shouldUpdateFinancials };
 }
 
-/** Tickertape phase: bulk API (100 companies/request), top market-cap first, cursor advances per run. */
-async function runTickertapePhase(job, index, refreshDays, limit) {
+/** Tickertape phase: bulk API (100 companies/request), top market-cap first, cursor advances per run (per user). */
+async function runTickertapePhase(job, index, refreshDays, limit, ownerUserId) {
+  const cursorKey = `tickertape_cursor:${ownerUserId}`;
   let cursor = { offset: 0, total: null, completedAt: null };
   try {
-    const raw = await getMetaValue('tickertape_cursor');
+    const raw = await getMetaValue(cursorKey);
     if (raw) cursor = { ...cursor, ...JSON.parse(raw) };
   } catch {
     // start fresh
@@ -788,7 +799,7 @@ async function runTickertapePhase(job, index, refreshDays, limit) {
     for (const row of results) {
       const parsed = parseTickertapeCompany(row);
       if (!parsed) continue;
-      await upsertCompanyUnified(index, parsed, 'tickertape');
+      await upsertCompanyUnified(index, parsed, 'tickertape', ownerUserId);
       processed += 1;
       if (parsed.eligible) eligible += 1;
       else if (parsed.near_eligible) near += 1;
@@ -807,7 +818,7 @@ async function runTickertapePhase(job, index, refreshDays, limit) {
 
   cursor.offset = offset;
   cursor.completedAt = cursor.total && offset >= cursor.total ? new Date().toISOString() : null;
-  await setMetaValue('tickertape_cursor', JSON.stringify(cursor));
+  await setMetaValue(cursorKey, JSON.stringify(cursor));
   return { processed, eligible, near };
 }
 
@@ -820,31 +831,38 @@ async function fetchCompanyHtml(url) {
 // Job control
 // ---------------------------------------------------------------------------
 
-export function getScreenerJob() {
-  if (!currentJob) return { status: 'idle', log: [] };
-  return { ...currentJob, log: [...currentJob.log] };
+/** Live scan job for one user (ownerUserId). Other users never see it. */
+export function getScreenerJob(ownerUserId) {
+  const job = scanJobs.get(ownerKey(ownerUserId));
+  if (!job) return { status: 'idle', log: [] };
+  const { cancelRequested: _cancel, ownerUserId: _owner, ...rest } = job;
+  return { ...rest, log: [...job.log] };
 }
 
-export function stopScreenerSync() {
-  if (currentJob && currentJob.status === 'running') {
-    cancelRequested = true;
-    pushLog(currentJob, 'Stop requested; finishing current request...');
+export function stopScreenerSync(ownerUserId) {
+  const job = scanJobs.get(ownerKey(ownerUserId));
+  if (job && job.status === 'running') {
+    job.cancelRequested = true;
+    pushLog(job, 'Stop requested; finishing current request...');
     return true;
   }
   return false;
 }
 
-export function startScreenerSync({ limit, refreshDays } = {}) {
-  if (currentJob && currentJob.status === 'running') {
-    return { started: false, job: getScreenerJob() };
+export function startScreenerSync({ limit, refreshDays, ownerUserId } = {}) {
+  const owner = ownerKey(ownerUserId);
+  if (!owner) throw Object.assign(new Error('A signed-in user is required to run a scan.'), { status: 400 });
+  const existing = scanJobs.get(owner);
+  if (existing && existing.status === 'running') {
+    return { started: false, job: getScreenerJob(owner) };
   }
   // limit 0 = all companies in the sitemap; default 25 for a quick run.
   const rawLimit = limit === undefined || limit === null || limit === '' ? 25 : Number(limit);
   const maxCompanies = Number.isFinite(rawLimit) ? Math.max(0, Math.min(20000, Math.round(rawLimit))) : 25;
   const refresh = clampInt(refreshDays, 7, 0, 365);
 
-  cancelRequested = false;
   const job = {
+    ownerUserId: owner,
     status: 'running',
     startedAt: new Date().toISOString(),
     finishedAt: null,
@@ -858,27 +876,28 @@ export function startScreenerSync({ limit, refreshDays } = {}) {
     skipped: 0,
     log: [],
     error: null,
+    cancelRequested: false,
   };
-  currentJob = job;
+  scanJobs.set(owner, job);
   const minDelay = envInt('SCREENER_MIN_DELAY_MS', 4000, 0, 60000);
   const maxDelay = envInt('SCREENER_MAX_DELAY_MS', 6000, minDelay, 120000);
   pushLog(
     job,
-    `Starting Screener scan (limit=${maxCompanies || 'all'}, refreshDays=${refresh}, delay ${(minDelay / 1000).toFixed(1)}-${(maxDelay / 1000).toFixed(1)}s)...`,
+    `Starting your private Screener scan (limit=${maxCompanies || 'all'}, refreshDays=${refresh}, delay ${(minDelay / 1000).toFixed(1)}-${(maxDelay / 1000).toFixed(1)}s)...`,
   );
 
-  void runScreenerJob(job, maxCompanies, refresh);
-  return { started: true, job: getScreenerJob() };
+  void runScreenerJob(job, maxCompanies, refresh, owner);
+  return { started: true, job: getScreenerJob(owner) };
 }
 
-async function runScreenerJob(job, maxCompanies, refreshDays) {
+async function runScreenerJob(job, maxCompanies, refreshDays, ownerUserId) {
   try {
-    const index = await loadCompanyIndex();
+    const index = await loadCompanyIndex(ownerUserId);
 
     // Phase 1: Tickertape bulk list (same scan/run; top market-cap first, cursor advances).
     let tt = { processed: 0, eligible: 0, near: 0 };
     try {
-      tt = await runTickertapePhase(job, index, refreshDays, maxCompanies);
+      tt = await runTickertapePhase(job, index, refreshDays, maxCompanies, ownerUserId);
     } catch (err) {
       if (err.blocked) {
         job.status = 'failed';
@@ -901,8 +920,8 @@ async function runScreenerJob(job, maxCompanies, refreshDays) {
     if (refreshDays > 0) {
       const cutoff = new Date(Date.now() - refreshDays * 86400000).toISOString();
       const { rows } = await db._pool.query(
-        'SELECT screener_url FROM csr_eligible_companies WHERE fetched_at >= $1',
-        [cutoff],
+        'SELECT screener_url FROM csr_eligible_companies WHERE owner_user_id = $1 AND fetched_at >= $2',
+        [ownerUserId, cutoff],
       );
       const fresh = new Set(rows.map((r) => r.screener_url));
       targets = targets.filter((u) => !fresh.has(u));
@@ -914,7 +933,7 @@ async function runScreenerJob(job, maxCompanies, refreshDays) {
     job.total = job.processed + targets.length;
     pushLog(job, `Screener: checking ${targets.length} company page(s)...`);
     if (!targets.length) {
-      await queueAutoEmailLookup(job);
+      await queueAutoEmailLookup(job, ownerUserId);
       job.status = 'done';
       job.finishedAt = new Date().toISOString();
       pushLog(job, `Done. Checked ${job.processed}, eligible ${job.eligible}, soon-eligible ${job.near}, failed ${job.failed}, skipped ${job.skipped}.`);
@@ -922,7 +941,7 @@ async function runScreenerJob(job, maxCompanies, refreshDays) {
     }
 
     for (let i = 0; i < targets.length; i += 1) {
-      if (cancelRequested) {
+      if (job.cancelRequested) {
         job.status = 'stopped';
         job.finishedAt = new Date().toISOString();
         pushLog(job, `Stopped by user after ${job.processed} companies. Progress saved.`);
@@ -935,7 +954,7 @@ async function runScreenerJob(job, maxCompanies, refreshDays) {
         if (!parsed.company_name || parsed.turnover_cr == null && parsed.net_profit_cr == null && parsed.net_worth_cr == null) {
           throw new Error('financial tables not found on page');
         }
-        await upsertCompanyUnified(index, parsed, 'screener.in');
+        await upsertCompanyUnified(index, parsed, 'screener.in', ownerUserId);
         job.processed += 1;
         if (parsed.eligible) job.eligible += 1;
         if (parsed.near_eligible) job.near += 1;
@@ -966,7 +985,7 @@ async function runScreenerJob(job, maxCompanies, refreshDays) {
     }
 
     // Automatically find emails + mobiles for companies that became newly eligible in this scan.
-    await queueAutoEmailLookup(job);
+    await queueAutoEmailLookup(job, ownerUserId);
 
     job.status = 'done';
     job.finishedAt = new Date().toISOString();
@@ -989,6 +1008,10 @@ function formatPhone(digits) {
   return d ? `+${d}` : '';
 }
 
+// Every count is for ONE user's own scraped companies that are not yet filed in a
+// folder. Top-level fields = all time; summary.today = scraped today (IST day).
+const TODAY_IST_SQL = `(date_trunc('day', now() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata')`;
+
 const SCREENER_SUMMARY_SQL = `SELECT COUNT(*)::int AS total,
        COUNT(*) FILTER (WHERE eligible)::int AS eligible,
        COUNT(*) FILTER (WHERE eligible = FALSE AND near_eligible = TRUE)::int AS near_eligible,
@@ -1005,51 +1028,96 @@ const SCREENER_SUMMARY_SQL = `SELECT COUNT(*)::int AS total,
             AND l.phone_e164 IS NOT NULL
             AND regexp_replace(l.phone_e164, '[^0-9]', '', 'g') = regexp_replace(p.digits, '[^0-9]', '', 'g')
        ))::int AS whatsapp_valid,
+       COUNT(*) FILTER (WHERE created_at >= ${TODAY_IST_SQL})::int AS today_total,
+       COUNT(*) FILTER (WHERE created_at >= ${TODAY_IST_SQL} AND eligible)::int AS today_eligible,
+       COUNT(*) FILTER (WHERE created_at >= ${TODAY_IST_SQL} AND eligible = FALSE AND near_eligible = TRUE)::int AS today_near_eligible,
+       COUNT(*) FILTER (WHERE created_at >= ${TODAY_IST_SQL} AND (eligible OR near_eligible))::int AS today_target_total,
+       COUNT(*) FILTER (WHERE created_at >= ${TODAY_IST_SQL} AND (eligible OR near_eligible) AND cardinality(company_emails) > 0)::int AS today_with_email,
+       COALESCE(SUM(cardinality(company_emails)) FILTER (WHERE created_at >= ${TODAY_IST_SQL} AND (eligible OR near_eligible)), 0)::int AS today_emails_total,
+       COUNT(*) FILTER (WHERE created_at >= ${TODAY_IST_SQL} AND (eligible OR near_eligible) AND cardinality(phones) > 0)::int AS today_with_phone,
+       COUNT(*) FILTER (WHERE created_at >= ${TODAY_IST_SQL} AND (eligible OR near_eligible) AND EXISTS (
+         SELECT 1
+           FROM unnest(phones) AS p(digits)
+           JOIN extractor_leads l
+             ON l.workspace_id = 'default'
+            AND l.whatsapp_valid IS TRUE
+            AND l.phone_e164 IS NOT NULL
+            AND regexp_replace(l.phone_e164, '[^0-9]', '', 'g') = regexp_replace(p.digits, '[^0-9]', '', 'g')
+       ))::int AS today_whatsapp_valid,
        MAX(fetched_at) AS last_fetched
-  FROM csr_eligible_companies`;
+  FROM csr_eligible_companies
+ WHERE owner_user_id = $1 AND folder_id IS NULL`;
 
-export async function getScreenerSummary() {
-  const { rows } = await db._pool.query(SCREENER_SUMMARY_SQL);
-  return (
-    rows[0] || {
-      total: 0,
-      eligible: 0,
-      near_eligible: 0,
-      target_total: 0,
-      with_email: 0,
-      emails_total: 0,
-      with_phone: 0,
-      whatsapp_valid: 0,
-      last_fetched: null,
-    }
-  );
+const ZERO_SUMMARY = {
+  total: 0,
+  eligible: 0,
+  near_eligible: 0,
+  target_total: 0,
+  with_email: 0,
+  emails_total: 0,
+  with_phone: 0,
+  whatsapp_valid: 0,
+  last_fetched: null,
+};
+
+export async function getScreenerSummary(ownerUserId) {
+  const owner = ownerKey(ownerUserId);
+  const { rows } = await db._pool.query(SCREENER_SUMMARY_SQL, [owner]);
+  const row = rows[0];
+  if (!row) {
+    return { ...ZERO_SUMMARY, today: { ...ZERO_SUMMARY, last_fetched: undefined } };
+  }
+  return {
+    total: row.total || 0,
+    eligible: row.eligible || 0,
+    near_eligible: row.near_eligible || 0,
+    target_total: row.target_total || 0,
+    with_email: row.with_email || 0,
+    emails_total: row.emails_total || 0,
+    with_phone: row.with_phone || 0,
+    whatsapp_valid: row.whatsapp_valid || 0,
+    last_fetched: row.last_fetched || null,
+    today: {
+      total: row.today_total || 0,
+      eligible: row.today_eligible || 0,
+      near_eligible: row.today_near_eligible || 0,
+      target_total: row.today_target_total || 0,
+      with_email: row.today_with_email || 0,
+      emails_total: row.today_emails_total || 0,
+      with_phone: row.today_with_phone || 0,
+      whatsapp_valid: row.today_whatsapp_valid || 0,
+    },
+  };
 }
 
-export async function getScreenerOverview() {
+export async function getScreenerOverview({ ownerUserId } = {}) {
+  const owner = ownerKey(ownerUserId);
   const selectColumns = `id, company_name, symbol, screener_url, tickertape_url, source, website, company_emails, phones, email_source,
             email_checked_at, financial_year, turnover_cr, net_profit_cr,
             net_worth_cr, eligible, eligibility_basis, near_eligible, near_eligibility_basis,
-            years_to_eligibility, fetched_at`;
+            years_to_eligibility, fetched_at, created_at, folder_id, folder_saved_at`;
   const { rows: companies } = await db._pool.query(
     `SELECT ${selectColumns}
        FROM csr_eligible_companies
-      WHERE eligible = TRUE
+      WHERE owner_user_id = $1 AND folder_id IS NULL AND eligible = TRUE
       ORDER BY turnover_cr DESC NULLS LAST, net_profit_cr DESC NULLS LAST, company_name ASC`,
+    [owner],
   );
   const { rows: nearCompanies } = await db._pool.query(
     `SELECT ${selectColumns}
        FROM csr_eligible_companies
-      WHERE eligible = FALSE AND near_eligible = TRUE
+      WHERE owner_user_id = $1 AND folder_id IS NULL AND eligible = FALSE AND near_eligible = TRUE
       ORDER BY years_to_eligibility ASC NULLS LAST,
                turnover_cr DESC NULLS LAST, net_profit_cr DESC NULLS LAST, company_name ASC`,
+    [owner],
   );
   return {
     companies,
     near_companies: nearCompanies,
-    summary: await getScreenerSummary(),
+    summary: await getScreenerSummary(owner),
     thresholds: CSR_THRESHOLDS,
-    job: getScreenerJob(),
-    email_job: getScreenerEmailJob(),
+    job: getScreenerJob(owner),
+    email_job: getScreenerEmailJob(owner),
   };
 }
 
@@ -1057,35 +1125,40 @@ export async function getScreenerOverview() {
 // Email discovery for eligible / soon-eligible companies
 // ---------------------------------------------------------------------------
 
-let emailJob = null;
-let emailCancelRequested = false;
-
 const SEARCH_SKIP_HOST_RE =
   /(duckduckgo|wikipedia|linkedin|facebook|twitter|x\.com|instagram|youtube|bseindia|nseindia|screener|moneycontrol|economictimes|indiatimes|zaubacorp|tofler|glassdoor|ambitionbox|crunchbase|bloomberg|reuters|google|amazon|flipkart|justdial|indiamart|tradeindia|thecompanycheck|falconebiz)/i;
 
-export function getScreenerEmailJob() {
-  if (!emailJob) return { status: 'idle', log: [] };
-  return { ...emailJob, log: [...emailJob.log] };
+export function getScreenerEmailJob(ownerUserId) {
+  const job = emailJobs.get(ownerKey(ownerUserId));
+  if (!job) return { status: 'idle', log: [] };
+  const { cancelRequested: _cancel, ownerUserId: _owner, ...rest } = job;
+  return { ...rest, log: [...job.log] };
 }
 
-export function stopScreenerEmailJob() {
-  if (emailJob && emailJob.status === 'running') {
-    emailCancelRequested = true;
-    pushLog(emailJob, 'Stop requested; finishing current company...');
+export function stopScreenerEmailJob(ownerUserId) {
+  const job = emailJobs.get(ownerKey(ownerUserId));
+  if (job && job.status === 'running') {
+    job.cancelRequested = true;
+    pushLog(job, 'Stop requested; finishing current company...');
     return true;
   }
   return false;
 }
 
-/** Called when a scan finishes: automatically look up emails/mobiles for newly eligible companies. */
-async function queueAutoEmailLookup(afterJob) {
-  if (emailJob && emailJob.status === 'running') return;
+/** Called when a scan finishes: automatically look up emails/mobiles for that user's newly eligible companies. */
+async function queueAutoEmailLookup(afterJob, ownerUserId) {
+  const owner = ownerKey(ownerUserId);
+  const running = emailJobs.get(owner);
+  if (running && running.status === 'running') return;
   try {
     const { rows } = await db._pool.query(
       `SELECT COUNT(*)::int AS pending
          FROM csr_eligible_companies
-        WHERE (eligible = TRUE OR near_eligible = TRUE)
+        WHERE owner_user_id = $1
+          AND folder_id IS NULL
+          AND (eligible = TRUE OR near_eligible = TRUE)
           AND email_checked_at IS NULL`,
+      [owner],
     );
     const pending = rows[0]?.pending || 0;
     if (!pending) return;
@@ -1093,22 +1166,25 @@ async function queueAutoEmailLookup(afterJob) {
       afterJob,
       `Finding emails + mobiles automatically for ${pending} newly eligible/soon-eligible compan${pending === 1 ? 'y' : 'ies'}...`,
     );
-    startScreenerEmailEnrichment({ limit: 0, recheck: false });
+    startScreenerEmailEnrichment({ limit: 0, recheck: false, ownerUserId: owner });
   } catch (err) {
     pushLog(afterJob, `Automatic email lookup could not start: ${err.message}`);
   }
 }
 
-export function startScreenerEmailEnrichment({ limit, recheck } = {}) {
-  if (emailJob && emailJob.status === 'running') {
-    return { started: false, job: getScreenerEmailJob() };
+export function startScreenerEmailEnrichment({ limit, recheck, ownerUserId } = {}) {
+  const owner = ownerKey(ownerUserId);
+  if (!owner) throw Object.assign(new Error('A signed-in user is required to look up emails.'), { status: 400 });
+  const existing = emailJobs.get(owner);
+  if (existing && existing.status === 'running') {
+    return { started: false, job: getScreenerEmailJob(owner) };
   }
   const raw = limit === undefined || limit === null || limit === '' ? 25 : Number(limit);
   const maxCompanies = Number.isFinite(raw) ? Math.max(0, Math.min(5000, Math.round(raw))) : 25;
   const recheckAll = Boolean(recheck);
 
-  emailCancelRequested = false;
   const job = {
+    ownerUserId: owner,
     status: 'running',
     startedAt: new Date().toISOString(),
     finishedAt: null,
@@ -1120,11 +1196,12 @@ export function startScreenerEmailEnrichment({ limit, recheck } = {}) {
     failed: 0,
     log: [],
     error: null,
+    cancelRequested: false,
   };
-  emailJob = job;
+  emailJobs.set(owner, job);
   pushLog(job, `Starting email lookup for eligible/soon-eligible companies (limit=${maxCompanies || 'all'}, recheck=${recheckAll})...`);
-  void runScreenerEmailJob(job, maxCompanies, recheckAll);
-  return { started: true, job: getScreenerEmailJob() };
+  void runScreenerEmailJob(job, maxCompanies, recheckAll, owner);
+  return { started: true, job: getScreenerEmailJob(owner) };
 }
 
 function ddgDecodeHref(href) {
@@ -1244,6 +1321,7 @@ async function upsertFolderLead(row) {
 export async function saveScreenerCompaniesToFolder({ folderId, folderName, ids, scope = 'eligible', user } = {}) {
   const creator = user?.email || user?.name || user?.id || null;
   const ownerUserId = ownerIdOf(user);
+  if (!ownerUserId) throw Object.assign(new Error('A signed-in user is required to save companies.'), { status: 400 });
   const restrictedOwner = await extractorOwnerScope(user);
 
   let folder = null;
@@ -1283,6 +1361,8 @@ export async function saveScreenerCompaniesToFolder({ folderId, folderName, ids,
     }
   }
 
+  // Only the caller's own scraped companies that are not already filed in a
+  // folder can be saved here — once saved, they leave the scraped list.
   let companies;
   if (Array.isArray(ids) && ids.length) {
     const cleanIds = ids.filter((id) => typeof id === 'string' && UUID_RE.test(id));
@@ -1290,8 +1370,8 @@ export async function saveScreenerCompaniesToFolder({ folderId, folderName, ids,
     const res = await db._pool.query(
       `SELECT id, company_name, website, company_emails, phones, screener_url, eligible
          FROM csr_eligible_companies
-        WHERE id = ANY($1::uuid[])`,
-      [cleanIds],
+        WHERE id = ANY($1::uuid[]) AND owner_user_id = $2 AND folder_id IS NULL`,
+      [cleanIds, ownerUserId],
     );
     companies = res.rows;
   } else {
@@ -1304,8 +1384,9 @@ export async function saveScreenerCompaniesToFolder({ folderId, folderName, ids,
     const res = await db._pool.query(
       `SELECT id, company_name, website, company_emails, phones, screener_url, eligible
          FROM csr_eligible_companies
-        WHERE ${where}
+        WHERE ${where} AND owner_user_id = $1 AND folder_id IS NULL
         ORDER BY eligible DESC, turnover_cr DESC NULLS LAST`,
+      [ownerUserId],
     );
     companies = res.rows;
   }
@@ -1314,6 +1395,7 @@ export async function saveScreenerCompaniesToFolder({ folderId, folderName, ids,
   let savedRows = 0;
   let phoneLeads = 0;
   let skipped = 0;
+  const savedCompanyIds = [];
   const folderOwner = folder.owner_user_id || ownerUserId;
 
   for (const company of companies) {
@@ -1356,7 +1438,21 @@ export async function saveScreenerCompaniesToFolder({ folderId, folderName, ids,
       if (res.withPhone) phoneLeads += 1;
       companySaved = true;
     }
-    if (companySaved) companiesSaved += 1;
+    if (companySaved) {
+      companiesSaved += 1;
+      savedCompanyIds.push(company.id);
+    }
+  }
+
+  // Mark filed companies so they disappear from the scraped list / counts and
+  // are not offered for folder saving again.
+  if (savedCompanyIds.length) {
+    await db._pool.query(
+      `UPDATE csr_eligible_companies
+          SET folder_id = $2, folder_saved_at = NOW(), updated_at = NOW()
+        WHERE id = ANY($1::uuid[]) AND owner_user_id = $3 AND folder_id IS NULL`,
+      [savedCompanyIds, folder.id, ownerUserId],
+    );
   }
 
   if (phoneLeads > 0) {
@@ -1377,9 +1473,9 @@ export async function saveScreenerCompaniesToFolder({ folderId, folderName, ids,
   };
 }
 
-async function runScreenerEmailJob(job, maxCompanies, recheckAll) {
+async function runScreenerEmailJob(job, maxCompanies, recheckAll, ownerUserId) {
   try {
-    const where = ['(eligible = TRUE OR near_eligible = TRUE)'];
+    const where = ['owner_user_id = $1', 'folder_id IS NULL', '(eligible = TRUE OR near_eligible = TRUE)'];
     if (!recheckAll) where.push('email_checked_at IS NULL');
     const limitSql = maxCompanies > 0 ? `LIMIT ${maxCompanies}` : '';
     const { rows } = await db._pool.query(
@@ -1388,6 +1484,7 @@ async function runScreenerEmailJob(job, maxCompanies, recheckAll) {
         WHERE ${where.join(' AND ')}
         ORDER BY eligible DESC, turnover_cr DESC NULLS LAST, company_name ASC
         ${limitSql}`,
+      [ownerUserId],
     );
     job.total = rows.length;
     pushLog(job, `Found ${rows.length} company page(s) needing email lookup.`);
@@ -1399,7 +1496,7 @@ async function runScreenerEmailJob(job, maxCompanies, recheckAll) {
     }
 
     for (let i = 0; i < rows.length; i += 1) {
-      if (emailCancelRequested) {
+      if (job.cancelRequested) {
         job.status = 'stopped';
         job.finishedAt = new Date().toISOString();
         pushLog(job, `Stopped by user after ${job.processed} companies. Progress saved.`);

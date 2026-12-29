@@ -117,6 +117,16 @@ const emptyData = {
     with_phone: 0,
     whatsapp_valid: 0,
     last_fetched: null,
+    today: {
+      total: 0,
+      eligible: 0,
+      near_eligible: 0,
+      target_total: 0,
+      with_email: 0,
+      emails_total: 0,
+      with_phone: 0,
+      whatsapp_valid: 0,
+    },
   },
   thresholds: { turnoverCr: 1000, netProfitCr: 5, netWorthCr: 500 },
   job: { status: "idle", log: [] },
@@ -126,6 +136,7 @@ const emptyData = {
 export default function CsrFinder() {
   const [data, setData] = useState(emptyData);
   const [tab, setTab] = useState("eligible");
+  const [kpiPeriod, setKpiPeriod] = useState("all");
   const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -389,12 +400,13 @@ export default function CsrFinder() {
         `Saved ${res?.companiesSaved ?? 0} compan${res?.companiesSaved === 1 ? "y" : "ies"} (${res?.saved ?? 0} lead${res?.saved === 1 ? "" : "s"}) to folder "${folder?.name || ""}".` +
           `${res?.skipped ? ` ${res.skipped} skipped (no email/phone).` : ""}` +
           `${res?.phoneLeads ? ` ${res.phoneLeads} mobile number(s) queued for WhatsApp check.` : ""}` +
-          ` Use it in Bulk Email or Bulk WhatsApp → Saved Leads.`
+          ` Saved companies were removed from your scraped list — use them in Bulk Email or Bulk WhatsApp → Saved Leads.`
       );
       if (folder?.id) setFolderId(String(folder.id));
       setNewFolderName("");
       setSelectedIds([]);
       await loadFolders();
+      await load();
     } catch (e) {
       setError(e?.message || "Failed to save to folder");
     } finally {
@@ -404,6 +416,11 @@ export default function CsrFinder() {
 
   const thresholds = data.thresholds || emptyData.thresholds;
   const summary = data.summary || emptyData.summary;
+  const todaySummary = summary.today || {};
+  // Counts are per user: "today" = scraped by you today, "all" = everything you scraped
+  // (folder-filed companies are already removed on the server).
+  const period = kpiPeriod === "today" ? todaySummary : summary;
+  const periodSuffix = kpiPeriod === "today" ? " today" : "";
   const job = data.job || { status: "idle", log: [] };
   const emailJob = data.email_job || { status: "idle", log: [] };
 
@@ -415,20 +432,20 @@ export default function CsrFinder() {
     return `${c.company_name} ${c.symbol || ""} ${(basis || []).join(" ")}`.toLowerCase().includes(q);
   });
   const shown = filtered.slice(0, 300);
-  const targetTotal = summary.target_total ?? 0;
-  const emailPct = pct(summary.with_email ?? 0, targetTotal);
-  const waPct = pct(summary.whatsapp_valid ?? 0, summary.with_phone ?? 0);
+  const targetTotal = period.target_total ?? 0;
+  const emailPct = pct(period.with_email ?? 0, targetTotal);
+  const waPct = pct(period.whatsapp_valid ?? 0, period.with_phone ?? 0);
 
-  const eligibleCount = summary.eligible ?? 0;
-  const nearCount = summary.near_eligible ?? 0;
+  const eligibleCount = period.eligible ?? 0;
+  const nearCount = period.near_eligible ?? 0;
   const statCards = [
     {
       id: "total",
       label: "Total Companies Scanned",
       icon: "sparkle",
-      value: summary.total ?? 0,
-      pill: "all checked",
-      hint: `Eligible ${eligibleCount} · Soon eligible ${nearCount}`,
+      value: period.total ?? 0,
+      pill: kpiPeriod === "today" ? "today" : "all scraped",
+      hint: `Eligible ${eligibleCount} · Soon eligible ${nearCount}${periodSuffix} · by you`,
     },
     {
       id: "eligible",
@@ -436,7 +453,7 @@ export default function CsrFinder() {
       icon: "check",
       value: eligibleCount,
       pill: pct(eligibleCount, targetTotal),
-      hint: `${eligibleCount} of ${targetTotal} target companies ready`,
+      hint: `${eligibleCount} of ${targetTotal} target companies ready${periodSuffix}`,
     },
     {
       id: "near",
@@ -444,23 +461,23 @@ export default function CsrFinder() {
       icon: "clock",
       value: nearCount,
       pill: pct(nearCount, targetTotal),
-      hint: `${nearCount} of ${targetTotal} target companies in reach`,
+      hint: `${nearCount} of ${targetTotal} target companies in reach${periodSuffix}`,
     },
     {
       id: "emails",
       label: "Valid Emails",
       icon: "mail",
-      value: summary.emails_total ?? 0,
+      value: period.emails_total ?? 0,
       pill: emailPct,
-      hint: `${summary.with_email ?? 0} companies with email · ${Math.max(0, targetTotal - (summary.with_email ?? 0))} without`,
+      hint: `${period.with_email ?? 0} companies with email${periodSuffix} · ${Math.max(0, targetTotal - (period.with_email ?? 0))} without`,
     },
     {
       id: "whatsapp",
       label: "WhatsApp Valid",
       icon: "phone",
-      value: summary.whatsapp_valid ?? 0,
+      value: period.whatsapp_valid ?? 0,
       pill: waPct,
-      hint: `${summary.with_phone ?? 0} mobile(s) found · ${Math.max(0, (summary.with_phone ?? 0) - (summary.whatsapp_valid ?? 0))} not on WA`,
+      hint: `${period.with_phone ?? 0} mobile(s) found${periodSuffix} · ${Math.max(0, (period.with_phone ?? 0) - (period.whatsapp_valid ?? 0))} not on WA`,
     },
   ];
 
@@ -494,7 +511,8 @@ export default function CsrFinder() {
           <div>
             <h1>CSR Finder</h1>
             <p>
-              CSR-eligible &amp; soon-eligible companies from Screener + Tickertape — auto emails/mobiles, folders.
+              CSR-eligible &amp; soon-eligible companies from Screener + Tickertape — scraped privately for your login,
+              auto emails/mobiles, folders.
             </p>
           </div>
         </div>
@@ -610,7 +628,8 @@ export default function CsrFinder() {
                   <p style={infoText}>
                     When the scan finishes, emails and mobile numbers are found automatically for newly eligible /
                     soon-eligible companies — no separate email button. Save ready companies into folders (same as AI
-                    Scrapper) for Bulk Email and Bulk WhatsApp.
+                    Scrapper) for Bulk Email and Bulk WhatsApp. Everything you scrape is private to your login —
+                    other users never see your list, and saved companies leave your list.
                   </p>
                 </section>
 
@@ -649,6 +668,27 @@ export default function CsrFinder() {
         </div>
       )}
 
+      <div className="mp-kpi-bar ai-sc-kpi-bar">
+        <div className="ai-sc-kpi-bar-right">
+          <span className="mp-kpi-bar-label">Your scraped counts</span>
+          <span className="mp-kpi-period" role="group" aria-label="Summary period">
+            <button
+              type="button"
+              className={kpiPeriod === "today" ? "is-active" : ""}
+              onClick={() => setKpiPeriod("today")}
+            >
+              Today
+            </button>
+            <button
+              type="button"
+              className={kpiPeriod === "all" ? "is-active" : ""}
+              onClick={() => setKpiPeriod("all")}
+            >
+              All
+            </button>
+          </span>
+        </div>
+      </div>
       <section className="mp-kpis" aria-label="CSR Finder summary">
         {statCards.map((s) => (
           <article key={s.id} className="mp-kpi">
@@ -855,8 +895,8 @@ export default function CsrFinder() {
           <div>
             <h2>Eligible companies</h2>
             <p>
-              Companies matching Section 135 now, and companies likely to become eligible soon. Tick companies to save
-              them into a folder for Bulk Email / Bulk WhatsApp.
+              Only companies you scraped are shown here. Tick companies to save them into a folder for Bulk Email /
+              Bulk WhatsApp — once saved to a folder, a company leaves this list.
             </p>
           </div>
         </div>
@@ -912,8 +952,8 @@ export default function CsrFinder() {
         {!loading && sourceList.length === 0 && (
           <div className="mp-empty-note">
             {tab === "eligible"
-              ? "No eligible companies stored yet. Click Sync eligible companies above to start scanning."
-              : "No soon-eligible companies stored yet. Run the scan to find companies close to CSR thresholds."}
+              ? "You have no eligible companies scraped yet. Click Sync eligible companies above to scan your own list."
+              : "You have no soon-eligible companies scraped yet. Run the scan to find companies close to CSR thresholds."}
           </div>
         )}
 
@@ -1157,7 +1197,8 @@ export default function CsrFinder() {
         </div>
         <p className="mp-hint" style={{ margin: 0 }}>
           Saves one lead per company email (ready for Bulk Email) and mobile numbers (queued for WhatsApp validation).
-          Only companies with an email or mobile are saved. Folder labels: CSR Eligible / CSR Soon Eligible.
+          Only companies with an email or mobile are saved. Once a company is saved it is removed from your scraped
+          list and won&apos;t be offered for saving again. Folder labels: CSR Eligible / CSR Soon Eligible.
         </p>
       </section>
     </div>

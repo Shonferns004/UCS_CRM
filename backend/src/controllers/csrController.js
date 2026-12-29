@@ -13,6 +13,7 @@ import {
 import { generateDraftContent, isDraftAiConfigured } from '../csr/drafts.js';
 import { enrichMissingEmails } from '../csr/emails.js';
 import { getDiscoveryJob, startDiscovery } from '../csr/runner.js';
+import { ownerIdOf } from '../utils/socialAccess.js';
 import {
   getScreenerEmailJob,
   getScreenerJob,
@@ -127,30 +128,38 @@ export const getReport = async (req, res) => {
   }
 };
 
-/** GET /api/csr/screener — Screener-scraped eligible companies + summary + job. */
+// Screener pools are private per user: every screener endpoint is scoped to the
+// signed-in user's own id (super_admin is id 0 -> "0").
+const callerOwnerId = (req) => ownerIdOf(req.user) || '';
+
+/** GET /api/csr/screener — the caller's own scraped companies + their summary + their job. */
 export const screenerOverview = async (req, res) => {
   try {
-    return res.json(await getScreenerOverview());
+    return res.json(await getScreenerOverview({ ownerUserId: callerOwnerId(req) }));
   } catch (error) {
     return res.status(500).json({ message: errorMessage(error) });
   }
 };
 
-/** POST /api/csr/screener/sync — start a Screener scan (limit 0 = all companies from sitemap). */
+/** POST /api/csr/screener/sync — start the caller's own Screener scan (limit 0 = all from sitemap). */
 export const screenerSync = async (req, res) => {
   try {
     const { limit, refreshDays } = req.body || {};
-    const result = startScreenerSync({ limit, refreshDays });
+    const result = startScreenerSync({ limit, refreshDays, ownerUserId: callerOwnerId(req) });
     return res.status(result.started ? 202 : 200).json(result);
   } catch (error) {
-    return res.status(500).json({ message: errorMessage(error) });
+    return res.status(error?.status || 500).json({ message: errorMessage(error) });
   }
 };
 
-/** GET /api/csr/screener/status — live job state + live summary counts (cheap poll). */
+/** GET /api/csr/screener/status — caller's live job state + their live summary counts. */
 export const screenerStatus = async (req, res) => {
   try {
-    const [job, summary] = await Promise.all([Promise.resolve(getScreenerJob()), getScreenerSummary()]);
+    const owner = callerOwnerId(req);
+    const [job, summary] = await Promise.all([
+      Promise.resolve(getScreenerJob(owner)),
+      getScreenerSummary(owner),
+    ]);
     return res.json({ ...job, summary });
   } catch (error) {
     return res.status(500).json({ message: errorMessage(error) });
@@ -159,28 +168,30 @@ export const screenerStatus = async (req, res) => {
 
 /** POST /api/csr/screener/stop */
 export const screenerStop = async (req, res) => {
-  return res.json({ stopped: stopScreenerSync(), job: getScreenerJob() });
+  const owner = callerOwnerId(req);
+  return res.json({ stopped: stopScreenerSync(owner), job: getScreenerJob(owner) });
 };
 
-/** POST /api/csr/screener/emails — start website email lookup for eligible/soon companies. */
+/** POST /api/csr/screener/emails — start website email lookup for the caller's own eligible/soon companies. */
 export const screenerEmailsStart = async (req, res) => {
   try {
     const { limit, recheck } = req.body || {};
-    const result = startScreenerEmailEnrichment({ limit, recheck });
+    const result = startScreenerEmailEnrichment({ limit, recheck, ownerUserId: callerOwnerId(req) });
     return res.status(result.started ? 202 : 200).json(result);
   } catch (error) {
-    return res.status(500).json({ message: errorMessage(error) });
+    return res.status(error?.status || 500).json({ message: errorMessage(error) });
   }
 };
 
 /** GET /api/csr/screener/emails/status */
 export const screenerEmailsStatus = async (req, res) => {
-  return res.json(getScreenerEmailJob());
+  return res.json(getScreenerEmailJob(callerOwnerId(req)));
 };
 
 /** POST /api/csr/screener/emails/stop */
 export const screenerEmailsStop = async (req, res) => {
-  return res.json({ stopped: stopScreenerEmailJob(), job: getScreenerEmailJob() });
+  const owner = callerOwnerId(req);
+  return res.json({ stopped: stopScreenerEmailJob(owner), job: getScreenerEmailJob(owner) });
 };
 
 /** POST /api/csr/screener/folders/save — save eligible/soon companies into an extractor folder for Bulk Email / WhatsApp. */
