@@ -1,5 +1,76 @@
 import db from '../config/db.js';
 
+function csrLeadKey(name) {
+  return String(name || '')
+    .toLowerCase()
+    .replace(/\(merged\)/g, ' ')
+    .replace(/&/g, ' and ')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .replace(/\b(ltd|limited|private|pvt|company|co|corporation|corp|inc|llp|plc)\b/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * One-time cleanup of CSR Finder folder leads saved before dedupe existed:
+ *  - drop empty leads (no email and no phone — left behind by old phone conflicts)
+ *  - keep ONE lead per company per folder (prefers a row with email + phone,
+ *    then email, then phone), deleting the extra copies.
+ */
+async function dedupeCsrFolderLeads() {
+  const { rows } = await db._pool.query(
+    `SELECT id, row_hash, display_name, email, phone_e164, folder_id, created_at
+       FROM extractor_leads
+      WHERE workspace_id = 'default'
+        AND 'Screener CSR' = ANY(COALESCE(source_names, '{}'))
+      ORDER BY created_at ASC, id ASC`,
+  );
+  if (!rows.length) return { removed: 0, kept: 0 };
+  const keep = new Map(); // folder|company -> { row, score }
+  const dropIds = [];
+  const dropHashes = [];
+  for (const row of rows) {
+    const hasEmail = Boolean(String(row.email || '').trim());
+    const hasPhone = Boolean(String(row.phone_e164 || '').trim());
+    if (!hasEmail && !hasPhone) {
+      dropIds.push(row.id);
+      dropHashes.push(row.row_hash);
+      continue;
+    }
+    const key = `${row.folder_id || ''}|${csrLeadKey(row.display_name)}`;
+    const score = (hasEmail ? 2 : 0) + (hasPhone ? 1 : 0);
+    const prev = keep.get(key);
+    if (!prev) {
+      keep.set(key, { row, score });
+    } else if (score > prev.score) {
+      dropIds.push(prev.row.id);
+      dropHashes.push(prev.row.row_hash);
+      keep.set(key, { row, score });
+    } else {
+      dropIds.push(row.id);
+      dropHashes.push(row.row_hash);
+    }
+  }
+  if (dropIds.length) {
+    const client = await db._pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query(
+        `DELETE FROM extractor_capture_batch_items WHERE row_hash = ANY($1::text[])`,
+        [dropHashes],
+      ).catch(() => {});
+      await client.query(`DELETE FROM extractor_leads WHERE id = ANY($1::uuid[])`, [dropIds]);
+      await client.query('COMMIT');
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+  return { removed: dropIds.length, kept: keep.size };
+}
+
 /**
  * CSR Finder schema (UCS CRM).
  *
@@ -194,4 +265,28 @@ export async function ensureCsrSchema() {
       FROM csr_scan_meta
      WHERE key = 'tickertape_cursor'
     ON CONFLICT (key) DO NOTHING`);
+
+  // One-time cleanup of duplicate CSR folder leads (multiple rows per company /
+  // empty rows) so each company appears once per folder, like AI Scrapper.
+  const deduped = await db._pool.query(
+    `SELECT 1 FROM csr_scan_meta WHERE key = 'csr_lead_dedupe_v1' LIMIT 1`,
+  );
+  if (!deduped.rows.length) {
+    try {
+      const hasLeads = await db._pool.query(`SELECT to_regclass('public.extractor_leads') AS t`);
+      if (hasLeads.rows[0]?.t) {
+        const result = await dedupeCsrFolderLeads();
+        console.log(
+          `CSR lead dedupe: removed ${result.removed} duplicate/empty lead(s), kept ${result.kept} company lead(s).`,
+        );
+        await db._pool.query(
+          `INSERT INTO csr_scan_meta (key, value, updated_at)
+           VALUES ('csr_lead_dedupe_v1', 'done', NOW())
+           ON CONFLICT (key) DO NOTHING`,
+        );
+      }
+    } catch (err) {
+      console.error('CSR lead dedupe failed (will retry next boot):', err?.message || err);
+    }
+  }
 }

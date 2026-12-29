@@ -795,15 +795,10 @@ export async function archivedChatList(numberId, scope) {
       ORDER BY COALESCE(last_message_at, 0) DESC`,
     [numberId],
   );
-  const numberPairs = new Set((await numberStations(numberId)).map((row) => pairKey(row.ngoId, row.station)));
-  const canUseNumber = [...numberPairs].some((pair) => scope.pairs.has(pair));
-  const visibleRows = (rows || []).filter((row) => {
-    if (scope?.admin) return true;
-    if (row.is_group) return canUseNumber;
-    const pair = pairKey(row.ngo_id, row.station);
-    return Boolean(row.station) && scope.pairs.has(pair) && numberPairs.has(pair);
-  });
-  return visibleRows.map((row) => ({
+  // Every user who can open this number sees all of its chats (contacts too, not
+  // just groups). Station ownership no longer hides chats.
+  void scope;
+  return (rows || []).map((row) => ({
     id: row.chat_id || row.chat_key,
     name: row.chat_name || row.chat_phone || row.chat_key,
     isGroup: Boolean(row.is_group),
@@ -868,159 +863,44 @@ export async function archivedMessages(numberId, chatId, { limit = 50, offset = 
   return { messages, total: countRows[0]?.total || 0 };
 }
 
-/** Chat keys a scope may see on one number; null means "all" (admin). */
+/**
+ * Chat keys a scope may see on one number; null means "all".
+ *
+ * Visibility is NOT split by station anymore: every user who can open a session
+ * sees every chat, group and contact on that number. The session allow-list in
+ * openwaFroRoutes still decides which sessions a user may open at all.
+ */
 export async function visibleChatKeys(numberId, scope, lidMap = new Map()) {
-  if (!scope || scope.admin) return null;
-  if (!scope.pairs.size) return new Set();
-  let rows;
-  try {
-    ({ rows } = await db._pool.query(
-      `SELECT chat_key, chat_id, is_group, ngo_id, station
-         FROM whatsapp_chats
-        WHERE number_id = $1 AND (station IS NOT NULL OR is_group = true)`,
-      [numberId],
-    ));
-  } catch {
-    // Fail closed: with no registry there is no safe chat to show.
-    return new Set();
-  }
-  const numberPairs = new Set((await numberStations(numberId)).map((row) => pairKey(row.ngoId, row.station)));
-  // The caller must hold at least one station served by this number.
-  const canUseNumber = [...numberPairs].some((pair) => scope.pairs.has(pair));
-  if (!canUseNumber) return new Set();
-
-  const keys = new Set();
-  for (const row of rows) {
-    // Groups are shared: every station that can use the number sees them.
-    if (row.is_group) {
-      keys.add(row.chat_key);
-      if (row.chat_id) {
-        keys.add(String(row.chat_id));
-        keys.add(canonicalChatKey(row.chat_id, lidMap));
-      }
-      continue;
-    }
-    const pair = pairKey(row.ngo_id, row.station);
-    // The chat must still belong to a station on THIS number: removing a station
-    // from the number hides its chats immediately.
-    if (!scope.pairs.has(pair) || !numberPairs.has(pair)) continue;
-    keys.add(row.chat_key);
-    if (row.chat_id) {
-      keys.add(String(row.chat_id));
-      keys.add(canonicalChatKey(row.chat_id, lidMap));
-    }
-  }
-  return keys;
+  void numberId;
+  void lidMap;
+  if (!scope) return new Set();
+  return null;
 }
 
 /** Same, but resolves the LID aliases present in a gateway chat list. */
 export async function visibleChatKeysForList(numberId, scope, chatIds) {
-  if (!scope || scope.admin) return null;
-  // A department grant is a full inbox: no station filter on any chat.
-  if (scope.fullNumbers?.has(numberId)) return null;
-  const lidMap = await lidMapFor(chatIds);
-  return visibleChatKeys(numberId, scope, lidMap);
+  void numberId;
+  void chatIds;
+  if (!scope) return new Set();
+  return null;
 }
 
 /**
- * May this caller read/act on this chat? Admins always may. A chat that is not
- * in the registry yet is matched against the donor book and registered on the
- * spot, so a brand-new conversation is not invisible until the next list poll.
+ * May this caller read/act on this chat? Every user who can open the session
+ * may read and act on every chat on that number (no per-station split). The
+ * session allow-list is enforced by openwaFroRoutes before this is called; here
+ * we only confirm the session maps to a known number.
  */
 export async function assertChatVisible(req, scope, sessionId, chatId) {
+  if (!chatId) return false;
+  if (scope?.admin) return true;
   try {
-    return await assertChatVisibleInner(req, scope, sessionId, chatId);
+    const number = await getNumberForSession(sessionId);
+    return Boolean(number);
   } catch (error) {
-    // A registry failure must not open a chat; refuse and let the caller report it.
     console.error('[whatsappChatScope] chat access check failed:', error?.message || error);
     return false;
   }
-}
-
-async function assertChatVisibleInner(req, scope, sessionId, chatId) {
-  if (!chatId) return false;
-  if (scope?.admin) return true;
-
-  const number = await getNumberForSession(sessionId);
-  if (!number) return false;
-  // Department members hold the whole number, not one station's chats.
-  if (scope.fullNumbers?.has(number.id)) return true;
-
-  // Groups are shared across every station that can use this number. They are
-  // never station-owned and never become Leads.
-  if (chatIdKind(chatId) === 'group') {
-    const pairs = await numberStations(number.id);
-    return pairs.some((row) => scope.pairs.has(pairKey(row.ngoId, row.station)));
-  }
-
-  const chatKey = await canonicalChatKeyFor(chatId);
-
-  const { rows } = await db._pool.query(
-    `SELECT chat_key, chat_phone, ngo_id, station, assignment_source
-       FROM whatsapp_chats
-      WHERE number_id = $1
-        AND (chat_key = $2 OR chat_id = $3)
-      LIMIT 1`,
-    [number.id, chatKey, String(chatId)],
-  );
-  let chat = rows[0] || null;
-  if (!chat) {
-    const alias = await db._pool.query(
-      `SELECT c.chat_key, c.chat_phone, c.ngo_id, c.station, c.assignment_source
-         FROM whatsapp_chat_aliases a
-         JOIN whatsapp_chats c ON c.number_id = a.number_id AND c.chat_key = a.chat_key
-        WHERE a.number_id = $1 AND a.chat_id = $2
-        LIMIT 1`,
-      [number.id, String(chatId)],
-    ).catch(() => ({ rows: [] }));
-    chat = alias.rows[0] || null;
-  }
-
-  if (!chat) {
-    // A LID chat has no phone in its id; canonicalChatKeyFor resolves it through
-    // lid_mappings. When it resolved, chatKey is the donor's digits, so use it
-    // as the phone for the donor-book match.
-    const phone = chatPhone(chatId) || (/^\d{10,15}$/.test(chatKey) ? chatKey : '');
-    if (!phone) return false;
-    const match = await resolveChatStation(phone, number.id);
-    if (!match) return false;
-    const inserted = await db._pool.query(
-      `INSERT INTO whatsapp_chats
-         (number_id, chat_key, chat_id, chat_phone, ngo_id, station, assignment_source, assigned_at)
-       VALUES ($1, $2, $3, $4, $5, $6, 'auto', now())
-       ON CONFLICT (number_id, chat_key) DO UPDATE SET chat_id = EXCLUDED.chat_id
-       RETURNING chat_key, ngo_id, station, assignment_source`,
-      [number.id, chatKey, String(chatId), phone, match.ngoId, match.station],
-    );
-    chat = inserted.rows[0] || null;
-  } else if (!chat.station) {
-    // The chat is already registered but unassigned: the donor matcher did not
-    // place it yet (or its LID was unresolved at sync time). Claim it now for
-    // the donor's station, exactly as the automatic router would.
-    const phone = chatPhone(chatId) || chat.chat_phone || (/^\d{10,15}$/.test(chatKey) ? chatKey : '');
-    if (!phone) return false;
-    const match = await resolveChatStation(phone, number.id);
-    if (!match) return false;
-    const claimed = await db._pool.query(
-      `UPDATE whatsapp_chats
-          SET ngo_id = $1,
-              station = $2,
-              assignment_source = 'auto',
-              assigned_at = now(),
-              updated_at = now()
-        WHERE number_id = $3 AND chat_key = $4 AND station IS NULL
-        RETURNING chat_key, ngo_id, station, assignment_source`,
-      [match.ngoId, match.station, number.id, chatKey],
-    );
-    chat = claimed.rows[0] || null;
-  }
-
-  if (!chat || !chat.station) return false;
-  if (!scope.pairs.has(pairKey(chat.ngo_id, chat.station))) return false;
-
-  // The station must still be assigned to the number (it can be removed).
-  const pairs = await numberStations(number.id);
-  return pairs.some((row) => pairKey(row.ngoId, row.station) === pairKey(chat.ngo_id, chat.station));
 }
 
 // ── Leads (unassigned chats, admin only) ────────────────────────────────────

@@ -141,11 +141,18 @@ export const screenerOverview = async (req, res) => {
   }
 };
 
-/** POST /api/csr/screener/sync — start the caller's own Screener scan (limit 0 = all from sitemap). */
+/** POST /api/csr/screener/sync — start the caller's own Screener scan (limit 0 = all from sitemap).
+ *  `folderId` selects the destination folder: results auto-save there after the scan. */
 export const screenerSync = async (req, res) => {
   try {
-    const { limit, refreshDays } = req.body || {};
-    const result = startScreenerSync({ limit, refreshDays, ownerUserId: callerOwnerId(req) });
+    const { limit, refreshDays, folderId } = req.body || {};
+    const result = await startScreenerSync({
+      limit,
+      refreshDays,
+      folderId,
+      ownerUserId: callerOwnerId(req),
+      user: req.user,
+    });
     return res.status(result.started ? 202 : 200).json(result);
   } catch (error) {
     return res.status(error?.status || 500).json({ message: errorMessage(error) });
