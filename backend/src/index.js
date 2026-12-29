@@ -26,6 +26,7 @@ import hrDailyReportRoutes from './routes/hrDailyReportRoutes.js';
 import dailyReportRoutes from './routes/dailyReportRoutes.js';
 import taskAssignmentRoutes from './routes/taskAssignmentRoutes.js';
 import socialLeadsRoutes from './routes/socialLeadsRoutes.js';
+import socialMasterLeadsRoutes from './routes/socialMasterLeadsRoutes.js';
 import socialWhatsAppReportRoutes from './routes/socialWhatsAppReportRoutes.js';
 import { ensureSocialWhatsAppReportSchema } from './bootstrap/ensureSocialWhatsAppReportSchema.js';
 import dashboardRoutes from './routes/dashboardRoutes.js';
@@ -217,6 +218,7 @@ import { ensureLeadWhatsAppAlertSchema } from './bootstrap/ensureLeadWhatsAppAle
 import { ensureGoogleAdsSchema } from './bootstrap/ensureGoogleAdsSchema.js';
 import { loadGoogleAdsConfigFromDb } from './services/googleAdsConfigStore.js';
 import { ensureBulkEmailSchema } from './bootstrap/ensureBulkEmailSchema.js';
+import { ensureMasterLeadsSchema } from './bootstrap/ensureMasterLeadsSchema.js';
 import { ensureStationLeadTransferSchema } from './bootstrap/ensureStationLeadTransferSchema.js';
 import { ensureUniqueDonorAdditionSchema } from './bootstrap/ensureUniqueDonorAdditionSchema.js';
 import { ensureLeadAlertSchema } from './bootstrap/ensureLeadAlertSchema.js';
@@ -406,6 +408,7 @@ app.use('/api/hr-reports', hrDailyReportRoutes);
 app.use('/api/daily-reports', dailyReportRoutes);
 app.use('/api/task-assignments', taskAssignmentRoutes);
 app.use('/api/social/leads', socialLeadsRoutes);
+app.use('/api/social/master-leads', socialMasterLeadsRoutes);
 app.use('/api/social/reports', socialWhatsAppReportRoutes);
 app.use('/api/social/maps-scraper', mapsScraperRoutes);
 app.use('/api/social/ai-scrapper', aiScrapperRoutes);
@@ -1601,6 +1604,7 @@ await ensureBugsSchema().catch(e => console.error('ensureBugsSchema failed:', e?
     await ensureSocialAccessSchema().catch(e => console.error('ensureSocialAccessSchema failed:', e?.message || e));
     await ensureMapsScraperSchema().catch(e => console.error('ensureMapsScraperSchema failed:', e?.message || e));
 await ensureAiScraperSchema().catch(e => console.error('ensureAiScraperSchema failed:', e?.message || e));
+    await ensureMasterLeadsSchema().catch(e => console.error('ensureMasterLeadsSchema failed:', e?.message || e));
     startMapsScraperWorker();
     startExtractorAiWorker();
     await ensureReminderPushSchema().catch(e => console.error('ensureReminderPushSchema failed:', e?.message || e));
@@ -1682,6 +1686,11 @@ await ensureMonthlyAllocationSchema().catch(e => console.error('ensureMonthlyAll
     await import('./services/mailboxService.js')
       .then((m) => m.startMailboxScheduler?.())
       .catch(e => console.error('startMailboxScheduler failed:', e?.message || e));
+    // Keeps the Social Panel's category-wise Master Lead Database fed from the
+    // Extractor, Maps Scraper and AI Scraper tables.
+    await import('./services/masterLeadsService.js')
+      .then((m) => m.startMasterLeadSyncScheduler?.())
+      .catch(e => console.error('startMasterLeadSyncScheduler failed:', e?.message || e));
     import('./services/notificationScheduler.js');
     import('./services/froAutoLogoutScheduler.js');
     import('./services/dbHealthWatchdog.js');

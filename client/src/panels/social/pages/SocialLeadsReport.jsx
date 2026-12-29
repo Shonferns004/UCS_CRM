@@ -1,8 +1,4 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import {
-  ResponsiveContainer, ComposedChart, Bar, Line, XAxis, YAxis,
-  Tooltip, CartesianGrid,
-} from 'recharts'
 import { fetchSocialLeadsOverview } from '../../../api/socialLeads'
 import './socialLeads.css'
 
@@ -16,11 +12,6 @@ const money = (n) => {
   return Number(n).toLocaleString('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 })
 }
 const safe = (n, d = 0) => (Number.isFinite(Number(n)) ? Number(n) : d)
-const fmtDate = (d) => {
-  if (!d) return '—'
-  const dt = new Date(String(d).slice(0, 10) + 'T00:00:00')
-  return Number.isNaN(dt.getTime()) ? '—' : dt.toLocaleDateString('en-IN', { day: '2-digit', month: 'short' })
-}
 const fmtDateTime = (d) => {
   if (!d) return '—'
   const dt = new Date(d)
@@ -255,7 +246,8 @@ export default function SocialLeadsReport() {
   }
 
   const totals = data?.totals || {}
-  const series = data?.series || []
+  const emailReplySummary = data?.email_reply_summary || []
+  const emailReplyTotal = emailReplySummary.reduce((sum, item) => sum + (Number(item.reply_count) || 0), 0)
   const bySource = data?.by_source || []
   const byCampaign = data?.by_campaign || []
   const byForm = data?.by_form || []
@@ -567,36 +559,44 @@ export default function SocialLeadsReport() {
 
       {/* Ingestion chart + Channel mix */}
       <section className="sl-two-col" aria-label="Lead trajectory and channel mix">
-        <article className="sl-card sl-chart-card sl-stagger" style={{ '--stagger': 10 }}>
+        <article className="sl-card sl-reply-card sl-stagger" style={{ '--stagger': 10 }}>
           <div className="sl-card-head">
             <div>
-              <h2>Leads ingestion &amp; trajectory</h2>
-              <p>Daily leads by source, with hot and placed trend lines</p>
+              <h2>Mail replies</h2>
+              <p>Unread campaign replies, sender employee and mailbox</p>
             </div>
-            <span className="sl-pill">{data?.days || 30}-day view</span>
+            <span className="sl-pill">{num(emailReplyTotal)} unread</span>
           </div>
-          <div className="sl-chart">
-            <ResponsiveContainer>
-              <ComposedChart data={series} margin={{ top: 6, right: 10, left: -16, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#DCE2D8" vertical={false} />
-                <XAxis dataKey="date" tickFormatter={fmtDate} tick={{ fontSize: 10, fill: '#485244', fontFamily: 'DM Mono, monospace' }} interval="preserveStartEnd" axisLine={{ stroke: '#6C7668' }} tickLine={false} />
-                <YAxis tick={{ fontSize: 10, fill: '#485244', fontFamily: 'DM Mono, monospace' }} allowDecimals={false} axisLine={false} tickLine={false} />
-                <Tooltip labelFormatter={fmtDate} contentStyle={{ fontSize: 12, borderRadius: 10, border: '1px solid #DCE2D8' }} />
-                <Bar dataKey="meta" name="Meta" stackId="s" fill="#0369A1" radius={[2, 2, 0, 0]} />
-                <Bar dataKey="google" name="Google" stackId="s" fill="#904D00" />
-                <Bar dataKey="whatsapp" name="WhatsApp" stackId="s" fill="#3E4F32" />
-                <Bar dataKey="email" name="Email" stackId="s" fill="#6C7668" />
-                <Line type="monotone" dataKey="placed" name="Placed" stroke="#0369A1" strokeWidth={2} strokeDasharray="4 3" dot={false} />
-                <Line type="monotone" dataKey="hot" name="Hot" stroke="#904D00" strokeWidth={2} dot={false} />
-              </ComposedChart>
-            </ResponsiveContainer>
-          </div>
-          <div className="sl-chart-legend">
-            <span><i className="is-sq" style={{ background: '#0369A1' }} />Meta</span>
-            <span><i className="is-sq" style={{ background: '#3E4F32' }} />WhatsApp</span>
-            <span><i className="is-sq" style={{ background: '#904D00' }} />Google</span>
-            <span><i className="is-line" style={{ background: '#904D00' }} />Hot</span>
-            <span><i className="is-line" style={{ background: '#0369A1' }} />Placed</span>
+          <div className="sl-reply-list">
+            {!emailReplySummary.length && <div className="sl-empty">No unread mail replies in this period.</div>}
+            {emailReplySummary.map((item) => (
+              <div className="sl-reply-row" key={item.campaign_id}>
+                <div className="sl-reply-main">
+                  <div className="sl-reply-title">
+                    <strong>{item.subject || '(no subject)'}</strong>
+                    <span className="sl-reply-count">{num(item.reply_count)} {Number(item.reply_count) === 1 ? 'reply' : 'replies'}</span>
+                  </div>
+                  <div className="sl-reply-meta">
+                    <span><b>Sent by:</b> {item.created_by || '—'}</span>
+                    <span><b>Mail ID:</b> {(item.sender_emails || []).length ? item.sender_emails.join(', ') : '—'}</span>
+                    <span><b>Sent:</b> {fmtDateTime(item.sent_at)}</span>
+                  </div>
+                  {(item.responders || []).length > 0 && (
+                    <div className="sl-reply-people">
+                      <span className="sl-reply-people-label">Replied by:</span>
+                      {item.responders.map((person) => (
+                        <span className="sl-reply-person" key={person.from_email || person.from_name || 'responder'}>
+                          <b>{person.from_name || person.from_email || 'Unknown'}</b>
+                          {person.from_name && person.from_email ? <em>{person.from_email}</em> : null}
+                          <i>{Number(person.replies || 1)}×</i>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+                <span className="sl-reply-when">{fmtDateTime(item.last_reply_at)}</span>
+              </div>
+            ))}
           </div>
         </article>
 

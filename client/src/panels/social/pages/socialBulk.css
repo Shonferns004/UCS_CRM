@@ -1243,6 +1243,34 @@
 .social-bulk .bulk-sheet-file { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 11.5px; line-height: 16px; color: var(--bk-ink-soft); }
 
 .social-bulk .bulk-sender-option-text span.is-limit { color: #b45309; font-weight: 600; }
+.social-bulk .bulk-mailbox-side { max-height: 680px; overflow-y: auto; }
+.social-bulk .bulk-mailbox-side-label.is-row { display: flex; align-items: center; justify-content: space-between; }
+.social-bulk .bulk-mailbox-side-add {
+  border: none; background: transparent; color: var(--bk-primary); font-size: 14px; line-height: 1;
+  cursor: pointer; padding: 0 4px;
+}
+.social-bulk .bulk-mailbox-label-dot {
+  width: 10px; height: 10px; border-radius: 3px; background: var(--bk-primary); flex-shrink: 0;
+}
+.social-bulk .bulk-mailbox-folder.bulk-mailbox-label-item { justify-content: flex-start; }
+.social-bulk .bulk-mailbox-folder.bulk-mailbox-label-item > em { margin-left: auto; }
+.social-bulk .bulk-mailbox-tool-link {
+  border: none; background: transparent; padding: 6px 12px; border-radius: 999px;
+  color: var(--bk-ink-soft); font-size: 12px; line-height: 18px; font-weight: 500; text-align: left; cursor: pointer;
+}
+.social-bulk .bulk-mailbox-tool-link:hover { background: var(--bk-container); color: var(--bk-ink); }
+.social-bulk .gmail-detail-labels { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 10px; }
+.social-bulk .gmail-detail-labels select {
+  border: 1px solid var(--bk-line); border-radius: 999px; padding: 3px 9px; font-size: 11px;
+  background: #fff; color: var(--bk-ink-soft);
+}
+.social-bulk .gmail-label button {
+  border: none; background: transparent; padding: 0 0 0 5px; color: inherit; cursor: pointer; font: inherit;
+}
+.social-bulk .gmail-schedule-field { display: flex; flex-direction: column; gap: 4px; }
+.social-bulk .gmail-schedule-field span { font-size: 11px; font-weight: 600; color: var(--bk-ink-soft); }
+.social-bulk .gmail-schedule-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; align-items: center; }
+
 @media (max-width: 720px) {
   .social-bulk .gmail-message-wrap { padding: 14px 12px 22px; }
   .social-bulk .gmail-message-head { flex-wrap: wrap; }

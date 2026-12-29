@@ -34,12 +34,19 @@ import {
 import {
   bulk,
   compose,
+  createLabel,
   downloadAttachment,
   getMessage,
+  listLabels,
   listMessages,
+  listSubscriptions,
   markRead,
+  muteSubscription,
+  removeLabel,
+  renameLabel,
   reply,
   sync,
+  updateMessageLabels,
 } from '../controllers/mailboxController.js';
 
 const router = Router();
@@ -101,10 +108,17 @@ router.get('/mailbox/messages', roles, listMessages);
 router.get('/mailbox/messages/:id', roles, getMessage);
 router.get('/mailbox/messages/:id/attachments/:index', roles, downloadAttachment);
 router.post('/mailbox/messages/bulk', roles, bulk);
+router.post('/mailbox/messages/:id/labels', roles, updateMessageLabels);
 router.post('/mailbox/compose', roles, handleUpload, compose);
 router.post('/mailbox/messages/:id/read', roles, markRead);
 router.post('/mailbox/messages/:id/reply', roles, handleUpload, reply);
 router.post('/mailbox/sync', roles, sync);
+router.get('/mailbox/labels', roles, listLabels);
+router.post('/mailbox/labels', roles, createLabel);
+router.put('/mailbox/labels/:id', roles, renameLabel);
+router.delete('/mailbox/labels/:id', roles, removeLabel);
+router.get('/mailbox/subscriptions', roles, listSubscriptions);
+router.post('/mailbox/subscriptions/mute', roles, muteSubscription);
 
 router.post('/logs/:id/resume', roles, resumeCampaign);
 router.post('/logs/:id/cancel', roles, cancelCampaign);

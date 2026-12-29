@@ -426,6 +426,76 @@ export const getSocialLeadsOverview = async (req, res) => {
       /* campaign counts are optional */
     }
 
+    // Campaign-wise mail replies: which mail got how many replies, which
+    // employee sent it, from which sender mailbox(es), and who replied.
+    let emailReplySummary = [];
+    try {
+      const { rows: replyRows } = await db._pool.query(
+        `SELECT c.id AS campaign_id,
+                c.subject,
+                c.created_by,
+                c.sender_email,
+                c.sender_plan,
+                c.created_at AS sent_at,
+                COALESCE(agg.reply_count, 0)::int AS reply_count,
+                COALESCE(agg.responder_count, 0)::int AS responder_count,
+                agg.last_reply_at,
+                COALESCE(agg.responders, '[]'::jsonb) AS responders
+           FROM bulk_email_logs c
+           LEFT JOIN LATERAL (
+             SELECT COUNT(*)::int AS reply_count,
+                    COUNT(DISTINCT s.from_email)::int AS responder_count,
+                    MAX(s.last_reply_at) AS last_reply_at,
+                    jsonb_agg(jsonb_build_object(
+                      'from_email', s.from_email,
+                      'from_name', s.from_name,
+                      'replies', s.replies,
+                      'last_reply_at', s.last_reply_at
+                    ) ORDER BY s.last_reply_at DESC NULLS LAST) AS responders
+               FROM (
+                 SELECT lower(r.from_email) AS from_email,
+                        MAX(r.from_name) AS from_name,
+                        COUNT(*)::int AS replies,
+                        MAX(r.received_at) AS last_reply_at
+                   FROM bulk_email_replies r
+                  WHERE r.campaign_id = c.id
+                    AND r.received_at >= $1::date
+                    AND r.received_at < $2::date
+                    AND NOT EXISTS (
+                      SELECT 1 FROM email_messages m
+                       WHERE m.message_id = r.message_id
+                         AND COALESCE(m.is_read, FALSE) = TRUE
+                    )
+                  GROUP BY lower(r.from_email)
+               ) s
+           ) agg ON TRUE
+          WHERE COALESCE(agg.reply_count, 0) > 0
+          ORDER BY reply_count DESC, last_reply_at DESC NULLS LAST, c.created_at DESC
+          LIMIT 25`,
+        [start, endExclusive],
+      );
+      emailReplySummary = replyRows.map((row) => {
+        const planEmails = Array.isArray(row.sender_plan)
+          ? row.sender_plan.map((item) => String(item?.email || '').trim().toLowerCase()).filter(Boolean)
+          : [];
+        const senderEmails = [...new Set([row.sender_email, ...planEmails].filter(Boolean).map((value) => String(value).toLowerCase()))];
+        return {
+          campaign_id: row.campaign_id,
+          subject: row.subject || '(no subject)',
+          created_by: row.created_by || null,
+          sender_email: row.sender_email || null,
+          sender_emails: senderEmails,
+          sent_at: row.sent_at,
+          reply_count: Number(row.reply_count) || 0,
+          responder_count: Number(row.responder_count) || 0,
+          last_reply_at: row.last_reply_at,
+          responders: Array.isArray(row.responders) ? row.responders : [],
+        };
+      });
+    } catch (error) {
+      console.error('email reply summary failed:', error?.message || error);
+    }
+
     // Dropdown options for the NGO filter. Counts are over the current window
     // and ignore the selected NGO so the list stays stable while filtering.
     const ngoCountOf = (code) => allNgoCounts.get(code)?.count || 0;
@@ -449,6 +519,7 @@ export const getSocialLeadsOverview = async (req, res) => {
       by_ngo: [...byNgo.values()].sort((a, b) => b.leads - a.leads),
       quality: { interested: totals.hot, review: totals.review, low: totals.low, unscored: totals.unscored },
       campaigns,
+      email_reply_summary: emailReplySummary,
       ads,
       recent,
     });

@@ -7,12 +7,16 @@ import EmailBuilder from '../../accounts/components/email-builder/EmailBuilder'
 import '../../accounts/pages/bulkEmail.css'
 import CampaignsDeliveryPanel from './CampaignsDeliveryPanel'
 import { parseRecipientLines, parseRecipientSheetFile } from '../../accounts/utils/recipientList'
+import { MAILBOX_CATEGORIES, EMPTY_MAILBOX_CATEGORY_COUNTS, mailboxCategoryLabel } from '../../accounts/utils/mailboxCategories'
+import MailboxLabelsModal from '../../accounts/components/MailboxLabelsModal'
+import MailboxSubscriptionsModal from '../../accounts/components/MailboxSubscriptionsModal'
 import SocialBulkWhatsApp from './SocialBulkWhatsApp'
 import SocialWhatsAppBulk from './SocialWhatsAppBulk'
 import './socialBulk.css'
 
 const apiGet = (p) => api(p, { _prefix: 'ucs' })
 const apiPost = (p, b, timeout) => api(p, { method: 'POST', body: JSON.stringify(b ?? {}), _prefix: 'ucs', timeout })
+const apiPut = (p, b, timeout) => api(p, { method: 'PUT', body: JSON.stringify(b ?? {}), _prefix: 'ucs', timeout })
 const apiForm = (p, method, form) => api(p, { method, body: form, _prefix: 'ucs', timeout: 300000 })
 const apiDelete = (p) => api(p, { method: 'DELETE', _prefix: 'ucs' })
 const apiGetBlob = async (p) => {
@@ -2141,6 +2145,25 @@ function EmailMailboxPanel() {
   const [failedTotal, setFailedTotal] = useState(0)
   const [unread, setUnread] = useState(0)
   const [failedUnread, setFailedUnread] = useState(0)
+  const [starredTotal, setStarredTotal] = useState(0)
+  const [importantTotal, setImportantTotal] = useState(0)
+  const [scheduledTotal, setScheduledTotal] = useState(0)
+  const [allTotal, setAllTotal] = useState(0)
+  const [spamTotal, setSpamTotal] = useState(0)
+  const [binTotal, setBinTotal] = useState(0)
+  const [category, setCategory] = useState('all')
+  const [categoryCounts, setCategoryCounts] = useState(EMPTY_MAILBOX_CATEGORY_COUNTS)
+  const [categoryUnread, setCategoryUnread] = useState(EMPTY_MAILBOX_CATEGORY_COUNTS)
+  const [labelId, setLabelId] = useState(null)
+  const [labelName, setLabelName] = useState('')
+  const [labels, setLabels] = useState([])
+  const [labelsModalOpen, setLabelsModalOpen] = useState(false)
+  const [labelsBusy, setLabelsBusy] = useState(false)
+  const [subsOpen, setSubsOpen] = useState(false)
+  const [subsData, setSubsData] = useState({ senders: [], muted: [] })
+  const [subsLoading, setSubsLoading] = useState(false)
+  const [subsBusy, setSubsBusy] = useState('')
+  const [composeScheduledAt, setComposeScheduledAt] = useState('')
   const [readFilter, setReadFilter] = useState('all')
   const [search, setSearch] = useState('')
   const [page, setPage] = useState(1)
@@ -2205,7 +2228,23 @@ function EmailMailboxPanel() {
       }
     }
     setReadFilter('all')
+    setCategory('all')
+    setFolder('INBOX')
+    setLabelId(null)
+    setLabelName('')
   }
+
+  const loadLabels = useCallback(async () => {
+    if (!mailbox) { setLabels([]); return }
+    try {
+      const data = await apiGet(`/accounts/bulk-email/mailbox/labels?email=${encodeURIComponent(mailbox)}`)
+      setLabels(Array.isArray(data?.labels) ? data.labels : [])
+    } catch {
+      setLabels([])
+    }
+  }, [mailbox])
+
+  useEffect(() => { loadLabels() }, [loadLabels])
 
   const loadMessages = useCallback(async ({ silent = false } = {}) => {
     if (!mailbox) return
@@ -2214,6 +2253,8 @@ function EmailMailboxPanel() {
     try {
       const params = new URLSearchParams({ email: mailbox, folder, page: String(page), limit: String(PAGE_SIZE) })
       if (search.trim()) params.set('search', search.trim())
+      if (folder === 'INBOX' && category) params.set('category', category)
+      if (folder === 'Label' && labelId) params.set('labelId', String(labelId))
       if (readFilter === 'unread') params.set('unread', '1')
       if (readFilter === 'read') params.set('read', '1')
       const data = await apiGet(`/accounts/bulk-email/mailbox/messages?${params.toString()}`)
@@ -2224,12 +2265,21 @@ function EmailMailboxPanel() {
       setFailedTotal(Number(data?.failed_total) || 0)
       setUnread(Number(data?.unread) || 0)
       setFailedUnread(Number(data?.failed_unread) || 0)
+      setStarredTotal(Number(data?.starred_total) || 0)
+      setImportantTotal(Number(data?.important_total) || 0)
+      setScheduledTotal(Number(data?.scheduled_total) || 0)
+      setAllTotal(Number(data?.all_total) || 0)
+      setSpamTotal(Number(data?.spam_total) || 0)
+      setBinTotal(Number(data?.bin_total) || 0)
+      setLabelName(data?.label_name || '')
+      setCategoryCounts(data?.category_counts ? { ...EMPTY_MAILBOX_CATEGORY_COUNTS, ...data.category_counts } : EMPTY_MAILBOX_CATEGORY_COUNTS)
+      setCategoryUnread(data?.category_unread ? { ...EMPTY_MAILBOX_CATEGORY_COUNTS, ...data.category_unread } : EMPTY_MAILBOX_CATEGORY_COUNTS)
       if (data?.last_error) setError(data.last_error)
     } catch (e) {
       setError(e?.message || 'Could not load the mailbox.')
       setMessages([])
     } finally { if (!silent) setLoading(false) }
-  }, [mailbox, folder, search, page, readFilter])
+  }, [mailbox, folder, search, page, readFilter, category, labelId])
 
   useEffect(() => {
     if (!mailbox) return undefined
@@ -2244,6 +2294,93 @@ function EmailMailboxPanel() {
       await apiPost('/accounts/bulk-email/mailbox/sync', { email: mailbox }, 120000)
       await loadMessages({ silent: true })
     } catch (e) { setError(e?.message || 'Could not sync mailbox.') } finally { setSyncing(false) }
+  }
+
+  const openFolder = (next) => {
+    setFolder(next)
+    setLabelId(null)
+    setCategory('all')
+    setPage(1)
+    setReadFilter('all')
+    setDetail(null)
+    setSelectedIds(new Set())
+  }
+
+  const createLabel = async (name) => {
+    setLabelsBusy(true)
+    try {
+      await apiPost('/accounts/bulk-email/mailbox/labels', { email: mailbox, name })
+      toast('success', `Label "${name}" created.`)
+      await loadLabels()
+    } catch (e) {
+      toast('error', e?.message || 'Could not create label.')
+    } finally { setLabelsBusy(false) }
+  }
+
+  const renameLabel = async (id, name) => {
+    setLabelsBusy(true)
+    try {
+      await apiPut(`/accounts/bulk-email/mailbox/labels/${id}`, { name })
+      toast('success', 'Label renamed.')
+      await loadLabels()
+    } catch (e) {
+      toast('error', e?.message || 'Could not rename label.')
+    } finally { setLabelsBusy(false) }
+  }
+
+  const deleteLabel = async (label) => {
+    if (!window.confirm(`Delete label "${label.name}"? Mail stays in the mailbox.`)) return
+    setLabelsBusy(true)
+    try {
+      await apiDelete(`/accounts/bulk-email/mailbox/labels/${label.id}`)
+      toast('success', 'Label deleted.')
+      if (folder === 'Label' && String(labelId) === String(label.id)) openFolder('INBOX')
+      await loadLabels()
+    } catch (e) {
+      toast('error', e?.message || 'Could not delete label.')
+    } finally { setLabelsBusy(false) }
+  }
+
+  const loadSubscriptions = useCallback(async () => {
+    if (!mailbox) return
+    setSubsLoading(true)
+    try {
+      const data = await apiGet(`/accounts/bulk-email/mailbox/subscriptions?email=${encodeURIComponent(mailbox)}`)
+      setSubsData({
+        senders: Array.isArray(data?.senders) ? data.senders : [],
+        muted: Array.isArray(data?.muted) ? data.muted : [],
+      })
+    } catch (e) {
+      toast('error', e?.message || 'Could not load subscriptions.')
+    } finally { setSubsLoading(false) }
+  }, [mailbox])
+
+  const openSubscriptions = () => {
+    setSubsOpen(true)
+    loadSubscriptions()
+  }
+
+  const muteSender = async (senderEmail) => {
+    if (!senderEmail) return
+    setSubsBusy(senderEmail)
+    try {
+      await apiPost('/accounts/bulk-email/mailbox/subscriptions/mute', { email: mailbox, sender_email: senderEmail })
+      toast('success', `${senderEmail} unsubscribed — future mail goes to Spam.`)
+      await Promise.all([loadSubscriptions(), loadMessages({ silent: true })])
+    } catch (e) {
+      toast('error', e?.message || 'Could not unsubscribe this sender.')
+    } finally { setSubsBusy('') }
+  }
+
+  const assignDetailLabels = async (nextLabelIds) => {
+    if (!detail?.id) return
+    try {
+      const res = await apiPost(`/accounts/bulk-email/mailbox/messages/${detail.id}/labels`, { label_ids: nextLabelIds })
+      setDetail((prev) => (prev ? { ...prev, labels: Array.isArray(res?.labels) ? res.labels : [] } : prev))
+      await Promise.all([loadLabels(), loadMessages({ silent: true })])
+    } catch (e) {
+      toast('error', e?.message || 'Could not update labels.')
+    }
   }
 
   const openMessage = async (row) => {
@@ -2275,17 +2412,35 @@ function EmailMailboxPanel() {
     setError('')
     try {
       await apiPost('/accounts/bulk-email/mailbox/messages/bulk', { ids: [detail.id], action })
-      if (action === 'unread') {
-        setDetail((prev) => prev ? { ...prev, is_read: false } : prev)
-        setMessages((prev) => prev.map((m) => (m.id === detail.id ? { ...m, is_read: false } : m)))
-        if (folder === 'INBOX') setUnread((n) => n + 1)
-        if (folder === 'Failed') setFailedUnread((n) => n + 1)
-        setDetail(null)
+      if (action === 'unread' || action === 'read') {
+        const read = action === 'read'
+        setDetail((prev) => prev ? { ...prev, is_read: read } : prev)
+        setMessages((prev) => prev.map((m) => (m.id === detail.id ? { ...m, is_read: read } : m)))
+        if (folder === 'INBOX') setUnread((n) => Math.max(0, n + (read ? -1 : 1)))
+        if (folder === 'Failed') setFailedUnread((n) => Math.max(0, n + (read ? -1 : 1)))
+        if (!read) setDetail(null)
         await loadMessages({ silent: true })
       } else if (action === 'star' || action === 'unstar') {
         const starred = action === 'star'
         setDetail((prev) => prev ? { ...prev, is_starred: starred } : prev)
         setMessages((prev) => prev.map((m) => (m.id === detail.id ? { ...m, is_starred: starred } : m)))
+      } else if (action === 'important' || action === 'unimportant') {
+        const important = action === 'important'
+        setDetail((prev) => prev ? { ...prev, is_important: important } : prev)
+        setMessages((prev) => prev.map((m) => (m.id === detail.id ? { ...m, is_important: important } : m)))
+        await loadMessages({ silent: true })
+      } else if (['spam', 'notspam', 'delete', 'restore', 'delete_forever'].includes(action)) {
+        const messagesByAction = {
+          spam: 'Moved to Spam.',
+          notspam: 'Moved back to Inbox.',
+          delete: 'Moved to Bin.',
+          restore: 'Restored from Bin.',
+          delete_forever: 'Deleted forever.',
+        }
+        toast('success', messagesByAction[action] || 'Updated.')
+        setDetail(null)
+        setSelectedIds(new Set())
+        await Promise.all([loadMessages({ silent: true }), loadLabels()])
       }
     } catch (e) {
       setError(e?.message || 'Could not update this message.')
@@ -2330,18 +2485,29 @@ function EmailMailboxPanel() {
     }
   }
 
-  const sendCompose = async () => {
+  const sendCompose = async (schedule = false) => {
     if (!mailbox) { setComposeError('Select a mailbox first.'); return }
     if (!compose.to.trim()) { setComposeError('To address is required.'); return }
     if (!compose.subject.trim()) { setComposeError('Subject is required.'); return }
     if (!compose.text.trim()) { setComposeError('Message is required.'); return }
+    let scheduledIso = ''
+    if (schedule) {
+      if (!composeScheduledAt) { setComposeError('Pick a date and time to schedule this email.'); return }
+      const when = new Date(composeScheduledAt)
+      if (Number.isNaN(when.getTime()) || when.getTime() <= Date.now()) {
+        setComposeError('Pick a future date and time.')
+        return
+      }
+      scheduledIso = when.toISOString()
+    }
     setComposeSending(true); setComposeError('')
     try {
       const fd = new FormData()
       fd.append('email', mailbox); fd.append('to', compose.to.trim()); fd.append('cc', compose.cc.trim()); fd.append('subject', compose.subject.trim()); fd.append('text', compose.text)
+      if (scheduledIso) fd.append('scheduled_at', scheduledIso)
       await apiForm('/accounts/bulk-email/mailbox/compose', 'POST', fd)
-      toast('success', 'Email sent.')
-      setComposeOpen(false); setCompose({ to: '', cc: '', subject: '', text: '' })
+      toast('success', scheduledIso ? 'Email scheduled.' : 'Email sent.')
+      setComposeOpen(false); setCompose({ to: '', cc: '', subject: '', text: '' }); setComposeScheduledAt('')
       await loadMessages({ silent: true })
     } catch (e) { setComposeError(e?.message || 'Could not send email.') } finally { setComposeSending(false) }
   }
@@ -2351,9 +2517,14 @@ function EmailMailboxPanel() {
   const endRow = Math.min(total, page * PAGE_SIZE)
   const allChecked = messages.length > 0 && selectedIds.size === messages.length
   const senderLabel = (row) => row.from_name || row.from_email || row.from || 'Unknown'
-  const folderRead = folder === 'Sent' ? sentTotal : folder === 'Failed' ? Math.max(0, failedTotal - failedUnread) : Math.max(0, inboxTotal - unread)
-  const folderUnread = folder === 'Sent' ? 0 : folder === 'Failed' ? failedUnread : unread
+  const activeCategoryTotal = folder === 'INBOX' ? (category === 'all' ? inboxTotal : Number(categoryCounts[category] || 0)) : 0
+  const activeCategoryUnread = folder === 'INBOX' ? (category === 'all' ? unread : Number(categoryUnread[category] || 0)) : 0
+  const folderRead = folder === 'Sent' ? sentTotal : folder === 'Failed' ? Math.max(0, failedTotal - failedUnread) : Math.max(0, activeCategoryTotal - activeCategoryUnread)
+  const folderUnread = folder === 'Sent' ? 0 : folder === 'Failed' ? failedUnread : activeCategoryUnread
   const folderAll = folderRead + folderUnread
+  const activeFolderLabel = folder === 'Sent' ? 'Sent' : folder === 'Failed' ? 'Failed' : folder === 'INBOX' ? 'Inbox' : folder === 'Label' ? (labelName || 'Label') : folder === 'All' ? 'All Mail' : folder
+  const detailFolderLabel = folder === 'Sent' ? 'Sent' : folder === 'Failed' ? 'Failed' : folder === 'INBOX' ? 'Inbox' : (labelName && folder === 'Label' ? labelName : activeFolderLabel)
+  const savedDetailLabelIds = (detail?.labels || []).map((l) => l.id)
 
   return (
     <section className="bulk-card bulk-mailbox-card" aria-label="Mailbox Workspace">
@@ -2382,7 +2553,7 @@ function EmailMailboxPanel() {
               </optgroup>
             )}
           </select>
-          <select className="bulk-input bulk-select bulk-mailbox-account" value={mailbox} onChange={(e) => { setMailbox(e.target.value); setPage(1) }}>
+          <select className="bulk-input bulk-select bulk-mailbox-account" value={mailbox} onChange={(e) => { setMailbox(e.target.value); openFolder('INBOX') }}>
             {filteredSenders.length === 0 && <option value="">{companyFilter ? 'No sender for this company' : 'No sender configured'}</option>}
             {filteredSenders.map((s) => <option key={s.id} value={s.email}>{s.email}</option>)}
           </select>
@@ -2396,20 +2567,70 @@ function EmailMailboxPanel() {
       {error && <div className="bulk-inline-error bulk-mailbox-error">{error}</div>}
       <div className="bulk-mailbox-grid">
         <aside className="bulk-mailbox-side">
-          <button type="button" className="bulk-btn-primary bulk-mailbox-compose" onClick={() => setComposeOpen(true)}><Icon name="edit" size={15} /> Compose</button>
+          <button type="button" className="bulk-btn-primary bulk-mailbox-compose" onClick={() => { setComposeOpen(true); setComposeError(''); setComposeScheduledAt('') }}><Icon name="edit" size={15} /> Compose</button>
           <span className="bulk-mailbox-side-label">MAILBOX</span>
-          <button type="button" className={`bulk-mailbox-folder${folder === 'INBOX' ? ' is-active' : ''}`} onClick={() => { setFolder('INBOX'); setPage(1); setReadFilter('all'); setDetail(null) }}>
+          <button type="button" className={`bulk-mailbox-folder${folder === 'INBOX' && category === 'all' ? ' is-active' : ''}`} onClick={() => openFolder('INBOX')}>
             <span>Inbox</span><span className="bulk-mailbox-folder-counts"><strong>{inboxTotal}</strong>{unread > 0 && <em className="is-unread">{unread} unread</em>}</span>
           </button>
-          <button type="button" className={`bulk-mailbox-folder${folder === 'Failed' ? ' is-active' : ''}`} onClick={() => { setFolder('Failed'); setPage(1); setReadFilter('all'); setDetail(null) }}>
-            <span>Failed</span><span className="bulk-mailbox-folder-counts"><strong>{failedTotal}</strong>{failedUnread > 0 && <em className="is-unread">{failedUnread} unread</em>}</span>
+          <button type="button" className={`bulk-mailbox-folder${folder === 'Starred' ? ' is-active' : ''}`} onClick={() => openFolder('Starred')}>
+            <span>Starred</span><em>{starredTotal}</em>
           </button>
-          <button type="button" className={`bulk-mailbox-folder${folder === 'Sent' ? ' is-active' : ''}`} onClick={() => { setFolder('Sent'); setPage(1); setReadFilter('all'); setDetail(null) }}>
+          <button type="button" className={`bulk-mailbox-folder${folder === 'Important' ? ' is-active' : ''}`} onClick={() => openFolder('Important')}>
+            <span>Important</span><em>{importantTotal}</em>
+          </button>
+          <button type="button" className={`bulk-mailbox-folder${folder === 'Scheduled' ? ' is-active' : ''}`} onClick={() => openFolder('Scheduled')}>
+            <span>Scheduled</span><em>{scheduledTotal}</em>
+          </button>
+          <button type="button" className={`bulk-mailbox-folder${folder === 'Sent' ? ' is-active' : ''}`} onClick={() => openFolder('Sent')}>
             <span>Sent</span><em>{sentTotal}</em>
           </button>
+          <button type="button" className={`bulk-mailbox-folder${folder === 'Failed' ? ' is-active' : ''}`} onClick={() => openFolder('Failed')}>
+            <span>Failed</span><span className="bulk-mailbox-folder-counts"><strong>{failedTotal}</strong>{failedUnread > 0 && <em className="is-unread">{failedUnread} unread</em>}</span>
+          </button>
+          <button type="button" className={`bulk-mailbox-folder${folder === 'All' ? ' is-active' : ''}`} onClick={() => openFolder('All')}>
+            <span>All Mail</span><em>{allTotal}</em>
+          </button>
+          <button type="button" className={`bulk-mailbox-folder${folder === 'Spam' ? ' is-active' : ''}`} onClick={() => openFolder('Spam')}>
+            <span>Spam</span><em>{spamTotal}</em>
+          </button>
+          <button type="button" className={`bulk-mailbox-folder${folder === 'Bin' ? ' is-active' : ''}`} onClick={() => openFolder('Bin')}>
+            <span>Bin</span><em>{binTotal}</em>
+          </button>
+          <span className="bulk-mailbox-side-label">CATEGORIES</span>
+          {MAILBOX_CATEGORIES.map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              className={`bulk-mailbox-folder bulk-mailbox-category${folder === 'INBOX' && category === tab.id ? ' is-active' : ''}`}
+              onClick={() => { setFolder('INBOX'); setLabelId(null); setCategory(tab.id); setPage(1); setReadFilter('all'); setDetail(null); setSelectedIds(new Set()) }}
+            >
+              <span>{tab.label}</span>
+              <em>{Number(categoryCounts[tab.id] || 0).toLocaleString('en-IN')}</em>
+            </button>
+          ))}
+          <span className="bulk-mailbox-side-label is-row">
+            <span>LABELS</span>
+            <button type="button" className="bulk-mailbox-side-add" title="Create new label" aria-label="Create new label" onClick={() => setLabelsModalOpen(true)}>+</button>
+          </span>
+          {labels.map((label) => (
+            <button
+              key={label.id}
+              type="button"
+              className={`bulk-mailbox-folder bulk-mailbox-label-item${folder === 'Label' && String(labelId) === String(label.id) ? ' is-active' : ''}`}
+              onClick={() => { setFolder('Label'); setLabelId(label.id); setCategory('all'); setPage(1); setReadFilter('all'); setDetail(null); setSelectedIds(new Set()) }}
+            >
+              <span className="bulk-mailbox-label-dot" />
+              <span>{label.name}</span>
+              <em>{Number(label.total || 0).toLocaleString('en-IN')}</em>
+            </button>
+          ))}
+          {labels.length === 0 && <span className="bulk-muted" style={{ padding: '2px 12px', fontSize: 11 }}>No labels yet</span>}
+          <button type="button" className="bulk-mailbox-tool-link" onClick={openSubscriptions}>Manage subscriptions</button>
+          <button type="button" className="bulk-mailbox-tool-link" onClick={() => setLabelsModalOpen(true)}>Manage labels</button>
+          <button type="button" className="bulk-mailbox-tool-link" onClick={() => setLabelsModalOpen(true)}>Create new label</button>
         </aside>
         <div className="bulk-mailbox-list">
-          {!detail && (
+          {!detail && ['INBOX', 'Sent', 'Failed'].includes(folder) && (
           <div className="bulk-mailbox-read-tabs" role="tablist" aria-label="Filter mail by read status">
             {[
               ['all', 'All', folderAll],
@@ -2432,14 +2653,34 @@ function EmailMailboxPanel() {
           {detail ? (
             <div className="gmail-view">
               <div className="gmail-toolbar">
-                <button type="button" className="gmail-icon-btn" onClick={() => { setDetail(null); loadMessages({ silent: true }) }} title={`Back to ${folder === 'Sent' ? 'Sent' : folder === 'Failed' ? 'Failed' : 'Inbox'}`} aria-label="Back to messages"><Icon name="back" size={18} /></button>
-                {folder !== 'Sent' && (
-                  <button type="button" className="gmail-icon-btn" disabled={actionBusy} onClick={() => runDetailAction('unread')} title="Mark as unread" aria-label="Mark as unread"><Icon name="envelope" size={17} /></button>
+                <button type="button" className="gmail-icon-btn" onClick={() => { setDetail(null); loadMessages({ silent: true }) }} title={`Back to ${detailFolderLabel}`} aria-label="Back to messages"><Icon name="back" size={18} /></button>
+                {folder !== 'Sent' && folder !== 'Scheduled' && (
+                  <button type="button" className="gmail-icon-btn" disabled={actionBusy} onClick={() => runDetailAction(detail.is_read ? 'unread' : 'read')} title={detail.is_read ? 'Mark as unread' : 'Mark as read'} aria-label={detail.is_read ? 'Mark as unread' : 'Mark as read'}>{detail.is_read ? <Icon name="envelope" size={17} /> : <Icon name="mail" size={17} />}</button>
                 )}
                 <button type="button" className={`gmail-icon-btn${detail.is_starred ? ' is-starred' : ''}`} disabled={actionBusy} onClick={() => runDetailAction(detail.is_starred ? 'unstar' : 'star')} title={detail.is_starred ? 'Remove star' : 'Star'} aria-label={detail.is_starred ? 'Remove star' : 'Star'}><Icon name="star" size={17} /></button>
                 <span className="gmail-toolbar-spacer" />
-                {folder !== 'Sent' && (
-                  <button type="button" className="gmail-reply-btn" onClick={() => setReplyOpen((v) => !v)}><Icon name="reply" size={15} /> Reply</button>
+                {folder === 'Spam' ? (
+                  <button type="button" className="gmail-reply-btn" disabled={actionBusy} onClick={() => runDetailAction('notspam')}>Not spam</button>
+                ) : folder === 'Bin' ? (
+                  <>
+                    <button type="button" className="gmail-reply-btn" disabled={actionBusy} onClick={() => runDetailAction('restore')}>Restore</button>
+                    <button type="button" className="gmail-reply-btn" disabled={actionBusy} onClick={() => runDetailAction('delete_forever')}>Delete forever</button>
+                  </>
+                ) : (
+                  <>
+                    {folder !== 'Sent' && folder !== 'Scheduled' && (
+                      <button type="button" className="gmail-reply-btn" disabled={actionBusy} onClick={() => runDetailAction(detail.is_important ? 'unimportant' : 'important')}>{detail.is_important ? 'Not important' : 'Important'}</button>
+                    )}
+                    {folder !== 'Sent' && folder !== 'Scheduled' && (
+                      <button type="button" className="gmail-reply-btn" disabled={actionBusy} onClick={() => runDetailAction('spam')}>Spam</button>
+                    )}
+                    {folder !== 'Sent' && (
+                      <button type="button" className="gmail-reply-btn" disabled={actionBusy} onClick={() => runDetailAction('delete')}>Bin</button>
+                    )}
+                    {folder !== 'Sent' && folder !== 'Scheduled' && (
+                      <button type="button" className="gmail-reply-btn" onClick={() => setReplyOpen((v) => !v)}><Icon name="reply" size={15} /> Reply</button>
+                    )}
+                  </>
                 )}
               </div>
               {detailLoading ? (
@@ -2449,10 +2690,46 @@ function EmailMailboxPanel() {
                   <div className="gmail-subject-row">
                     <h2 className="gmail-subject">{detail.subject || '(no subject)'}</h2>
                     <div className="gmail-labels">
-                      <span className="gmail-label">{folder === 'Sent' ? 'Sent' : folder === 'Failed' ? 'Failed' : 'Inbox'}</span>
+                      <span className="gmail-label">{detailFolderLabel}</span>
+                      {folder === 'INBOX' && detail.category && detail.category !== 'primary' && (
+                        <span className="gmail-label">{mailboxCategoryLabel(detail.category)}</span>
+                      )}
                       <span className={`gmail-label is-${detail.is_read ? 'read' : 'unread'}`}>{detail.is_read ? 'Read' : 'Unread'}</span>
                     </div>
                   </div>
+                  {folder === 'Scheduled' && detail.scheduled_at && (
+                    <div className="bulk-muted">
+                      Scheduled for {fmtMailFull(detail.scheduled_at)}
+                      {detail.scheduled_error ? ` · Could not send: ${detail.scheduled_error}` : ''}
+                    </div>
+                  )}
+                  {!['Sent', 'Scheduled', 'Failed'].includes(folder) && (
+                    <div className="gmail-detail-labels">
+                      {(detail.labels || []).map((label) => (
+                        <span key={label.id} className="gmail-label">
+                          {label.name}
+                          <button
+                            type="button"
+                            onClick={() => assignDetailLabels(savedDetailLabelIds.filter((id) => id !== label.id))}
+                            aria-label={`Remove label ${label.name}`}
+                          >×</button>
+                        </span>
+                      ))}
+                      <select
+                        value=""
+                        onChange={(e) => {
+                          const nextId = Number(e.target.value)
+                          if (nextId) assignDetailLabels([...savedDetailLabelIds, nextId])
+                        }}
+                        aria-label="Add label"
+                      >
+                        <option value="">+ Add label</option>
+                        {labels.filter((label) => !savedDetailLabelIds.includes(label.id)).map((label) => (
+                          <option key={label.id} value={label.id}>{label.name}</option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
                   {detail.error && <div className="bulk-inline-error">{detail.error}</div>}
                   <article className="gmail-message-card">
                     <div className="gmail-message-head">
@@ -2525,7 +2802,19 @@ function EmailMailboxPanel() {
               {loading && <div className="bulk-table-empty">Loading mailbox…</div>}
               {!loading && messages.length === 0 && (
                 <div className="bulk-table-empty">
-                  {search.trim() ? 'No mail matches this search.' : folder === 'Sent' ? 'Nothing sent from this mailbox yet.' : folder === 'Failed' ? 'No failed emails.' : 'No messages yet. Refresh to check the inbox.'}
+                  {search.trim()
+                    ? 'No mail matches this search.'
+                    : folder === 'Sent' ? 'Nothing sent from this mailbox yet.'
+                      : folder === 'Failed' ? 'No failed emails.'
+                        : folder === 'Starred' ? 'No starred emails.'
+                          : folder === 'Important' ? 'No important emails.'
+                            : folder === 'Scheduled' ? 'No scheduled emails.'
+                              : folder === 'All' ? 'No mail in this mailbox yet.'
+                                : folder === 'Spam' ? 'No spam emails.'
+                                  : folder === 'Bin' ? 'Bin is empty.'
+                                    : folder === 'Label' ? `No mail with label "${labelName || 'Label'}".`
+                                      : category === 'all' ? 'No messages yet. Refresh to check the inbox.'
+                                        : `No ${mailboxCategoryLabel(category)} mail.`}
                 </div>
               )}
               {!loading && messages.map((row) => {
@@ -2605,13 +2894,37 @@ function EmailMailboxPanel() {
               <label className="bulk-field"><span>CC</span><input className="bulk-input" value={compose.cc} onChange={(e) => setCompose((c) => ({ ...c, cc: e.target.value }))} placeholder="cc@example.com, another@example.com (optional)" /></label>
               <label className="bulk-field"><span>SUBJECT</span><input className="bulk-input" value={compose.subject} onChange={(e) => setCompose((c) => ({ ...c, subject: e.target.value }))} placeholder="Subject" /></label>
               <label className="bulk-field"><span>MESSAGE</span><textarea className="bulk-input bulk-textarea" rows={5} value={compose.text} onChange={(e) => setCompose((c) => ({ ...c, text: e.target.value }))} placeholder="Write your message..." /></label>
-              <div className="bulk-mail-modal-foot">
-                <button type="button" className="bulk-btn-primary" onClick={sendCompose} disabled={composeSending}><Icon name="send" size={15} /> {composeSending ? 'Sending…' : 'Send email'}</button>
+              <label className="bulk-field gmail-schedule-field">
+                <span>SCHEDULE SEND (OPTIONAL)</span>
+                <input type="datetime-local" className="bulk-input" value={composeScheduledAt} onChange={(e) => setComposeScheduledAt(e.target.value)} />
+              </label>
+              <div className="bulk-mail-modal-foot gmail-schedule-actions">
+                <button type="button" className="bulk-btn-soft" onClick={() => sendCompose(true)} disabled={composeSending || !composeScheduledAt}>Schedule send</button>
+                <button type="button" className="bulk-btn-primary" onClick={() => sendCompose(false)} disabled={composeSending}><Icon name="send" size={15} /> {composeSending ? 'Sending…' : 'Send email'}</button>
               </div>
             </div>
           </div>
         </div>
       )}
+
+      <MailboxLabelsModal
+        open={labelsModalOpen}
+        labels={labels}
+        busy={labelsBusy}
+        onCreate={createLabel}
+        onRename={renameLabel}
+        onDelete={deleteLabel}
+        onClose={() => setLabelsModalOpen(false)}
+      />
+      <MailboxSubscriptionsModal
+        open={subsOpen}
+        data={subsData}
+        loading={subsLoading}
+        busy={subsBusy}
+        onMute={muteSender}
+        onRefresh={loadSubscriptions}
+        onClose={() => setSubsOpen(false)}
+      />
     </section>
   )
 }
