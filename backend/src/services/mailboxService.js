@@ -274,6 +274,11 @@ async function runMailboxSync(accountEmail, { sinceDays = DEFAULT_SINCE_DAYS, li
 
     if (uids.length) {
       const maps = await loadCampaignMaps();
+      const mutedRows = await db._pool.query(
+        'SELECT sender_email FROM email_mailbox_muted_senders WHERE account_email = $1',
+        [accountEmail],
+      );
+      const mutedSenders = new Set(mutedRows.rows.map((r) => String(r.sender_email || '').toLowerCase()));
       // A changed UIDVALIDITY means the server renumbered the mailbox, so the
       // stored bookmark is meaningless and counting starts from zero.
       let highestUid = sameServerSession ? (Number(state?.last_uid) || 0) : 0;
@@ -317,22 +322,25 @@ async function runMailboxSync(accountEmail, { sinceDays = DEFAULT_SINCE_DAYS, li
             accountEmail,
             campaignId,
           });
+          const deliveryFolder = fromEmail && mutedSenders.has(fromEmail) ? 'Spam' : INBOX;
+          const isImportant = category === 'primary';
 
           const saved = await db._pool.query(
             `INSERT INTO email_messages
                (account_email, folder, uid, uid_validity, message_id, from_email, from_name,
                 to_email, subject, snippet, body_text, body_html, has_attachments, attachments,
-                size_bytes, received_at, is_read, campaign_id, category)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::jsonb, $15, $16, $17, $18, $19)
+                size_bytes, received_at, is_read, campaign_id, category, is_important)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::jsonb, $15, $16, $17, $18, $19, $20)
              ON CONFLICT (account_email, message_id) DO UPDATE
                SET uid = EXCLUDED.uid,
                    is_read = email_messages.is_read OR EXCLUDED.is_read,
                    campaign_id = COALESCE(email_messages.campaign_id, EXCLUDED.campaign_id),
-                   category = COALESCE(NULLIF(email_messages.category, ''), EXCLUDED.category)
+                   category = COALESCE(NULLIF(email_messages.category, ''), EXCLUDED.category),
+                   is_important = email_messages.is_important OR EXCLUDED.is_important
              RETURNING id, (xmax = 0) AS is_new`,
             [
               accountEmail,
-              INBOX,
+              deliveryFolder,
               uid,
               uidValidity,
               messageId,
@@ -350,6 +358,7 @@ async function runMailboxSync(accountEmail, { sinceDays = DEFAULT_SINCE_DAYS, li
               isRead,
               campaignId,
               category,
+              isImportant,
             ],
           );
           stats.synced += 1;
@@ -366,7 +375,7 @@ async function runMailboxSync(accountEmail, { sinceDays = DEFAULT_SINCE_DAYS, li
                 new: {
                   id: insertedRow.id,
                   account_email: accountEmail,
-                  folder: INBOX,
+                  folder: deliveryFolder,
                   message_id: messageId,
                   from_email: fromEmail || null,
                   from_name: from.name || null,
@@ -381,6 +390,7 @@ async function runMailboxSync(accountEmail, { sinceDays = DEFAULT_SINCE_DAYS, li
                   campaign_id: campaignId,
                   lead_id: null,
                   category,
+                  is_important: isImportant,
                 },
                 old: null,
               });
@@ -498,30 +508,76 @@ export async function syncAllMailboxes() {
   return results;
 }
 
-export async function listMailboxMessages({ email, folder = 'INBOX', search = '', unreadOnly = false, readOnly = false, category = 'all', page = 1, limit = 50 } = {}) {
+export async function listMailboxMessages({ email, folder = 'INBOX', search = '', unreadOnly = false, readOnly = false, category = 'all', labelId = null, page = 1, limit = 50 } = {}) {
   const accountEmail = normalizeEmail(email);
   if (!accountEmail) throw new Error('Mailbox email is required');
 
+  const NOT_TRASHED = 'COALESCE(is_trashed, FALSE) = FALSE';
   const requestedFolder = String(folder || '').toLowerCase();
+  const baseParams = [accountEmail];
   let folderName = INBOX;
-  let folderClause = `folder = 'INBOX' AND NOT ${BOUNCE_SQL}`;
+  let folderClause = `folder = 'INBOX' AND NOT ${BOUNCE_SQL} AND ${NOT_TRASHED}`;
+  let applyCategory = true;
+  let labelName = null;
+
   if (requestedFolder === 'sent') {
     folderName = 'Sent';
-    folderClause = `folder = 'Sent'`;
+    folderClause = `folder = 'Sent' AND ${NOT_TRASHED}`;
+    applyCategory = false;
   } else if (requestedFolder === 'failed' || requestedFolder === 'bounce' || requestedFolder === 'bounces') {
     folderName = 'Failed';
-    folderClause = `folder = 'INBOX' AND ${BOUNCE_SQL}`;
+    folderClause = `folder = 'INBOX' AND ${BOUNCE_SQL} AND ${NOT_TRASHED}`;
+    applyCategory = false;
+  } else if (requestedFolder === 'starred') {
+    folderName = 'Starred';
+    folderClause = `COALESCE(is_starred, FALSE) = TRUE AND ${NOT_TRASHED} AND folder IN ('INBOX','Sent') AND NOT (folder = 'INBOX' AND ${BOUNCE_SQL})`;
+    applyCategory = false;
+  } else if (requestedFolder === 'important') {
+    folderName = 'Important';
+    folderClause = `COALESCE(is_important, FALSE) = TRUE AND ${NOT_TRASHED} AND folder = 'INBOX' AND NOT ${BOUNCE_SQL}`;
+    applyCategory = false;
+  } else if (requestedFolder === 'scheduled') {
+    folderName = 'Scheduled';
+    folderClause = `folder = 'Scheduled' AND ${NOT_TRASHED}`;
+    applyCategory = false;
+  } else if (requestedFolder === 'all' || requestedFolder === 'allmail' || requestedFolder === 'all_mail') {
+    folderName = 'All Mail';
+    folderClause = `${NOT_TRASHED} AND folder NOT IN ('Spam','Scheduled')`;
+    applyCategory = false;
+  } else if (requestedFolder === 'spam' || requestedFolder === 'junk') {
+    folderName = 'Spam';
+    folderClause = `folder = 'Spam' AND ${NOT_TRASHED}`;
+    applyCategory = false;
+  } else if (requestedFolder === 'bin' || requestedFolder === 'trash' || requestedFolder === 'deleted') {
+    folderName = 'Bin';
+    folderClause = `COALESCE(is_trashed, FALSE) = TRUE`;
+    applyCategory = false;
+  } else if (requestedFolder === 'label') {
+    const numericLabel = Number(labelId);
+    if (!Number.isInteger(numericLabel) || numericLabel <= 0) throw new Error('Label is required');
+    const labelRes = await db._pool.query(
+      'SELECT id, name FROM email_labels WHERE id = $1 AND account_email = $2',
+      [numericLabel, accountEmail],
+    );
+    if (!labelRes.rows[0]) throw new Error('Label not found');
+    baseParams.push(numericLabel);
+    labelName = labelRes.rows[0].name;
+    folderName = 'Label';
+    folderClause = `${NOT_TRASHED} AND folder NOT IN ('Spam','Scheduled') AND EXISTS (
+      SELECT 1 FROM email_message_labels ml
+       WHERE ml.message_id = email_messages.id AND ml.label_id = $${baseParams.length}
+    )`;
+    applyCategory = false;
   }
 
   // Categories only partition the Inbox. Older clients that omit `category`
   // keep seeing the whole Inbox (`all`); the Gmail-style UI sends an explicit
-  // primary/promotions/social/updates/forums/purchases tab.
+  // primary/promotions/social/updates/forums/purchases filter.
   const requestedCategory = String(category || '').trim().toLowerCase();
-  const categoryFilter = folderName === INBOX && isMailboxCategory(requestedCategory)
+  const categoryFilter = applyCategory && isMailboxCategory(requestedCategory)
     ? requestedCategory
     : null;
 
-  const baseParams = [accountEmail];
   const baseFilters = [];
   const term = String(search || '').trim();
   let searchFilter = '';
@@ -546,12 +602,23 @@ export async function listMailboxMessages({ email, folder = 'INBOX', search = ''
   const pageNum = Math.max(1, Math.floor(Number(page) || 1));
   const offset = (pageNum - 1) * limitNum;
   const listParams = [...params, limitNum, offset];
-  const categorySearchFilter = searchFilter ? `AND ${searchFilter}` : '';
+  // Category counts use their own parameter list because `baseParams` may
+  // already carry a label id for folder=label.
+  const categoryParams = [accountEmail];
+  let categorySearchFilter = '';
+  if (term) {
+    categoryParams.push(`%${term.replace(/[%_\\]/g, '\\$&')}%`);
+    categorySearchFilter = `AND (subject ILIKE $${categoryParams.length} OR from_email ILIKE $${categoryParams.length}
+                 OR to_email ILIKE $${categoryParams.length} OR to_name ILIKE $${categoryParams.length}
+                 OR from_name ILIKE $${categoryParams.length} OR snippet ILIKE $${categoryParams.length})`;
+  }
 
   const [{ rows }, { rows: counts }, { rows: filtered }, { rows: categoryRows }] = await Promise.all([
     db._pool.query(
       `SELECT id, account_email, folder, from_email, from_name, to_email, to_name, subject, snippet,
               has_attachments, attachments, size_bytes, received_at, is_read, is_starred,
+              COALESCE(is_important, FALSE) AS is_important, COALESCE(is_trashed, FALSE) AS is_trashed,
+              scheduled_at, scheduled_error,
               campaign_id, lead_id, COALESCE(NULLIF(category, ''), 'primary') AS category
          FROM email_messages
         WHERE ${where.join(' AND ')}
@@ -560,11 +627,17 @@ export async function listMailboxMessages({ email, folder = 'INBOX', search = ''
       listParams,
     ),
     db._pool.query(
-      `SELECT COUNT(*) FILTER (WHERE folder = 'INBOX' AND NOT ${BOUNCE_SQL})::int AS inbox_total,
-              COUNT(*) FILTER (WHERE folder = 'INBOX' AND NOT ${BOUNCE_SQL} AND is_read = FALSE)::int AS unread,
-              COUNT(*) FILTER (WHERE folder = 'INBOX' AND ${BOUNCE_SQL})::int AS failed_total,
-              COUNT(*) FILTER (WHERE folder = 'INBOX' AND ${BOUNCE_SQL} AND is_read = FALSE)::int AS failed_unread,
-              COUNT(*) FILTER (WHERE folder = 'Sent')::int AS sent_total
+      `SELECT COUNT(*) FILTER (WHERE folder = 'INBOX' AND NOT ${BOUNCE_SQL} AND ${NOT_TRASHED})::int AS inbox_total,
+              COUNT(*) FILTER (WHERE folder = 'INBOX' AND NOT ${BOUNCE_SQL} AND ${NOT_TRASHED} AND is_read = FALSE)::int AS unread,
+              COUNT(*) FILTER (WHERE folder = 'INBOX' AND ${BOUNCE_SQL} AND ${NOT_TRASHED})::int AS failed_total,
+              COUNT(*) FILTER (WHERE folder = 'INBOX' AND ${BOUNCE_SQL} AND ${NOT_TRASHED} AND is_read = FALSE)::int AS failed_unread,
+              COUNT(*) FILTER (WHERE folder = 'Sent' AND ${NOT_TRASHED})::int AS sent_total,
+              COUNT(*) FILTER (WHERE COALESCE(is_starred, FALSE) = TRUE AND ${NOT_TRASHED} AND folder IN ('INBOX','Sent') AND NOT (folder = 'INBOX' AND ${BOUNCE_SQL}))::int AS starred_total,
+              COUNT(*) FILTER (WHERE COALESCE(is_important, FALSE) = TRUE AND ${NOT_TRASHED} AND folder = 'INBOX' AND NOT ${BOUNCE_SQL})::int AS important_total,
+              COUNT(*) FILTER (WHERE folder = 'Scheduled' AND ${NOT_TRASHED})::int AS scheduled_total,
+              COUNT(*) FILTER (WHERE ${NOT_TRASHED} AND folder NOT IN ('Spam','Scheduled'))::int AS all_total,
+              COUNT(*) FILTER (WHERE folder = 'Spam' AND ${NOT_TRASHED})::int AS spam_total,
+              COUNT(*) FILTER (WHERE COALESCE(is_trashed, FALSE) = TRUE)::int AS bin_total
          FROM email_messages
         WHERE account_email = $1`,
       [accountEmail],
@@ -578,9 +651,9 @@ export async function listMailboxMessages({ email, folder = 'INBOX', search = ''
               COUNT(*)::int AS total,
               COUNT(*) FILTER (WHERE is_read = FALSE)::int AS unread
          FROM email_messages
-        WHERE account_email = $1 AND folder = 'INBOX' AND NOT ${BOUNCE_SQL} ${categorySearchFilter}
+        WHERE account_email = $1 AND folder = 'INBOX' AND NOT ${BOUNCE_SQL} AND ${NOT_TRASHED} ${categorySearchFilter}
         GROUP BY 1`,
-      baseParams,
+      categoryParams,
     ),
   ]);
 
@@ -596,6 +669,7 @@ export async function listMailboxMessages({ email, folder = 'INBOX', search = ''
   return {
     messages: rows,
     folder: folderName,
+    label_name: labelName,
     category: categoryFilter || 'all',
     category_counts: categoryCounts,
     category_unread: categoryUnread,
@@ -606,6 +680,12 @@ export async function listMailboxMessages({ email, folder = 'INBOX', search = ''
     sent_total: counts[0]?.sent_total || 0,
     failed_total: counts[0]?.failed_total || 0,
     failed_unread: counts[0]?.failed_unread || 0,
+    starred_total: counts[0]?.starred_total || 0,
+    important_total: counts[0]?.important_total || 0,
+    scheduled_total: counts[0]?.scheduled_total || 0,
+    all_total: counts[0]?.all_total || 0,
+    spam_total: counts[0]?.spam_total || 0,
+    bin_total: counts[0]?.bin_total || 0,
     unread: counts[0]?.unread || 0,
     last_synced_at: state?.last_synced_at || null,
     last_error: state?.last_error || null,
@@ -636,6 +716,20 @@ export async function getMailboxMessage(id) {
     } catch (error) {
       console.error('[mailbox] campaign body lookup failed:', error?.message || error);
     }
+  }
+
+  try {
+    const { rows: labels } = await db._pool.query(
+      `SELECT l.id, l.name, l.color
+         FROM email_message_labels ml
+         JOIN email_labels l ON l.id = ml.label_id
+        WHERE ml.message_id = $1
+        ORDER BY lower(l.name)`,
+      [numeric],
+    );
+    message.labels = labels;
+  } catch {
+    message.labels = [];
   }
 
   return message;
@@ -753,7 +847,10 @@ export async function bulkMailboxAction(ids, action) {
     .filter((id) => Number.isInteger(id) && id > 0);
   if (!list.length) throw new Error('Select at least one message');
 
-  const allowed = new Set(['read', 'unread', 'star', 'unstar', 'delete']);
+  const allowed = new Set([
+    'read', 'unread', 'star', 'unstar', 'delete', 'delete_forever',
+    'restore', 'spam', 'notspam', 'important', 'unimportant',
+  ]);
   if (!allowed.has(action)) throw new Error('Unknown action');
 
   if (action === 'read' || action === 'unread') {
@@ -775,6 +872,40 @@ export async function bulkMailboxAction(ids, action) {
     return { action, updated: rowCount };
   }
 
+  if (action === 'important' || action === 'unimportant') {
+    const { rowCount } = await db._pool.query(
+      'UPDATE email_messages SET is_important = $2 WHERE id = ANY($1::bigint[])',
+      [list, action === 'important'],
+    );
+    return { action, updated: rowCount };
+  }
+
+  if (action === 'delete_forever') {
+    const { rowCount } = await db._pool.query(
+      'DELETE FROM email_messages WHERE id = ANY($1::bigint[])',
+      [list],
+    );
+    return { action, deleted: rowCount };
+  }
+
+  if (action === 'restore') {
+    const { rowCount } = await db._pool.query(
+      'UPDATE email_messages SET is_trashed = FALSE, trashed_at = NULL WHERE id = ANY($1::bigint[])',
+      [list],
+    );
+    return { action, updated: rowCount };
+  }
+
+  if (action === 'notspam') {
+    const { rowCount } = await db._pool.query(
+      `UPDATE email_messages
+          SET folder = 'INBOX', is_trashed = FALSE, trashed_at = NULL
+        WHERE id = ANY($1::bigint[]) AND folder = 'Spam'`,
+      [list],
+    );
+    return { action, updated: rowCount };
+  }
+
   const { rows } = await db._pool.query(
     'SELECT id, account_email, folder, uid FROM email_messages WHERE id = ANY($1::bigint[])',
     [list],
@@ -782,27 +913,52 @@ export async function bulkMailboxAction(ids, action) {
 
   const grouped = new Map();
   for (const row of rows) {
-    if (row.folder === 'Sent' || !row.uid) continue;
+    if (row.folder === 'Sent' || row.folder === 'Scheduled' || !row.uid) continue;
     if (!grouped.has(row.account_email)) grouped.set(row.account_email, []);
     grouped.get(row.account_email).push(row);
   }
 
-  // Move real mailbox messages to Trash first. If that fails the row stays, so
-  // the list never claims a message is gone while it is still on the server.
-  for (const [accountEmail, items] of grouped) {
-    await withImapFor(accountEmail, async (client) => {
-      const trash = await findTrashFolder(client);
-      for (const item of items) {
-        await client.messageMove(String(item.uid), trash, { uid: true });
+  if (action === 'spam') {
+    for (const [accountEmail, items] of grouped) {
+      try {
+        await withImapFor(accountEmail, async (client) => {
+          const spamFolder = await findSpamFolder(client);
+          for (const item of items) {
+            await client.messageMove(String(item.uid), spamFolder, { uid: true });
+          }
+        });
+      } catch (error) {
+        console.error('[mailbox] could not move to Spam on IMAP:', error?.message || error);
       }
-    });
+    }
+    const { rowCount } = await db._pool.query(
+      `UPDATE email_messages
+          SET folder = 'Spam', is_trashed = FALSE, trashed_at = NULL
+        WHERE id = ANY($1::bigint[])`,
+      [list],
+    );
+    return { action, updated: rowCount };
   }
 
+  // Delete (Bin): move real mailbox messages to Trash first, then keep a local
+  // soft-deleted copy so the Bin folder can list/restore them.
+  for (const [accountEmail, items] of grouped) {
+    try {
+      await withImapFor(accountEmail, async (client) => {
+        const trash = await findTrashFolder(client);
+        for (const item of items) {
+          await client.messageMove(String(item.uid), trash, { uid: true });
+        }
+      });
+    } catch (error) {
+      console.error('[mailbox] could not move to Trash on IMAP:', error?.message || error);
+    }
+  }
   const { rowCount } = await db._pool.query(
-    'DELETE FROM email_messages WHERE id = ANY($1::bigint[])',
+    'UPDATE email_messages SET is_trashed = TRUE, trashed_at = NOW() WHERE id = ANY($1::bigint[])',
     [list],
   );
-  return { action, deleted: rowCount };
+  return { action, deleted: rowCount, updated: rowCount };
 }
 
 async function syncSeenFlags(rows, read) {
@@ -837,6 +993,17 @@ async function findTrashFolder(client) {
     if (named) return named.path;
   } catch { /* fall through */ }
   return 'Trash';
+}
+
+async function findSpamFolder(client) {
+  try {
+    const boxes = await client.list();
+    const special = boxes.find((box) => String(box.specialUse || '').toLowerCase() === '\\junk');
+    if (special) return special.path;
+    const named = boxes.find((box) => /spam|junk/i.test(box.path || ''));
+    if (named) return named.path;
+  } catch { /* fall through */ }
+  return 'Spam';
 }
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -1143,7 +1310,17 @@ export async function backfillMailboxCategories({ force = false } = {}) {
       WHERE folder = 'INBOX' AND NOT ${BOUNCE_SQL}
         ${force ? '' : "AND (category IS NULL OR category = '')"}`,
   );
-  if (!rows.length) return { scanned: 0, updated: 0 };
+  if (!rows.length) {
+    await db._pool.query(
+      `UPDATE email_messages
+          SET is_important = TRUE
+        WHERE folder = 'INBOX'
+          AND NOT ${BOUNCE_SQL}
+          AND COALESCE(NULLIF(category, ''), 'primary') = 'primary'
+          AND COALESCE(is_important, FALSE) = FALSE`,
+    );
+    return { scanned: 0, updated: 0 };
+  }
   const updates = Object.fromEntries(MAILBOX_CATEGORIES.map((key) => [key, []]));
   for (const row of rows) {
     const category = classifyMailboxMessage({
@@ -1169,7 +1346,303 @@ export async function backfillMailboxCategories({ force = false } = {}) {
       updated += rowCount || 0;
     }
   }
+  // Primary inbox mail (personal + campaign replies) is Gmail's "Important".
+  await db._pool.query(
+    `UPDATE email_messages
+        SET is_important = TRUE
+      WHERE folder = 'INBOX'
+        AND NOT ${BOUNCE_SQL}
+        AND COALESCE(NULLIF(category, ''), 'primary') = 'primary'
+        AND COALESCE(is_important, FALSE) = FALSE`,
+  );
   return { scanned: rows.length, updated };
+}
+
+/* ---------------- Mailbox labels ---------------- */
+
+function cleanLabelName(value) {
+  return String(value || '').trim().replace(/\s+/g, ' ').slice(0, 40);
+}
+
+export async function listMailboxLabels(email) {
+  const accountEmail = normalizeEmail(email);
+  if (!accountEmail) throw new Error('Mailbox email is required');
+  const { rows } = await db._pool.query(
+    `SELECT l.id, l.name, l.color, COUNT(m.id)::int AS total
+       FROM email_labels l
+       LEFT JOIN email_message_labels ml ON ml.label_id = l.id
+       LEFT JOIN email_messages m
+         ON m.id = ml.message_id
+        AND COALESCE(m.is_trashed, FALSE) = FALSE
+        AND m.folder NOT IN ('Spam', 'Scheduled')
+      WHERE l.account_email = $1
+      GROUP BY l.id
+      ORDER BY lower(l.name)`,
+    [accountEmail],
+  );
+  return rows;
+}
+
+export async function createMailboxLabel({ email, name, color = null } = {}) {
+  const accountEmail = normalizeEmail(email);
+  const cleanName = cleanLabelName(name);
+  if (!accountEmail) throw new Error('Mailbox email is required');
+  if (!cleanName) throw new Error('Label name is required');
+  try {
+    const { rows } = await db._pool.query(
+      `INSERT INTO email_labels (account_email, name, color)
+       VALUES ($1, $2, $3)
+       RETURNING id, name, color`,
+      [accountEmail, cleanName, color || null],
+    );
+    return { ...rows[0], total: 0 };
+  } catch (error) {
+    if (String(error?.message || '').includes('duplicate key')) throw new Error('A label with this name already exists');
+    throw error;
+  }
+}
+
+export async function updateMailboxLabel(id, { name, color } = {}) {
+  const numeric = Number(id);
+  if (!Number.isInteger(numeric) || numeric <= 0) throw new Error('Label not found');
+  const cleanName = cleanLabelName(name);
+  if (!cleanName) throw new Error('Label name is required');
+  try {
+    const { rows } = await db._pool.query(
+      `UPDATE email_labels SET name = $2, color = COALESCE($3, color)
+        WHERE id = $1
+        RETURNING id, name, color`,
+      [numeric, cleanName, color ?? null],
+    );
+    if (!rows[0]) throw new Error('Label not found');
+    return rows[0];
+  } catch (error) {
+    if (String(error?.message || '').includes('duplicate key')) throw new Error('A label with this name already exists');
+    throw error;
+  }
+}
+
+export async function deleteMailboxLabel(id) {
+  const numeric = Number(id);
+  if (!Number.isInteger(numeric) || numeric <= 0) throw new Error('Label not found');
+  const { rowCount } = await db._pool.query('DELETE FROM email_labels WHERE id = $1', [numeric]);
+  if (!rowCount) throw new Error('Label not found');
+  return { deleted: true };
+}
+
+export async function setMailboxMessageLabels(id, labelIds = []) {
+  const message = await getMailboxMessage(id);
+  if (!message) throw new Error('Message not found');
+  const numericIds = [...new Set(
+    (Array.isArray(labelIds) ? labelIds : []).map((value) => Number(value)).filter((n) => Number.isInteger(n) && n > 0),
+  )];
+  const validIds = [];
+  if (numericIds.length) {
+    const { rows } = await db._pool.query(
+      'SELECT id FROM email_labels WHERE account_email = $1 AND id = ANY($2::bigint[])',
+      [message.account_email, numericIds],
+    );
+    validIds.push(...rows.map((r) => Number(r.id)));
+  }
+  await db._pool.query('DELETE FROM email_message_labels WHERE message_id = $1', [message.id]);
+  for (const labelId of validIds) {
+    await db._pool.query(
+      'INSERT INTO email_message_labels (message_id, label_id) VALUES ($1, $2) ON CONFLICT DO NOTHING',
+      [message.id, labelId],
+    );
+  }
+  if (!validIds.length) return [];
+  const { rows } = await db._pool.query(
+    `SELECT l.id, l.name, l.color
+       FROM email_labels l
+      WHERE l.id = ANY($1::bigint[])
+      ORDER BY lower(l.name)`,
+    [validIds],
+  );
+  return rows;
+}
+
+/* ---------------- Manage subscriptions ---------------- */
+
+export async function listMailboxSubscriptions(email) {
+  const accountEmail = normalizeEmail(email);
+  if (!accountEmail) throw new Error('Mailbox email is required');
+  const [{ rows }, { rows: mutedRows }] = await Promise.all([
+    db._pool.query(
+      `SELECT lower(from_email) AS sender_email,
+              MAX(from_name) AS sender_name,
+              COUNT(*)::int AS total,
+              MAX(received_at) AS last_received_at,
+              MAX(COALESCE(NULLIF(category, ''), 'primary')) AS category
+         FROM email_messages
+        WHERE account_email = $1
+          AND folder = 'INBOX'
+          AND NOT ${BOUNCE_SQL}
+          AND COALESCE(is_trashed, FALSE) = FALSE
+          AND COALESCE(from_email, '') <> ''
+          AND COALESCE(NULLIF(category, ''), 'primary') <> 'primary'
+        GROUP BY lower(from_email)
+        ORDER BY total DESC, last_received_at DESC NULLS LAST
+        LIMIT 200`,
+      [accountEmail],
+    ),
+    db._pool.query(
+      'SELECT sender_email, created_at FROM email_mailbox_muted_senders WHERE account_email = $1 ORDER BY created_at DESC',
+      [accountEmail],
+    ),
+  ]);
+  return { senders: rows, muted: mutedRows };
+}
+
+export async function muteMailboxSender({ email, senderEmail } = {}) {
+  const accountEmail = normalizeEmail(email);
+  const sender = normalizeEmail(senderEmail);
+  if (!accountEmail) throw new Error('Mailbox email is required');
+  if (!sender) throw new Error('Sender email is required');
+  await db._pool.query(
+    `INSERT INTO email_mailbox_muted_senders (account_email, sender_email)
+     VALUES ($1, $2)
+     ON CONFLICT (account_email, sender_email) DO NOTHING`,
+    [accountEmail, sender],
+  );
+  const { rowCount } = await db._pool.query(
+    `UPDATE email_messages
+        SET folder = 'Spam', is_trashed = FALSE, trashed_at = NULL
+      WHERE account_email = $1
+        AND lower(from_email) = $2
+        AND folder = 'INBOX'
+        AND NOT ${BOUNCE_SQL}
+        AND COALESCE(is_trashed, FALSE) = FALSE`,
+    [accountEmail, sender],
+  );
+  return { sender_email: sender, moved: rowCount };
+}
+
+/** Gmail-style "Scheduled" send: store now, the mailbox scheduler sends when due. */
+export async function scheduleMailboxMessage({
+  accountEmail,
+  to,
+  cc,
+  bcc,
+  subject,
+  text,
+  html,
+  attachments = [],
+  scheduledAt,
+} = {}) {
+  const email = normalizeEmail(accountEmail);
+  if (!email) throw new Error('Mailbox email is required');
+  const sender = await getSenderByEmail(email);
+  if (!sender) throw new Error(`${email} is not added as a sender email`);
+  if (sender.is_active === false) throw new Error(`${email} is inactive`);
+  if (!sender.app_password) throw new Error(`Password is missing for ${email}`);
+
+  const toList = parseAddressList(to, 'recipient');
+  if (!toList.length) throw new Error('Add at least one recipient');
+  const ccList = parseAddressList(cc, 'Cc');
+  const bccList = parseAddressList(bcc, 'Bcc');
+  await validateRecipientAddresses([...toList, ...ccList, ...bccList], 'recipient');
+
+  const body = String(text || '').trim();
+  const bodyHtml = String(html || '').trim();
+  if (!body && !bodyHtml) throw new Error('Write a message before scheduling');
+  const finalSubject = String(subject || '').trim();
+  if (!finalSubject) throw new Error('Subject is required');
+
+  const when = scheduledAt ? new Date(scheduledAt) : null;
+  if (!when || Number.isNaN(when.getTime())) throw new Error('Pick a valid date and time');
+  if (when.getTime() <= Date.now() - 60000) throw new Error('Pick a future date and time');
+
+  const files = (Array.isArray(attachments) ? attachments : []).filter((file) => file?.content);
+  const domain = email.split('@')[1] || 'ucs-crm';
+  const messageId = `scheduled-${crypto.randomUUID ? crypto.randomUUID() : crypto.randomBytes(8).toString('hex')}@${domain}`;
+  const attachmentMeta = files.map((file, index) => ({
+    index,
+    filename: file.filename || `attachment-${index + 1}`,
+    contentType: file.contentType || 'application/octet-stream',
+    size: file.content?.length || 0,
+  }));
+  const { rows } = await db._pool.query(
+    `INSERT INTO email_messages
+       (account_email, folder, message_id, from_email, from_name, to_email, cc, bcc, subject,
+        snippet, body_text, body_html, has_attachments, attachments, received_at, is_read,
+        scheduled_at, category, is_important)
+     VALUES ($1, 'Scheduled', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::jsonb,
+             $14, TRUE, $14, 'primary', TRUE)
+     RETURNING id, scheduled_at`,
+    [
+      email,
+      messageId,
+      email,
+      sender.display_name || null,
+      toList.join(', '),
+      ccList.length ? ccList.join(', ') : null,
+      bccList.length ? bccList.join(', ') : null,
+      finalSubject,
+      snippetFrom(body, bodyHtml || textToReplyHtml(body)),
+      body || null,
+      bodyHtml || textToReplyHtml(body),
+      files.length > 0,
+      JSON.stringify(attachmentMeta),
+      when,
+    ],
+  );
+  const message = rows[0];
+  for (let i = 0; i < files.length; i += 1) {
+    await db._pool.query(
+      `INSERT INTO email_scheduled_files (message_id, filename, content_type, data, sort_order)
+       VALUES ($1, $2, $3, $4, $5)`,
+      [message.id, files[i].filename || `attachment-${i + 1}`, files[i].contentType || 'application/octet-stream', files[i].content, i],
+    );
+  }
+  return { scheduled: true, id: message.id, scheduled_at: message.scheduled_at };
+}
+
+export async function sendDueScheduledMessages() {
+  const { rows } = await db._pool.query(
+    `SELECT *
+       FROM email_messages
+      WHERE folder = 'Scheduled'
+        AND COALESCE(is_trashed, FALSE) = FALSE
+        AND scheduled_at IS NOT NULL
+        AND scheduled_at <= NOW()
+        AND scheduled_error IS NULL
+      ORDER BY scheduled_at ASC
+      LIMIT 20`,
+  );
+  let sent = 0;
+  let failed = 0;
+  for (const row of rows) {
+    try {
+      const { rows: fileRows } = await db._pool.query(
+        'SELECT filename, content_type, data FROM email_scheduled_files WHERE message_id = $1 ORDER BY sort_order, id',
+        [row.id],
+      );
+      await sendMailboxMessage({
+        accountEmail: row.account_email,
+        to: row.to_email,
+        cc: row.cc || '',
+        bcc: row.bcc || '',
+        subject: row.subject || '',
+        text: row.body_text || '',
+        html: row.body_html || '',
+        attachments: fileRows.map((f) => ({
+          filename: f.filename,
+          contentType: f.content_type || 'application/octet-stream',
+          content: Buffer.isBuffer(f.data) ? f.data : Buffer.from(f.data || ''),
+        })),
+      });
+      await db._pool.query('DELETE FROM email_messages WHERE id = $1', [row.id]);
+      sent += 1;
+    } catch (error) {
+      failed += 1;
+      await db._pool.query(
+        'UPDATE email_messages SET scheduled_error = $2 WHERE id = $1',
+        [row.id, String(error?.message || 'Scheduled send failed').slice(0, 500)],
+      ).catch(() => {});
+    }
+  }
+  return { sent, failed };
 }
 
 let schedulerTimer = null;
@@ -1198,6 +1671,9 @@ export function startMailboxScheduler(intervalMs = schedulerIntervalMs()) {
     if (schedulerRunning) return;
     schedulerRunning = true;
     try {
+      await sendDueScheduledMessages().catch((error) => {
+        console.error('[mailbox] scheduled send check failed:', error?.message || error);
+      });
       const results = await syncAllMailboxes();
       const failed = results.filter((r) => r.error);
       // Each mailbox stores its own error in mailbox_state, which is what the

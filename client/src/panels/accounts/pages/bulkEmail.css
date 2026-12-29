@@ -2741,3 +2741,61 @@
 .be-sheet-upload strong { font-weight: 600; }
 
 .be-sender-option-text span.is-limit { color: #b45309; font-weight: 600; }
+
+/* Mailbox labels / subscriptions modals */
+.mail-labels-overlay {
+  position: fixed; inset: 0; z-index: 1300; background: rgba(15, 23, 20, 0.45);
+  display: flex; align-items: center; justify-content: center; padding: 18px;
+}
+.mail-labels-modal {
+  width: min(520px, 96vw); max-height: 82vh; display: flex; flex-direction: column; gap: 12px;
+  background: #fff; border-radius: 16px; padding: 16px 18px; box-shadow: 0 24px 60px rgba(15, 23, 20, 0.3);
+}
+.mail-subs-modal { width: min(620px, 96vw); }
+.mail-labels-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.mail-labels-head h3 { margin: 0; font-size: 16px; line-height: 22px; font-weight: 700; color: #1f2937; }
+.mail-labels-head p { margin: 2px 0 0; font-size: 11.5px; line-height: 16px; color: #64705d; }
+.mail-labels-close {
+  width: 30px; height: 30px; flex-shrink: 0; border: 1px solid #dde2d8; border-radius: 9px;
+  background: #fff; color: #374151; font-size: 18px; line-height: 1; cursor: pointer;
+}
+.mail-labels-create { display: flex; flex-wrap: wrap; gap: 8px; }
+.mail-labels-create input, .mail-labels-row input {
+  flex: 1; min-width: 0; border: 1px solid #d5dbd2; border-radius: 8px; padding: 7px 9px;
+  font-size: 12.5px; color: #1f2937; outline: none;
+}
+.mail-labels-create input:focus, .mail-labels-row input:focus { border-color: #4c6b3c; box-shadow: 0 0 0 2px rgba(76, 107, 60, 0.14); }
+.mail-labels-create button, .mail-labels-row button, .mail-subs-head-actions button {
+  border: 1px solid #4c6b3c; border-radius: 8px; background: #4c6b3c; color: #fff;
+  padding: 7px 11px; font-size: 12px; font-weight: 600; cursor: pointer;
+}
+.mail-labels-row button { background: #fff; color: #3e4f32; border-color: #d5dbd2; padding: 6px 9px; }
+.mail-labels-row button.is-danger { color: #b91c1c; border-color: #fecaca; }
+.mail-labels-create button:disabled, .mail-labels-row button:disabled { opacity: 0.55; cursor: not-allowed; }
+.mail-labels-list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 7px; padding-right: 2px; }
+.mail-labels-row { display: flex; align-items: center; gap: 7px; }
+.mail-labels-count { font-size: 11px; font-weight: 700; color: #64705d; min-width: 26px; text-align: right; }
+.mail-labels-empty { padding: 18px 8px; text-align: center; font-size: 12px; color: #64705d; }
+.mail-subs-head-actions { display: inline-flex; align-items: center; gap: 6px; }
+.mail-subs-head-actions button { background: #fff; color: #3e4f32; border-color: #d5dbd2; }
+.mail-subs-row { justify-content: space-between; padding: 8px 0; border-bottom: 1px solid #eef1ec; }
+.mail-subs-row:last-child { border-bottom: none; }
+.mail-subs-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.mail-subs-main strong { font-size: 12.5px; color: #1f2937; overflow-wrap: anywhere; }
+.mail-subs-main span { font-size: 11px; line-height: 16px; color: #64705d; overflow-wrap: anywhere; }
+.mail-subs-muted { border-top: 1px solid #e5e7eb; padding-top: 9px; font-size: 11.5px; line-height: 17px; color: #64705d; display: flex; flex-direction: column; gap: 2px; }
+.mail-subs-muted strong { color: #1f2937; }
+.be-gmail-nav { overflow-y: auto; }
+.be-gmail-cat-tools { padding: 4px 12px 6px; display: flex; flex-direction: column; gap: 4px; }
+.be-gmail-cat-tools button {
+  border: 0; background: transparent; color: #3e4f32; font-family: inherit; font-size: 12px;
+  font-weight: 600; text-align: left; padding: 4px 6px; border-radius: 6px; cursor: pointer;
+}
+.be-gmail-cat-tools button:hover { background: #f1f3f4; }
+.be-gmail-detail-labels { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.be-gmail-detail-labels select { border: 1px solid #d5dbd2; border-radius: 999px; padding: 3px 8px; font-size: 11.5px; background: #fff; color: #374151; }
+.be-gmail-detail-labels .gmail-label {
+  display: inline-flex; align-items: center; padding: 2px 9px; border-radius: 999px;
+  background: #f1f3f4; color: #4b5563; font-size: 10.5px; font-weight: 600;
+}
+.be-gmail-read-tools .be-link-btn { margin-right: 4px; }

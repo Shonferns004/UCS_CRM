@@ -284,6 +284,56 @@ export async function ensureBulkEmailSchema() {
   // list query treats NULL as primary.
   await db._pool.query(`ALTER TABLE email_messages ADD COLUMN IF NOT EXISTS category TEXT;`);
   await db._pool.query(`CREATE INDEX IF NOT EXISTS idx_email_messages_category ON email_messages(account_email, folder, category, received_at DESC);`);
+  // Gmail-style sidebar filters: Important, Bin (soft trash) and Scheduled.
+  await db._pool.query(`ALTER TABLE email_messages ADD COLUMN IF NOT EXISTS is_important BOOLEAN NOT NULL DEFAULT FALSE;`);
+  await db._pool.query(`ALTER TABLE email_messages ADD COLUMN IF NOT EXISTS is_trashed BOOLEAN NOT NULL DEFAULT FALSE;`);
+  await db._pool.query(`ALTER TABLE email_messages ADD COLUMN IF NOT EXISTS trashed_at TIMESTAMPTZ;`);
+  await db._pool.query(`ALTER TABLE email_messages ADD COLUMN IF NOT EXISTS scheduled_at TIMESTAMPTZ;`);
+  await db._pool.query(`ALTER TABLE email_messages ADD COLUMN IF NOT EXISTS scheduled_error TEXT;`);
+  await db._pool.query(`CREATE INDEX IF NOT EXISTS idx_email_messages_trash ON email_messages(account_email, is_trashed, received_at DESC);`);
+  await db._pool.query(`CREATE INDEX IF NOT EXISTS idx_email_messages_starred ON email_messages(account_email, is_starred, received_at DESC);`);
+
+  // Per-mailbox labels (Gmail Labels / Manage labels / Create new label).
+  await db._pool.query(`
+    CREATE TABLE IF NOT EXISTS email_labels (
+      id BIGSERIAL PRIMARY KEY,
+      account_email TEXT NOT NULL,
+      name TEXT NOT NULL,
+      color TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+  `);
+  await db._pool.query(`CREATE UNIQUE INDEX IF NOT EXISTS idx_email_labels_name ON email_labels(account_email, lower(name));`);
+  await db._pool.query(`
+    CREATE TABLE IF NOT EXISTS email_message_labels (
+      message_id BIGINT NOT NULL REFERENCES email_messages(id) ON DELETE CASCADE,
+      label_id BIGINT NOT NULL REFERENCES email_labels(id) ON DELETE CASCADE,
+      PRIMARY KEY (message_id, label_id)
+    );
+  `);
+  await db._pool.query(`CREATE INDEX IF NOT EXISTS idx_email_message_labels_label ON email_message_labels(label_id);`);
+
+  // Manage subscriptions: muted senders are auto-filed into Spam on future syncs.
+  await db._pool.query(`
+    CREATE TABLE IF NOT EXISTS email_mailbox_muted_senders (
+      account_email TEXT NOT NULL,
+      sender_email TEXT NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      PRIMARY KEY (account_email, sender_email)
+    );
+  `);
+
+  // Attachments for Scheduled send (binary lives here until the mail is sent).
+  await db._pool.query(`
+    CREATE TABLE IF NOT EXISTS email_scheduled_files (
+      id BIGSERIAL PRIMARY KEY,
+      message_id BIGINT NOT NULL REFERENCES email_messages(id) ON DELETE CASCADE,
+      filename TEXT NOT NULL,
+      content_type TEXT,
+      data BYTEA NOT NULL,
+      sort_order INT NOT NULL DEFAULT 0
+    );
+  `);
 
   // Incremental sync bookmark: the highest UID already stored for a mailbox, so
   // a poll only asks IMAP for what is new instead of re-reading the inbox.
