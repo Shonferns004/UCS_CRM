@@ -1,7 +1,7 @@
 import jwt from 'jsonwebtoken';
 import dotenv from 'dotenv';
 import db from '../config/db.js';
-import { canManageAccounts } from '../utils/socialAccess.js';
+import { canManageAccounts, resolveSocialAccess, assignedWhatsAppIdsFor } from '../utils/socialAccess.js';
 
 dotenv.config();
 
@@ -144,6 +144,34 @@ export const requireWhatsAppAdmin = async (req, res, next) => {
 // Staff-side roles that keep access to the WhatsApp admin routes exactly as
 // before this guard existed.
 const WA_STAFF_ROLES = new Set(['super_admin', 'accounts', 'master', 'social', 'digital']);
+
+// Template management is available to every Social/Digital team member, not
+// only the Digital Head: restricted members may manage templates for the
+// WhatsApp accounts assigned to them. Staff roles keep full access, and the
+// existing agent WhatsApp-admin path is preserved as a fallback.
+export const requireWhatsAppTemplateAccess = async (req, res, next) => {
+  const role = normalizeRole(req.user?.role);
+  const isTeam = role === 'social' || role === 'digital';
+  const isStaff = role === 'super_admin' || role === 'accounts' || role === 'admin' || role === 'master';
+
+  if (isTeam) {
+    try {
+      const access = await resolveSocialAccess(req.user);
+      if (!access.restricted) return next();
+      const accountId = req.params?.accountId || req.body?.accountId;
+      if (!accountId) return res.status(400).json({ message: 'WhatsApp account is required' });
+      const assigned = new Set((await assignedWhatsAppIdsFor(req.user)) || []);
+      if (!assigned.has(String(accountId))) {
+        return res.status(403).json({ message: 'This WhatsApp account is not assigned to you.' });
+      }
+      return next();
+    } catch {
+      return res.status(503).json({ message: 'Could not verify template access.' });
+    }
+  }
+  if (isStaff) return next();
+  return requireWhatsAppAdmin(req, res, next);
+};
 
 export const authenticateAdmin = authenticateRole('master', 'super_admin');
 export const authenticateWorker = authenticateRole('worker', 'fro');

@@ -26,6 +26,7 @@ const EMAIL_MAIN_TABS = [
 ]
 const WA_MAIN_TABS = [
   { id: 'whatsapp-bulk', label: 'Bulk WhatsApp', icon: 'forum' },
+  { id: 'whatsapp-templates', label: 'Templates', icon: 'template' },
   { id: 'whatsapp', label: 'Chat', icon: 'chat' },
 ]
 const SOURCES = [
@@ -56,6 +57,12 @@ const fmtDateTime = (value) => {
   const d = new Date(value)
   if (Number.isNaN(d.getTime())) return '—'
   return d.toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+}
+const fmtFileSize = (bytes) => {
+  const n = Number(bytes) || 0
+  if (n < 1024) return `${n} B`
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(n < 10240 ? 1 : 0)} KB`
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`
 }
 const fmtTemplateDate = (value) => {
   if (!value) return '—'
@@ -567,6 +574,10 @@ function BulkEmailComposer({ prefill }) {
       else next.add(email)
       return next
     })
+  }
+
+  const detachAttachment = (index) => {
+    setAttachments((prev) => prev.filter((_, i) => i !== index))
   }
 
   const sendEmail = async () => {
@@ -1126,6 +1137,23 @@ function BulkEmailComposer({ prefill }) {
               <textarea className="bulk-input bulk-textarea bulk-email-body" rows={5} value={body} onChange={(e) => setBody(e.target.value)} placeholder="Write your message..." />
             </div>
           </>
+        )}
+        {attachments.length > 0 && (
+          <div className="bulk-email-attach-list" aria-label="Attached files">
+            {attachments.map((file, index) => (
+              <span className="bulk-email-attach-chip" key={`${file.name}-${index}`}>
+                <span className="bulk-email-attach-name" title={file.name}>{file.name}</span>
+                <span className="bulk-email-attach-size">{fmtFileSize(file.size)}</span>
+                <button
+                  type="button"
+                  className="bulk-email-attach-remove"
+                  onClick={() => detachAttachment(index)}
+                  aria-label={`Detach ${file.name}`}
+                  title="Detach file"
+                >×</button>
+              </span>
+            ))}
+          </div>
         )}
         <div className="bulk-email-actions">
           <input ref={fileRef} type="file" multiple hidden onChange={(e) => { const list = Array.from(e.target.files || []); if (list.length) setAttachments((prev) => [...prev, ...list]); e.target.value = '' }} />
@@ -2415,7 +2443,12 @@ export default function SocialBulk({ channel = 'email' }) {
         </>
       )}
 
-      {isWhatsApp && tab === 'whatsapp' && <SocialWhatsAppBulk />}
+      {isWhatsApp && (tab === 'whatsapp' || tab === 'whatsapp-templates') && (
+        <SocialWhatsAppBulk
+          view={tab === 'whatsapp-templates' ? 'templates' : 'chat'}
+          onViewChange={(next) => setTab(next === 'templates' ? 'whatsapp-templates' : 'whatsapp')}
+        />
+      )}
     </div>
   )
 }

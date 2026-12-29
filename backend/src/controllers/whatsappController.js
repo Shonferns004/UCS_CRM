@@ -1020,6 +1020,7 @@ export async function getConversationByPhone(req, res) {
         const templateHeader = messageHeaderFormat
           ? {
             format: messageHeaderFormat,
+            text: tpl.header?.text || undefined,
             example: messageHeaderUrl ? { header_handle: [messageHeaderUrl] } : undefined,
           }
           : (tpl.header || null);

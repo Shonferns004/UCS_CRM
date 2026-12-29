@@ -23,6 +23,48 @@ function normalizeEmail(value) {
   return String(value || '').trim().toLowerCase();
 }
 
+function isPrivateOrLocalHostname(hostname) {
+  const host = String(hostname || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (!host) return true;
+  if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) return true;
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) {
+    const [a, b] = host.split('.').map(Number);
+    if (a === 10 || a === 127 || a === 0 || (a === 169 && b === 254)
+      || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)
+      || (a === 100 && b >= 64 && b <= 127)) return true;
+  }
+  if (host.includes(':')) {
+    if (host === '::1' || host === '::' || host.startsWith('fc') || host.startsWith('fd') || host.startsWith('fe80')) return true;
+  }
+  return false;
+}
+
+// Links placed inside outgoing email (open pixel, unsubscribe) must be reachable
+// from the public internet. A localhost / LAN / .local origin is a strong spam
+// signal and the unsubscribe link is useless to the recipient, so those are
+// rejected and callers fall back to mailto or omit the link.
+export function normalizePublicBaseUrl(value) {
+  const raw = String(value || '').trim();
+  if (!raw) return '';
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return '';
+    if (isPrivateOrLocalHostname(url.hostname)) return '';
+    const pathname = url.pathname.replace(/\/+$/, '');
+    return `${url.origin}${pathname}`;
+  } catch {
+    return '';
+  }
+}
+
+// Fallback unsubscribe link when no public API origin is configured: the
+// recipient replies/unsubscribes by email instead of clicking localhost.
+export function buildMailtoUnsubscribeUrl(senderEmail) {
+  const email = normalizeEmail(senderEmail);
+  if (!EMAIL_RE.test(email)) return '';
+  return `mailto:${email}?subject=${encodeURIComponent('Unsubscribe')}`;
+}
+
 export function buildUnsubscribeToken(email) {
   const normalized = normalizeEmail(email);
   if (!EMAIL_RE.test(normalized)) throw new Error('A valid email is required for an unsubscribe token');

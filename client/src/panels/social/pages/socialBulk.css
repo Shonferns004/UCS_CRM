@@ -657,6 +657,21 @@
   line-height: 21px;
 }
 .social-bulk .bulk-email-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; padding-top: 4px; margin-top: auto; }
+.social-bulk .bulk-email-attach-list { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding-top: 8px; }
+.social-bulk .bulk-email-attach-chip {
+  display: inline-flex; align-items: center; gap: 6px; max-width: 100%;
+  padding: 4px 6px 4px 10px; border-radius: 999px;
+  background: var(--bk-container); border: 1px solid var(--bk-line);
+  font-size: 11.5px; line-height: 16px; color: var(--bk-ink);
+}
+.social-bulk .bulk-email-attach-name { max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.social-bulk .bulk-email-attach-size { font-family: var(--bk-mono); font-size: 10px; color: var(--bk-ink-soft); white-space: nowrap; }
+.social-bulk .bulk-email-attach-remove {
+  display: grid; place-items: center; width: 18px; height: 18px;
+  border: 0; border-radius: 50%; padding: 0; background: transparent;
+  color: var(--bk-ink-soft); font-size: 15px; line-height: 1; cursor: pointer;
+}
+.social-bulk .bulk-email-attach-remove:hover { background: rgba(190, 40, 40, 0.12); color: var(--bk-error); }
 
 /* ======================= Bulk Email subtabs (History/Templates/Builder/Mailbox) ======================= */
 .social-bulk .bulk-email-history-card,

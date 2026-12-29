@@ -32,6 +32,7 @@ import {
   validateDesign,
 } from '../services/emailTemplateRenderer.js';
 import {
+  normalizePublicBaseUrl,
   recordUnsubscribe,
   verifyUnsubscribeToken,
 } from '../services/bulkEmailUnsubscribe.js';
@@ -110,9 +111,15 @@ function parseDesign(value) {
 }
 
 function publicBaseUrl(req) {
-  const configured = String(process.env.PUBLIC_API_URL || process.env.EMAIL_ASSET_BASE_URL || '').trim().replace(/\/+$/, '');
+  // Never put localhost / LAN origins into outgoing email: spam filters flag
+  // them and the tracking/unsubscribe links are useless to recipients. An
+  // empty return tells the campaign service to omit the open pixel and fall
+  // back to a mailto unsubscribe link.
+  const configured = normalizePublicBaseUrl(process.env.PUBLIC_API_URL || process.env.EMAIL_ASSET_BASE_URL);
   if (configured) return configured;
-  return `${req.protocol}://${req.get('host')}`;
+  const host = String(req.get('host') || '').trim();
+  if (!host) return '';
+  return normalizePublicBaseUrl(`${req.protocol}://${host}`);
 }
 
 export async function listRecipients(req, res) {

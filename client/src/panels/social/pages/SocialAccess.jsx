@@ -32,6 +32,17 @@ const WA_PROJECT_OPTIONS = [
   { value: 'mann3', label: 'mann-03' },
 ]
 
+const CUSTOM_PROJECTS_KEY = 'wa_custom_projects'
+function loadCustomProjects() {
+  try {
+    const raw = localStorage.getItem(CUSTOM_PROJECTS_KEY)
+    const parsed = raw ? JSON.parse(raw) : []
+    return Array.isArray(parsed) ? parsed.filter((p) => p && p.value) : []
+  } catch {
+    return []
+  }
+}
+
 const EMPTY_WA = {
   name: '', project: 'bsct', phone_number_id: '', access_token: '', waba_id: '',
   template_name: '', template_language: 'en', is_active: true, is_default: false,
@@ -135,6 +146,10 @@ export default function SocialAccess() {
   const [waEditing, setWaEditing] = useState(null)
   const [waForm, setWaForm] = useState(EMPTY_WA)
   const [waSaving, setWaSaving] = useState(false)
+  const [customProjects, setCustomProjects] = useState(loadCustomProjects)
+  const [addingProject, setAddingProject] = useState(false)
+  const [newProjectLabel, setNewProjectLabel] = useState('')
+  const [newProjectCode, setNewProjectCode] = useState('')
 
   const [senderFormOpen, setSenderFormOpen] = useState(false)
   const [senderEditing, setSenderEditing] = useState(null)
@@ -201,9 +216,31 @@ export default function SocialAccess() {
   }
 
   /* ---------------- WhatsApp account form ---------------- */
+  const waProjectOptions = useMemo(() => {
+    const options = [...WA_PROJECT_OPTIONS, ...customProjects]
+    const current = String(waForm.project || '').trim()
+    if (current && !options.some((o) => String(o.value).toLowerCase() === current.toLowerCase())) {
+      options.push({ value: current, label: current })
+    }
+    return options
+  }, [customProjects, waForm.project])
+  const occupiedWaProjects = useMemo(() => new Set(
+    (accounts.whatsapp || []).map((a) => String(a.project || '').trim().toLowerCase()).filter(Boolean),
+  ), [accounts.whatsapp])
+  const isProjectTaken = (code) => {
+    const key = String(code || '').trim().toLowerCase()
+    if (!occupiedWaProjects.has(key)) return false
+    return !waEditing || String(waEditing.project || '').trim().toLowerCase() !== key
+  }
+
   const openNewWa = () => {
-    setWaForm(EMPTY_WA)
+    const free = [...WA_PROJECT_OPTIONS, ...customProjects]
+      .find((o) => !occupiedWaProjects.has(String(o.value).trim().toLowerCase()))
+    setWaForm({ ...EMPTY_WA, project: free ? free.value : '' })
     setWaEditing(null)
+    setAddingProject(!free)
+    setNewProjectLabel('')
+    setNewProjectCode('')
     setWaFormOpen(true)
   }
   const openEditWa = (acc) => {
@@ -219,7 +256,28 @@ export default function SocialAccess() {
       is_default: acc.is_default === true,
     })
     setWaEditing(acc)
+    setAddingProject(false)
+    setNewProjectLabel('')
+    setNewProjectCode('')
     setWaFormOpen(true)
+  }
+  const handleAddProject = () => {
+    const code = newProjectCode.trim().toLowerCase().replace(/\s+/g, '-')
+    const label = newProjectLabel.trim() || code
+    if (!code) return toast('error', 'Project code is required.')
+    if (waProjectOptions.some((o) => String(o.value).toLowerCase() === code)) {
+      return toast('error', `Project "${code}" already exists in the list.`)
+    }
+    if (occupiedWaProjects.has(code)) {
+      return toast('error', `Project "${code}" already has a WhatsApp account. Use a different code.`)
+    }
+    const next = [...customProjects, { value: code, label }]
+    setCustomProjects(next)
+    try { localStorage.setItem(CUSTOM_PROJECTS_KEY, JSON.stringify(next)) } catch { /* ignore */ }
+    setWaForm((f) => ({ ...f, project: code }))
+    setAddingProject(false)
+    setNewProjectLabel('')
+    setNewProjectCode('')
   }
   const saveWa = async () => {
     const project = String(waForm.project || '').trim().toLowerCase()
@@ -228,6 +286,22 @@ export default function SocialAccess() {
     if (!waForm.phone_number_id.trim()) return toast('error', 'Phone Number ID is required.')
     if (!waForm.waba_id.trim()) return toast('error', 'WABA ID is required.')
     if (!waEditing && !waForm.access_token.trim()) return toast('error', 'Access Token is required.')
+
+    const duplicateProject = (accounts.whatsapp || []).find((acc) => (
+      String(acc.project || '').trim().toLowerCase() === project
+      && (!waEditing || String(acc.id) !== String(waEditing.id))
+    ))
+    if (duplicateProject) {
+      return toast('error', `Project "${project}" already has an account ("${duplicateProject.name || 'unnamed'}"). Use a new project code or edit that account instead.`)
+    }
+    const duplicatePhone = (accounts.whatsapp || []).find((acc) => (
+      String(acc.phone_number_id || '').trim() === waForm.phone_number_id.trim()
+      && (!waEditing || String(acc.id) !== String(waEditing.id))
+    ))
+    if (duplicatePhone) {
+      return toast('error', `This Phone Number ID is already added in "${duplicatePhone.name || 'another account'}" (project ${duplicatePhone.project}). Edit that account to change its token instead of adding it again.`)
+    }
+
     const payload = {
       name: waForm.name.trim(),
       project,
@@ -246,6 +320,7 @@ export default function SocialAccess() {
       toast('success', waEditing ? 'WhatsApp account updated.' : 'WhatsApp account added.')
       setWaFormOpen(false)
       setWaEditing(null)
+      setAddingProject(false)
       await loadAll()
     } catch (e) {
       toast('error', e?.message || 'Could not save the WhatsApp account.')
@@ -379,9 +454,38 @@ export default function SocialAccess() {
                   <input value={waForm.name} onChange={(e) => setWaForm((f) => ({ ...f, name: e.target.value }))} placeholder="e.g. Being Sevak" />
                 </label>
                 <label className="sacc-field"><span>Project code *</span>
-                  <select value={waForm.project} onChange={(e) => setWaForm((f) => ({ ...f, project: e.target.value }))}>
-                    {WA_PROJECT_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label} ({o.value})</option>)}
+                  <select
+                    value={addingProject ? '__add__' : waForm.project}
+                    onChange={(e) => {
+                      if (e.target.value === '__add__') {
+                        setAddingProject(true)
+                        setNewProjectLabel('')
+                        setNewProjectCode('')
+                        setWaForm((f) => ({ ...f, project: '' }))
+                        return
+                      }
+                      setWaForm((f) => ({ ...f, project: e.target.value }))
+                    }}
+                  >
+                    {!waForm.project && !addingProject && <option value="" disabled>Select project code</option>}
+                    {waProjectOptions.map((o) => {
+                      const taken = isProjectTaken(o.value)
+                      return (
+                        <option key={o.value} value={o.value} disabled={taken}>
+                          {o.label} ({o.value}){taken ? ' · already added' : ''}
+                        </option>
+                      )
+                    })}
+                    <option value="__add__">+ Add new project…</option>
                   </select>
+                  {addingProject && (
+                    <span className="sacc-project-add">
+                      <input value={newProjectLabel} onChange={(e) => setNewProjectLabel(e.target.value)} placeholder="Project name (e.g. Acticos Infotech)" />
+                      <input value={newProjectCode} onChange={(e) => setNewProjectCode(e.target.value)} placeholder="Project code (e.g. acticos)" />
+                      <button type="button" className="sacc-btn is-tiny is-soft" onClick={handleAddProject}>Add</button>
+                      <button type="button" className="sacc-btn is-tiny is-soft" onClick={() => { setAddingProject(false); setNewProjectLabel(''); setNewProjectCode('') }}>Cancel</button>
+                    </span>
+                  )}
                 </label>
                 <label className="sacc-field"><span>Phone Number ID *</span>
                   <input value={waForm.phone_number_id} onChange={(e) => setWaForm((f) => ({ ...f, phone_number_id: e.target.value }))} />
@@ -426,6 +530,7 @@ export default function SocialAccess() {
                     <div className="sacc-meta">
                       <span>Project: {acc.project || '?'}</span>
                       <span>Phone ID: {acc.phone_number_id || '?'}</span>
+                      <span>WABA: {acc.waba_id || '?'}</span>
                     </div>
                   </div>
                   <div className="sacc-row-assign">
@@ -434,6 +539,26 @@ export default function SocialAccess() {
                       selected={draftFor('whatsapp', acc.id)}
                       onChange={(ids) => saveMembers('whatsapp', acc.id, ids)}
                     />
+                    <div className="sacc-row-actions">
+                      <button
+                        type="button"
+                        className="sacc-btn is-soft is-tiny"
+                        onClick={() => openEditWa(acc)}
+                        title="Edit WhatsApp account"
+                        aria-label={`Edit ${acc.name || 'WhatsApp account'}`}
+                      >
+                        <Pencil size={13} /> Edit
+                      </button>
+                      <button
+                        type="button"
+                        className="sacc-icon-btn is-danger"
+                        onClick={() => removeWa(acc)}
+                        title="Delete WhatsApp account"
+                        aria-label={`Delete ${acc.name || 'WhatsApp account'}`}
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
                   </div>
                 </article>
               )
@@ -508,6 +633,26 @@ export default function SocialAccess() {
                       selected={draftFor('email', sender.id)}
                       onChange={(ids) => saveMembers('email', sender.id, ids)}
                     />
+                    <div className="sacc-row-actions">
+                      <button
+                        type="button"
+                        className="sacc-btn is-soft is-tiny"
+                        onClick={() => openEditSender(sender)}
+                        title="Edit email sender"
+                        aria-label={`Edit ${sender.email || 'email sender'}`}
+                      >
+                        <Pencil size={13} /> Edit
+                      </button>
+                      <button
+                        type="button"
+                        className="sacc-icon-btn is-danger"
+                        onClick={() => removeSender(sender)}
+                        title="Delete email sender"
+                        aria-label={`Delete ${sender.email || 'email sender'}`}
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
                   </div>
                 </article>
               )

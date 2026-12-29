@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import multer from 'multer';
-import { authenticate, authenticateRole, requireWhatsAppAdmin } from '../middleware/authMiddleware.js';
+import { authenticate, authenticateRole, requireWhatsAppAdmin, requireWhatsAppTemplateAccess } from '../middleware/authMiddleware.js';
 import {
   list, getById, create, update, remove, createTemplate, listAccountTemplates, deleteAccountTemplate, uploadTemplateMedia,
 } from '../controllers/whatsappAccountController.js';
@@ -42,6 +42,13 @@ router.get(
   list,
 );
 
+// Template management is open to every Social/Digital team member for the
+// accounts they can access (restricted members: assigned accounts only).
+router.post('/:accountId/templates', requireWhatsAppTemplateAccess, createTemplate);
+router.post('/:accountId/templates/upload-media', requireWhatsAppTemplateAccess, upload.single('file'), uploadTemplateMedia);
+router.get('/:accountId/templates', requireWhatsAppTemplateAccess, listAccountTemplates);
+router.delete('/:accountId/templates/:name', requireWhatsAppTemplateAccess, deleteAccountTemplate);
+
 // Everything below manages accounts/tokens: Digital Head + staff only.
 router.use(requireWhatsAppAdmin);
 
@@ -57,10 +64,5 @@ router.delete('/:accountId', remove);
 router.get('/:accountId/agents', listAgents);
 router.post('/:accountId/agents', assignAgent);
 router.delete('/:accountId/agents/:froId', removeAgent);
-
-router.post('/:accountId/templates', createTemplate);
-router.post('/:accountId/templates/upload-media', upload.single('file'), uploadTemplateMedia);
-router.get('/:accountId/templates', listAccountTemplates);
-router.delete('/:accountId/templates/:name', deleteAccountTemplate);
 
 export default router;
