@@ -31,6 +31,7 @@ const SocialBulk = lazy(() => import('./pages/SocialBulk'))
 const MetaAdsPage = lazy(() => import('./pages/SocialMetaAds'))
 const SocialGoogleAds = lazy(() => import('./pages/SocialGoogleAds'))
 const SocialAiScrapper = lazy(() => import('./pages/SocialAiScrapper'))
+const SocialMasterDatabase = lazy(() => import('./pages/SocialMasterDatabase'))
 const CsrFinder = lazy(() => import('../accounts/pages/CsrFinder'))
 const SocialSettings = lazy(() => import('./pages/SocialSettings'))
 const SocialAccess = lazy(() => import('./pages/SocialAccess'))
@@ -41,6 +42,7 @@ const SocialEmployeeReport = lazy(() => import('./pages/SocialEmployeeReport'))
 // planner (borrowed from the Event Manager workspace) and community.
 
 const NAV = [
+  { id: 'master-database', path: '/social/master-database', label: 'Master Database', icon: 'database' },
   { id: 'ai-scrapper', path: '/social/ai-scrapper', label: 'AI Scrapper', icon: 'sparkle' },
   { id: 'csr-finder', path: '/social/csr-finder', label: 'CSR Finder', icon: 'csr' },
   { id: 'calendar', path: '/social/calendar', label: 'Calendar', icon: 'calendar' },
@@ -81,6 +83,7 @@ const ICONS = {
   map: <svg className="ss-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M12 21s-6-5.2-6-10a6 6 0 1 1 12 0c0 4.8-6 10-6 10z"/><circle cx="12" cy="11" r="2.2"/></svg>,
   scrapper: <svg className="ss-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="1" fill="currentColor" stroke="none"/><line x1="12" y1="2" x2="12" y2="5.5"/><line x1="12" y1="18.5" x2="12" y2="22"/><line x1="2" y1="12" x2="5.5" y2="12"/><line x1="18.5" y1="12" x2="22" y2="12"/></svg>,
   csr: <svg className="ss-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M6 3h12"/><path d="M6 21h12"/><path d="M17 3a9 9 0 0 1-9 9"/><path d="M7 3a9 9 0 0 0 9 9"/><path d="M12 12v9"/><path d="m9 16 3 3 3-3"/></svg>,
+  database: <svg className="ss-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 11v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg>,
   help: <svg className="ss-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>,
   access: <svg className="ss-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>,
   employees: <svg className="ss-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>,
@@ -434,6 +437,11 @@ export default function SocialPanel() {
               </Suspense>
             } />
 
+            <Route path="master-database" element={
+              <Suspense fallback={<div style={{ padding: 8, color: 'var(--ink-soft)', fontSize: 13 }}>Loading master database…</div>}>
+                <SocialMasterDatabase />
+              </Suspense>
+            } />
             <Route path="ai-scrapper" element={
               <Suspense fallback={<div style={{ padding: 8, color: 'var(--ink-soft)', fontSize: 13 }}>Loading AI scrapper…</div>}>
                 <SocialAiScrapper />
