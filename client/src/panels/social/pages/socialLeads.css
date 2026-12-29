@@ -285,6 +285,34 @@
 .social-leads .sl-chart-legend i.is-sq { width: 10px; height: 10px; border-radius: 2px; }
 .social-leads .sl-chart-legend i.is-line { width: 14px; height: 2px; border-radius: 2px; }
 
+/* Mail replies (replaces the old leads ingestion chart) */
+.social-leads .sl-reply-card { min-height: 320px; }
+.social-leads .sl-reply-list { display: flex; flex-direction: column; gap: 8px; max-height: 330px; overflow-y: auto; padding-right: 2px; }
+.social-leads .sl-reply-row {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
+  padding: 10px 12px; border: 1px solid var(--sl-line); border-radius: 10px; background: var(--sl-container-low);
+}
+.social-leads .sl-reply-main { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 5px; }
+.social-leads .sl-reply-title { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.social-leads .sl-reply-title strong { font-size: 12.5px; line-height: 18px; font-weight: 600; color: var(--sl-ink); overflow-wrap: anywhere; }
+.social-leads .sl-reply-count {
+  flex-shrink: 0; display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px;
+  background: #e8f0fe; color: #1a73e8; font-family: var(--sl-mono-font); font-size: 10.5px; line-height: 16px; font-weight: 600;
+}
+.social-leads .sl-reply-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; font-size: 11.5px; line-height: 17px; color: var(--sl-soft); }
+.social-leads .sl-reply-meta b { font-weight: 600; color: var(--sl-ink); }
+.social-leads .sl-reply-meta span { overflow-wrap: anywhere; }
+.social-leads .sl-reply-people { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+.social-leads .sl-reply-people-label { font-size: 11px; line-height: 16px; color: var(--sl-soft); }
+.social-leads .sl-reply-person {
+  display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 999px;
+  background: var(--sl-container); border: 1px solid var(--sl-line); font-size: 10.5px; line-height: 16px; color: var(--sl-ink);
+}
+.social-leads .sl-reply-person b { font-weight: 600; }
+.social-leads .sl-reply-person em { font-style: normal; color: var(--sl-soft); }
+.social-leads .sl-reply-person i { font-style: normal; font-family: var(--sl-mono-font); font-size: 10px; color: var(--sl-soft); }
+.social-leads .sl-reply-when { flex-shrink: 0; font-family: var(--sl-mono-font); font-size: 10px; line-height: 16px; color: var(--sl-soft); white-space: nowrap; }
+
 .social-leads .sl-channel-list { display: flex; flex-direction: column; gap: 10px; }
 .social-leads .sl-channel-item {
   display: flex; flex-direction: column; gap: 6px; padding: 10px 12px;
