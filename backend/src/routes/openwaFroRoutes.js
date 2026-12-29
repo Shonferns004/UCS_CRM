@@ -14,14 +14,14 @@ import {
   visibleChatKeysForList,
 } from '../services/whatsappChatScope.js';
 
-// A session- and chat-scoped gateway proxy for station users. It only forwards the
-// chat side of a number they hold — never another session's list, never session
+// A session-scoped gateway proxy for station users. It only forwards the chat
+// side of a number they hold — never another session's list, never session
 // lifecycle, plugins, logs or API keys.
 //
-// One number can serve several stations. The old proxy checked only "does this
-// user hold the session"; this one also checks "does this CHAT belong to one of
-// their stations". A chat with no station (a lead) is invisible to every user
-// and appears only on the admin Leads page.
+// Chat visibility is no longer split by station: any user who can open a session
+// sees every chat, group and contact on that number (including chats with no
+// station). Station ownership is still tracked for routing/Leads, it just no
+// longer hides chats.
 const router = Router();
 
 const GATEWAY_PREFIX = '/api';
@@ -322,7 +322,7 @@ router.all('/gateway/*', async (req, res) => {
       return sendJson(res, status, payload);
     }
 
-    // ── Chat list: filter to chats owned by the caller's stations ──────────
+    // ── Chat list: every chat on an allowed session is visible ─────────────
     if (rest[0] === 'chats' && rest.length === 1 && req.method === 'GET') {
       const { status, payload } = await forwardJson(req, targetFor(params));
       const number = await getNumberForSession(sessionId);
@@ -340,7 +340,7 @@ router.all('/gateway/*', async (req, res) => {
       return sendJson(res, status, filtered);
     }
 
-    // ── Contacts: only contacts whose chats the caller may see ─────────────
+    // ── Contacts: every contact on an allowed session is visible ───────────
     if (rest[0] === 'contacts' && rest.length === 1 && req.method === 'GET') {
       const { status, payload } = await forwardJson(req, targetFor(params));
       if (!Array.isArray(payload)) return sendJson(res, status, payload);
@@ -359,8 +359,8 @@ router.all('/gateway/*', async (req, res) => {
       return sendJson(res, status, filtered);
     }
 
-    // A single contact route names a contact id; treat it as the chat it belongs
-    // to so another station's contact cannot be read.
+    // A single contact route names a contact id; the contact must still belong
+    // to a session the caller can open.
     if (rest[0] === 'contacts' && rest[1] && !['profile-pictures', 'blocked', 'check'].includes(rest[1])) {
       if (rest[2] === 'lid') {
         // A number -> lid lookup is not a conversation read.
