@@ -84,7 +84,7 @@
 }
 
 .social-sidebar .ss-brand-title {
-  font-size: 14px;
+  font-size: clamp(11px, 10.033px + 0.248vw, 14px);
   font-weight: 700;
   color: var(--ss-text-primary);
   line-height: 1.15;
@@ -131,7 +131,7 @@
   background: transparent;
   outline: none;
   font-family: var(--ss-font-sans);
-  font-size: 12px;
+  font-size: clamp(11px, 10.678px + 0.083vw, 12px);
   color: var(--ss-text-primary);
 }
 
@@ -195,7 +195,7 @@
   background: transparent;
   color: var(--ss-text-secondary);
   font-family: var(--ss-font-sans);
-  font-size: 12.5px;
+  font-size: clamp(11.5px, 11.178px + 0.083vw, 12.5px);
   font-weight: 500;
   cursor: pointer;
   text-align: left;
@@ -241,7 +241,7 @@
 .social-sidebar .ss-nav-chevron { flex-shrink: 0; opacity: 0.65; transition: transform 140ms ease-out; }
 .social-sidebar .ss-nav-chevron.is-open { transform: rotate(180deg); }
 .social-sidebar .ss-nav-sub { display: flex; flex-direction: column; gap: 1px; padding: 2px 0 2px 14px; margin-left: 12px; border-left: 1px solid var(--ss-border-subtle); }
-.social-sidebar .ss-nav-subitem { font-size: 12px; padding: 5px 8px; }
+.social-sidebar .ss-nav-subitem { font-size: clamp(11px, 10.678px + 0.083vw, 12px); padding: 5px 8px; }
 .social-sidebar .ss-nav-subitem .ss-nav-icon { width: 14px; height: 14px; }
 
 .social-sidebar .ss-nav-item-label {
@@ -329,7 +329,7 @@
 }
 
 .social-sidebar .ss-account-name {
-  font-size: 12.5px;
+  font-size: clamp(11.5px, 11.178px + 0.083vw, 12.5px);
   font-weight: 600;
   color: var(--ss-text-primary);
   line-height: 1.2;
@@ -344,7 +344,7 @@
 }
 
 .social-sidebar .ss-empty {
-  font-size: 12px;
+  font-size: clamp(11px, 10.678px + 0.083vw, 12px);
   color: var(--ss-text-muted);
   padding: 8px 10px;
 }
@@ -402,7 +402,7 @@
   border-radius: 8px;
   background: transparent;
   font-family: var(--ss-font-sans);
-  font-size: 12px;
+  font-size: clamp(11px, 10.678px + 0.083vw, 12px);
   line-height: 16px;
   font-weight: 600;
   color: var(--ss-text-primary);
@@ -416,4 +416,66 @@
 @keyframes ssAccountMenuIn {
   from { opacity: 0; transform: translateY(4px) scale(0.98); }
   to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+/* -- Responsive shell (Digital / Social panel) --------------------------- */
+.social-nav-overlay { display: none; }
+.social-mobile-btn {
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 1px solid var(--line, #e2e8f0);
+  border-radius: 8px;
+  background: #fff;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.social-mobile-btn span {
+  display: block;
+  width: 16px;
+  height: 2px;
+  border-radius: 2px;
+  background: #0f172a;
+}
+.panel-dev .social-main-scroll { overflow-y: auto; overflow-x: hidden; padding: 16px; }
+.panel-dev .social-main-scroll.is-chat { overflow-y: hidden; padding: 0; }
+
+@media (max-width: 900px) {
+  .panel-dev .social-sidebar-shell {
+    position: fixed;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    z-index: 2100;
+    width: min(272px, 86vw);
+    height: 100vh;
+    height: 100dvh;
+    padding: 8px;
+    background: #f8fafc;
+    transform: translateX(-105%);
+    transition: transform 250ms ease;
+    box-shadow: 0 18px 50px rgba(15, 23, 42, 0.18);
+  }
+  .panel-dev .social-sidebar-shell.open { transform: translateX(0); }
+  .panel-dev .social-nav-overlay {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 2099;
+    background: rgba(15, 23, 42, 0.42);
+  }
+  .panel-dev .social-mobile-btn { display: inline-flex; }
+  .panel-dev .panel-dev-topbar { padding: 8px 12px !important; }
+  .panel-dev .social-main-scroll { padding: 12px; }
+}
+@media (max-width: 640px) {
+  .panel-dev .social-main-scroll { padding: 10px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .panel-dev .social-sidebar-shell { transition: none; }
 }
