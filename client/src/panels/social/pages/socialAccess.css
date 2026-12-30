@@ -1,19 +1,19 @@
 /* Social Panel — Account Access (matched to the CRM Social sage theme). */
 .sacc-page {
-  --sac-primary: #3e4f32;
-  --sac-primary-hover: #526644;
+  --sac-primary: #1d4ed8;
+  --sac-primary-hover: #2563eb;
   --sac-on-primary: #ffffff;
-  --sac-container: #f1f4ee;
-  --sac-container-low: #f8faf7;
-  --sac-variant: #e9efe4;
-  --sac-line: #dce2d8;
-  --sac-line-strong: #cbd6c4;
+  --sac-container: #f1f5f9;
+  --sac-container-low: #f8fafc;
+  --sac-variant: #eff6ff;
+  --sac-line: #e2e8f0;
+  --sac-line-strong: #cbd5e1;
   --sac-card: #ffffff;
-  --sac-ink: #141912;
-  --sac-ink-soft: #485244;
-  --sac-ink-muted: #6c7668;
-  --sac-danger: #ba1a1a;
-  --sac-danger-bg: #ffdad6;
+  --sac-ink: #0f172a;
+  --sac-ink-soft: #475569;
+  --sac-ink-muted: #64748b;
+  --sac-danger: #dc2626;
+  --sac-danger-bg: #fee2e2;
   --sac-mono: 'DM Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
   display: flex;
   flex-direction: column;
@@ -146,7 +146,7 @@
   border-radius: 14px;
   background: var(--sac-card);
   overflow: visible;
-  box-shadow: 0 1px 3px rgba(20, 25, 18, 0.05);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
 }
 .sacc-row {
   display: grid;
@@ -257,7 +257,7 @@
   border-radius: 12px;
   border: 1px solid var(--sac-line);
   background: #fff;
-  box-shadow: 0 12px 32px rgba(20, 25, 18, 0.16);
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.16);
   display: flex;
   flex-direction: column;
   gap: 2px;
