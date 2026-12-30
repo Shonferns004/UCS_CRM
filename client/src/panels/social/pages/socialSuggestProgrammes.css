@@ -1,22 +1,22 @@
 /* Social Panel — Suggest Programmes (design-matched tokens). */
 .social-sug {
-  --sg-primary: #3e4f32;
-  --sg-primary-container: #526644;
+  --sg-primary: #1d4ed8;
+  --sg-primary-container: #2563eb;
   --sg-on-primary: #ffffff;
   --sg-secondary-container: #fef3c7;
-  --sg-on-secondary-container: #663500;
+  --sg-on-secondary-container: #78350f;
   --sg-tertiary-container: #e0f2fe;
-  --sg-on-tertiary-container: #0c4a6e;
-  --sg-error-container: #ffdad6;
+  --sg-on-tertiary-container: #075985;
+  --sg-error-container: #fee2e2;
   --sg-card: #ffffff;
-  --sg-container-low: #f8faf7;
-  --sg-container: #f1f4ee;
-  --sg-container-high: #eaefe6;
-  --sg-variant: #e9efe4;
-  --sg-line: #dce2d8;
-  --sg-ink: #141912;
-  --sg-ink-soft: #485244;
-  --sg-ink-muted: #6c7668;
+  --sg-container-low: #f8fafc;
+  --sg-container: #f1f5f9;
+  --sg-container-high: #e2e8f0;
+  --sg-variant: #eff6ff;
+  --sg-line: #e2e8f0;
+  --sg-ink: #0f172a;
+  --sg-ink-soft: #475569;
+  --sg-ink-muted: #64748b;
   --sg-font: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --sg-mono: 'DM Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 
@@ -51,7 +51,7 @@
   color: #166534;
   font-size: 12.5px;
   font-weight: 600;
-  box-shadow: 0 8px 24px rgba(20, 25, 18, 0.18);
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.18);
   max-width: 90vw;
 }
 .social-sug .sug-toast a { color: #166534; font-weight: 700; text-decoration: underline; white-space: nowrap; }
@@ -76,7 +76,7 @@
 .social-sug .sug-card {
   background: var(--sg-card);
   border-radius: 16px;
-  box-shadow: 0 1px 3px rgba(20, 25, 18, 0.08), 0 1px 2px rgba(20, 25, 18, 0.04);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08), 0 1px 2px rgba(15, 23, 42, 0.04);
 }
 .social-sug .sug-label {
   font-family: var(--sg-mono);
@@ -153,12 +153,12 @@
   cursor: pointer;
   white-space: nowrap;
   transition: background 120ms ease-out, color 120ms ease-out;
-  box-shadow: 0 1px 2px rgba(20, 25, 18, 0.08);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
 }
 .social-sug .sug-btn:disabled { opacity: 0.6; cursor: not-allowed; }
 .social-sug .sug-btn-primary { background: var(--sg-primary); color: var(--sg-on-primary); }
 .social-sug .sug-btn-primary:hover:not(:disabled) { background: var(--sg-primary-container); }
-.social-sug .sug-btn-ghost { background: #ffffff; color: var(--sg-ink-soft); box-shadow: 0 1px 2px rgba(20, 25, 18, 0.08); }
+.social-sug .sug-btn-ghost { background: #ffffff; color: var(--sg-ink-soft); box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08); }
 .social-sug .sug-btn-ghost:hover:not(:disabled) { background: var(--sg-container); color: var(--sg-ink); }
 .social-sug .sug-btn-added { background: var(--sg-variant); color: var(--sg-primary); box-shadow: none; }
 
@@ -218,7 +218,7 @@
   color: var(--sg-ink);
   font-size: 12px;
   line-height: 18px;
-  box-shadow: 0 1px 2px rgba(20, 25, 18, 0.08);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
   white-space: nowrap;
 }
 .social-sug .sug-obs-chip.is-primary { background: var(--sg-variant); color: var(--sg-primary); font-weight: 600; box-shadow: none; }
@@ -289,7 +289,7 @@
   font-size: 12px;
   line-height: 18px;
   color: var(--sg-ink-soft);
-  box-shadow: 0 1px 2px rgba(20, 25, 18, 0.08);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
 }
 .social-sug .sug-sugg-audience strong { color: var(--sg-ink); font-weight: 600; }
 
@@ -339,7 +339,7 @@
   align-items: center;
   justify-content: center;
   color: #ffffff;
-  box-shadow: 0 1px 2px rgba(20, 25, 18, 0.08);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
   transition: background 120ms ease-out, border-color 120ms ease-out;
 }
 .social-sug .sug-report-check.is-checked .sug-check-box {
@@ -384,7 +384,7 @@
   padding: 10px 14px;
   border-radius: 12px;
   background: var(--sg-error-container);
-  color: #93000a;
+  color: #991b1b;
   font-size: 12.5px;
   font-weight: 500;
 }
@@ -402,7 +402,7 @@
   position: fixed;
   inset: 0;
   z-index: 1500;
-  background: rgba(20, 25, 18, 0.42);
+  background: rgba(15, 23, 42, 0.42);
   display: flex;
   align-items: center;
   justify-content: center;
